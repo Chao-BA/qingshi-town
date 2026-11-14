@@ -44,11 +44,12 @@ var SCENES := []
 #   block = true 时 footprint 全部不可走；多格物件按建筑方式对齐（底边落在 footprint 南顶点）
 #   fade / fadeAlpha = 是否参与“角色遮挡渐隐”，以及被遮挡时的透明度
 var PROPS := [
-	# 场景已清空（2026-11-14）。原「村口初版」布局存档在 scripts/PROPS_ARCHIVE.md，
-	# 也可 git checkout 43b94da -- main.gd 回滚。
-	# 新增物件照下面格式写一行即可：
-	# {"name": "古树", "src": "res://assets/tree.png", "x": 2, "y": 0, "W": 104.0, "alignX": 0.5109,
-	#    "block": true, "fade": true, "fadeAlpha": 0.5}
+	# 大型茅草厅堂（2×8）：基座（石基+墙体，永远不透明，带碰撞）+ 屋顶（被遮挡时渐隐）
+	#   锚点 (13,6)，footprint 覆盖 (6..13, 5..6)，长边与黄土路平行，位于路北侧
+	{"name": "大厅基座", "src": "res://assets/hall_base.png", "x": 13, "y": 6, "W": 535.0, "alignX": 0.6877,
+		"fw": 8, "fh": 2, "block": true, "solid": true},
+	{"name": "大厅屋顶", "src": "res://assets/hall_roof.png", "x": 13, "y": 6, "W": 531.0, "alignX": 0.6853,
+		"fw": 8, "fh": 2, "block": false, "fade": true, "fadeAlpha": 0.3, "yOff": -102.3}
 ]
 
 # 角色像素图（12×18，两帧走路）
