@@ -46,10 +46,10 @@ var SCENES := []
 var PROPS := [
 	# 大型茅草厅堂（2×8）：基座（石基+墙体，永远不透明，带碰撞）+ 屋顶（被遮挡时渐隐）
 	#   锚点 (13,6)，footprint 覆盖 (6..13, 5..6)，长边与黄土路平行，位于路北侧
-	{"name": "大厅基座", "src": "res://assets/hall_base.png", "x": 13, "y": 6, "W": 394.0, "alignX": 0.6877,
+	{"name": "大厅基座", "src": "res://assets/hall_base.png", "x": 13, "y": 6, "W": 340.0, "alignX": 0.6877,
 		"fw": 8, "fh": 2, "block": true, "solid": true},
-	{"name": "大厅屋顶", "src": "res://assets/hall_roof.png", "x": 13, "y": 6, "W": 391.0, "alignX": 0.6853,
-		"fw": 8, "fh": 2, "block": false, "fade": true, "fadeAlpha": 0.3, "yOff": -75.3}
+	{"name": "大厅屋顶", "src": "res://assets/hall_roof.png", "x": 13, "y": 6, "W": 338.0, "alignX": 0.6853,
+		"fw": 8, "fh": 2, "block": false, "fade": true, "fadeAlpha": 0.3, "yOff": -65.1}
 ]
 
 # 角色像素图（12×18，两帧走路）
