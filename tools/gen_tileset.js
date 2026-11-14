@@ -145,13 +145,15 @@ const DIRT = hex('8b714f');
 function dirtTile(cx, cy, seed) {
   fillTile(cx, cy, DIRT);
   const r = rng(seed);
-  for (let i = 0; i < 18; i++) {
+  // 黄土路面：只有深浅不一的土斑，不放石子
+  for (let i = 0; i < 20; i++) {
     const lx = Math.floor(r() * TW), ly = Math.floor(r() * TH);
-    blotch(cx, cy, lx, ly, shade(DIRT, r() < 0.5 ? 0.10 : -0.10));
+    blotch(cx, cy, lx, ly, shade(DIRT, r() < 0.5 ? 0.08 : -0.08));
   }
-  for (let i = 0; i < 4; i++) {
-    const lx = 14 + Math.floor(r() * 36), ly = 9 + Math.floor(r() * 14);
-    plotTile(cx, cy, lx, ly, shade(DIRT, -0.24));
+  // 浅浅的车辙/踩踏痕（沿 2:1 方向，颜色只差一档，不形成硬线）
+  for (let t = 8; t < 56; t++) {
+    const lx = t, ly = Math.round(TH / 2 + (t - 32) / 4);
+    plotTile(cx, cy, lx, ly, shade(DIRT, r() < 0.5 ? 0.05 : -0.05));
   }
 }
 
