@@ -44,31 +44,11 @@ var SCENES := []
 #   block = true 时 footprint 全部不可走；多格物件按建筑方式对齐（底边落在 footprint 南顶点）
 #   fade / fadeAlpha = 是否参与“角色遮挡渐隐”，以及被遮挡时的透明度
 var PROPS := [
-	{"name": "古树", "src": "res://assets/tree.png", "x": 2, "y": 0, "W": 104.0, "alignX": 0.5109, "block": true,
-		"fade": true, "fadeAlpha": 0.5},
-	{"name": "古树", "src": "res://assets/tree.png", "x": 14, "y": 0, "W": 112.0, "alignX": 0.5109, "block": true,
-		"fade": true, "fadeAlpha": 0.5},
-	{"name": "古树", "src": "res://assets/tree.png", "x": 1, "y": 5, "W": 112.0, "alignX": 0.5109, "block": true,
-		"fade": true, "fadeAlpha": 0.5},
-	{"name": "古树", "src": "res://assets/tree.png", "x": 0, "y": 11, "W": 104.0, "alignX": 0.5109, "block": true,
-		"fade": true, "fadeAlpha": 0.5},
-	{"name": "古树", "src": "res://assets/tree.png", "x": 14, "y": 11, "W": 112.0, "alignX": 0.5109, "block": true,
-		"fade": true, "fadeAlpha": 0.5},
-	{"name": "古树", "src": "res://assets/tree.png", "x": 6, "y": 14, "W": 112.0, "alignX": 0.5109, "block": true,
-		"fade": true, "fadeAlpha": 0.5},
-	{"name": "山石", "src": "res://assets/rock.png", "x": 6, "y": 5, "W": 96.0, "alignX": 0.526, "block": true},
-	{"name": "山石", "src": "res://assets/rock.png", "x": 12, "y": 8, "W": 96.0, "alignX": 0.526, "block": true},
-	{"name": "山石", "src": "res://assets/rock.png", "x": 3, "y": 10, "W": 96.0, "alignX": 0.526, "block": true},
-	{"name": "茅草民居", "src": "res://assets/cottage2.png", "x": 8, "y": 5, "W": 120.0, "alignX": 0.4364,
-		"fw": 2, "fh": 2, "block": true, "fade": true, "fadeAlpha": 0.34},
-	{"name": "茅草民居", "src": "res://assets/cottage2.png", "x": 13, "y": 11, "W": 120.0, "alignX": 0.4364,
-		"fw": 2, "fh": 2, "block": true, "fade": true, "fadeAlpha": 0.34},
-	# 大型厅堂（2×8）：基座（石基+墙体，永远不透明，带碰撞）+ 屋顶（单独一层，被遮挡时渐隐）
-	#   两层锚点相同；屋顶用画布坐标映射偏移叠放到墙上
-	{"name": "大厅基座", "src": "res://assets/hall_base.png", "x": 14, "y": 2, "W": 535.0, "alignX": 0.6877,
-		"fw": 8, "fh": 2, "block": true, "solid": true},
-	{"name": "大厅屋顶", "src": "res://assets/hall_roof.png", "x": 14, "y": 2, "W": 531.0, "alignX": 0.6853,
-		"fw": 8, "fh": 2, "block": false, "fade": true, "fadeAlpha": 0.3, "yOff": -102.3}
+	# 场景已清空（2026-11-14）。原「村口初版」布局存档在 scripts/PROPS_ARCHIVE.md，
+	# 也可 git checkout 43b94da -- main.gd 回滚。
+	# 新增物件照下面格式写一行即可：
+	# {"name": "古树", "src": "res://assets/tree.png", "x": 2, "y": 0, "W": 104.0, "alignX": 0.5109,
+	#    "block": true, "fade": true, "fadeAlpha": 0.5}
 ]
 
 # 角色像素图（12×18，两帧走路）
@@ -306,7 +286,11 @@ func _self_test() -> void:
 				fails += 1
 			c = step
 	# 4) 障碍格寻路必须失败
-	for t in [Vector2i(6, 5), Vector2i(12, 8), Vector2i(3, 10), Vector2i(7, 4), Vector2i(12, 10)]:
+	# 4) 障碍格寻路必须失败（从数据表动态取点，场景怎么改都自动适配）
+	for p in PROPS:
+		if not p.get("block", false):
+			continue
+		var t := Vector2i(int(p["x"]), int(p["y"]))
 		if not _find_path(Vector2i(px, py), t).is_empty():
 			print("FAIL 竟可进入障碍 ", t)
 			fails += 1
