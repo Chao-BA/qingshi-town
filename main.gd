@@ -109,7 +109,8 @@ class Layer extends Node2D:
 
 # ---------------- 状态 ----------------
 var blocked: Array = []          # blocked[y][x] -> bool
-var ground_layer: Layer
+var ground_layer: TileMapLayer
+var plateau_layer: Layer
 var entity_layer: Node2D
 var props: Array = []            # 所有 IsoProp 节点（供遮挡渐隐遍历）
 var player: Node2D
@@ -371,35 +372,69 @@ func walkable(tx: int, ty: int) -> bool:
 
 
 # ---------------- 地表 ----------------
+# 地面瓦片图集（assets/tiles_ground.png，由 tools/gen_tileset.js 生成）
+const GRASS_TILES := [Vector2i(0, 0), Vector2i(1, 0), Vector2i(2, 0), Vector2i(3, 0), Vector2i(4, 0), Vector2i(5, 0)]
+const STONE_TILES := [Vector2i(6, 0), Vector2i(7, 0)]
+const DIRT_TILES := [Vector2i(0, 1), Vector2i(1, 1)]
+const FIELD_TILES := [Vector2i(2, 1), Vector2i(3, 1)]
+
+
 func _build_ground() -> void:
-	ground_layer = Layer.new()
-	ground_layer.name = "Ground"
-	ground_layer.host = self
-	ground_layer.method = "_draw_ground"
+	# 台地侧面（土层、分层线、草皮垂边）保留程序化绘制，垫在瓦片下方
+	plateau_layer = Layer.new()
+	plateau_layer.name = "Plateau"
+	plateau_layer.host = self
+	plateau_layer.method = "_draw_plateau"
+	plateau_layer.z_index = -30
+	add_child(plateau_layer)
+
+	# 顶面瓦片：真正的 TileMapLayer（等距 DIAMOND_DOWN 布局）
+	var ts := TileSet.new()
+	ts.tile_shape = TileSet.TILE_SHAPE_ISOMETRIC
+	ts.tile_layout = TileSet.TILE_LAYOUT_DIAMOND_DOWN
+	ts.tile_size = Vector2i(TW, TH)
+	var src := TileSetAtlasSource.new()
+	src.texture = load("res://assets/tiles_ground.png")
+	src.texture_region_size = Vector2i(TW, TH)
+	for t in GRASS_TILES + STONE_TILES + DIRT_TILES + FIELD_TILES:
+		src.create_tile(t)
+	ts.add_source(src, 0)
+
+	ground_layer = TileMapLayer.new()
+	ground_layer.name = "GroundTiles"
+	ground_layer.tile_set = ts
+	# Godot 等距 tile 的 map 原点在图集中心，偏移半个瓦片使其与 iso_x/iso_y 对齐
+	ground_layer.position = Vector2(-HW, -HH)
 	ground_layer.z_index = -20
 	add_child(ground_layer)
+	_fill_ground_tiles()
+
+
+func _pick_tile(list: Array, x: int, y: int, seed: int) -> Vector2i:
+	return list[int(_hash(x, y, seed) * float(list.size())) % list.size()]
+
+
+func _fill_ground_tiles() -> void:
+	for y in MAPH:
+		for x in MAPW:
+			var ch: String = ROWS[y].substr(x, 1)
+			var atlas: Vector2i
+			match ch:
+				"m":
+					atlas = _pick_tile(STONE_TILES, x, y, 3)
+				"p":
+					atlas = _pick_tile(DIRT_TILES, x, y, 5)
+				"v":
+					atlas = _pick_tile(FIELD_TILES, x, y, 9)
+				_:
+					# 草地（含树 t / 石 r 的格子：树下仍是草皮）
+					atlas = _pick_tile(GRASS_TILES, x, y, 7)
+			ground_layer.set_cell(Vector2i(x, y), 0, atlas)
 
 
 func _draw_ground(ci: CanvasItem) -> void:
+	# 兼容旧调用点：现在只有台地侧面（瓦片由 TileMapLayer 负责）
 	_draw_plateau(ci)
-	for d in MAPW + MAPH - 1:
-		var x0: int = max(0, d - MAPH + 1)
-		var x1: int = min(MAPW - 1, d)
-		for x in range(x0, x1 + 1):
-			_draw_tile(ci, x, d - x)
-	# 地面贴片（广场 / 桥）
-	for s in SCENES:
-		if s["kind"] != "ground":
-			continue
-		var tex: Texture2D = s["tex"]
-		if tex == null:
-			continue
-		var gx := iso_x(s["x"], s["y"] + s["h"] - 1) - HW - 4.0
-		var gy := iso_y(s["x"], s["y"]) - 4.0
-		var span: float = float(int(s["w"]) + int(s["h"]))
-		var gw := span * HW + 8.0
-		var gh := span * HH + 8.0
-		ci.draw_texture_rect(tex, Rect2(gx, gy, gw, gh), false)
 
 
 ## 台地侧面（地图悬浮感）

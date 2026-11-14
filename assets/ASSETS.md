@@ -66,3 +66,16 @@
 ## 6. 原始素材
 
 `raw/` 保留了全部 22 张 AI 原始生图（白底、带水印），用于追溯与二次拆分。
+
+## 7. 地面瓦片图集（TileMap）
+
+`tiles_ground.png`（512×64，8 列 × 2 行，每格 64×32 菱形）由 `tools/gen_tileset.js` 程序化生成，不需要生图。
+
+| 图集坐标 | 内容 |
+|---|---|
+| (0..5, 0) | 草地 ×6 变体 |
+| (6, 0), (7, 0) | 石板 ×2 |
+| (0, 1), (1, 1) | 土路 ×2 |
+| (2, 1), (3, 1) | 菜畦 ×2 |
+
+接入方式（main.gd `_build_ground`）：TileSet `TILE_SHAPE_ISOMETRIC` + `TILE_LAYOUT_DIAMOND_DOWN`，TileMapLayer 偏移 `(-HW, -HH)` 后 `map_to_local(gx,gy)` 与旧 `iso_x/iso_y` 投影逐像素重合。要改草地色调/加新地形，改 gen_tileset.js 重新生成即可（变体数在 main.gd 顶部 `GRASS_TILES` 等常量同步）。
