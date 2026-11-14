@@ -149,11 +149,10 @@ func player_layer(p_foot: Vector2) -> int:
 		maxd = maxf(maxd, float(cell.x + cell.y))
 	if not covered:
 		return 0
-	if p_depth > maxd:
+	# 深度差 ≤1 视为"贴着墙角走过"（如西端墙角外侧斜邻格）→ 前景，避免墙角细条穿模
+	if p_depth >= maxd - 1.0:
 		return 1
-	if p_depth < maxd:
-		return -1
-	return 1  # 深度相等视为前方
+	return -1
 
 
 func _process(delta: float) -> void:
