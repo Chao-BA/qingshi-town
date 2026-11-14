@@ -57,7 +57,13 @@ var PROPS := [
 	{"name": "民居屋顶", "src": "res://assets/house6_roof.png", "x": 13, "y": 6,
 		"msx": 0.38965, "mox": 559.0, "moy": 354.0, "yOff": -129.0,
 		"fw": 6, "fh": 2, "block": false, "fade": true, "fadeAlpha": 0.3,
-		"hole": true}
+		"hole": true},
+	# 2×2 巨石（民居西侧，隔 1 格不重叠）：锚点 (5,7)，footprint (4..5, 6..7)
+	#   红菱形模板约束生图，实测菱形宽 559px（AI 放大 1.75×，2:1 比例正确）→ msx=0.22898
+	#   S 角(766,903) 对准 footprint 南顶点；石头本体比菱形略靠北（底部阴影落在菱形内）
+	{"name": "巨石", "src": "res://assets/rock2.png", "x": 5, "y": 7,
+		"msx": 0.22898, "msy": 0.22857, "mox": 278.0, "moy": 640.0,
+		"fw": 2, "fh": 2, "block": true, "solid": true}
 ]
 
 # 角色像素图（12×18，两帧走路）
