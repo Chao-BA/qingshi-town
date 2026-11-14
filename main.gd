@@ -57,13 +57,52 @@ var PROPS := [
 		"fw": 8, "fh": 2, "block": false, "fade": true, "fadeAlpha": 0.3}
 ]
 
-# 主角精灵图集（tools/gen_hero_sheet.js 生成：4朝向×4帧，单元 20×28，脚底贴单元底边）
-# 行顺序：0=斜左下(S) 1=斜右下(D) 2=斜左上(A) 3=斜右上(W)
-const HERO_SHEET_PATH := "res://assets/hero_sheet.png"
-const HERO_CELL_W := 20
-const HERO_CELL_H := 28
-const HERO_IDLE_COL := 1    # 双腿收拢直立帧作待机
-const HERO_DIR_ROW := {Vector2i(0, 1): 0, Vector2i(1, 0): 1, Vector2i(-1, 0): 2, Vector2i(0, -1): 3}
+# 角色像素图（12×18，两帧走路）
+const SPRITE_PAL := {
+	"h": Color("2b2320"), "s": Color("e8c39a"), "e": Color("1a1410"),
+	"r": Color("4a6f9e"), "R": Color("2f4d73"), "b": Color("8a5a2b"),
+	"f": Color("3a2f26")
+}
+const FRAME_A := [
+	"...hhhhhh...",
+	"..hhhhhhhh..",
+	"..hssssssh..",
+	"..hsessesh..",
+	"..hssssssh..",
+	"...ssssss...",
+	"...rrrrrr...",
+	"..rrrrrrrr..",
+	".srrrrrrrrs.",
+	".srrRRRRrrs.",
+	".srrRRRRrrs.",
+	"..rrRRRRrr..",
+	"..rbrrrrbr..",
+	"..bbbbbbbb..",
+	"..rrr..rrr..",
+	"..rrr..rrr..",
+	"..fff..fff..",
+	"...f....f..."
+]
+const FRAME_B := [
+	"...hhhhhh...",
+	"..hhhhhhhh..",
+	"..hssssssh..",
+	"..hsessesh..",
+	"..hssssssh..",
+	"...ssssss...",
+	"...rrrrrr...",
+	"..rrrrrrrr..",
+	".srrrrrrrrs.",
+	".srrRRRRrrs.",
+	".srrRRRRrrs.",
+	"..rrRRRRrr..",
+	"..rbrrrrbr..",
+	"..bbbbbbbb..",
+	"..rrrr.rrr..",
+	"..rr....rr..",
+	".ff......ff.",
+	"............"
+]
 
 
 # ---------------- 通用绘制层 ----------------
@@ -82,8 +121,7 @@ var entity_layer: Node2D
 var props: Array = []            # 所有 IsoProp 节点（供遮挡渐隐遍历）
 var player: Node2D
 var player_sprite: Sprite2D
-var hero_tex: Texture2D
-var facing_row := 0             # 当前朝向（HERO_DIR_ROW 的行号）
+var frames: Array = []
 var cam: Camera2D
 var hud: Label
 
@@ -614,18 +652,17 @@ func _ellipse(c: Vector2, rx: float, ry: float) -> PackedVector2Array:
 
 # ---------------- 角色 ----------------
 func _build_player() -> void:
-	hero_tex = load(HERO_SHEET_PATH)
+	frames = [_make_tex(FRAME_A), _make_tex(FRAME_B)]
 	player = Node2D.new()
 	player.name = "Player"
 	player.position = tile_center(px, py)
 	player_sprite = Sprite2D.new()
-	player_sprite.texture = hero_tex
+	player_sprite.texture = frames[0]
 	player_sprite.centered = false
-	player_sprite.region_enabled = true
-	player_sprite.region_rect = Rect2(HERO_IDLE_COL * HERO_CELL_W, facing_row * HERO_CELL_H, HERO_CELL_W, HERO_CELL_H)
+	var w: float = 12.0 * SPRITE_SCALE
+	var h: float = 18.0 * SPRITE_SCALE
 	player_sprite.scale = Vector2(SPRITE_SCALE, SPRITE_SCALE)
-	# 脚底贴单元底边内缩 1px，对齐到所在格中心
-	player_sprite.position = Vector2(-HERO_CELL_W * SPRITE_SCALE * 0.5, -(HERO_CELL_H - 1) * SPRITE_SCALE)
+	player_sprite.position = Vector2(-w * 0.5, -h)
 	player.add_child(player_sprite)
 	# 影子
 	var shadow := Layer.new()
@@ -638,6 +675,27 @@ func _build_player() -> void:
 
 func _draw_shadow(ci: CanvasItem) -> void:
 	ci.draw_colored_polygon(_ellipse(Vector2(0, 0), 8.0, 3.4), Color(0, 0, 0, 0.22))
+
+
+func _make_tex(art: Array) -> ImageTexture:
+	var w: int = (art[0] as String).length()
+	var h: int = art.size()
+	var data := PackedByteArray()
+	data.resize(w * h * 4)
+	for y in h:
+		var line: String = art[y]
+		for x in w:
+			var k := line.substr(x, 1)
+			if not SPRITE_PAL.has(k):
+				continue
+			var c: Color = SPRITE_PAL[k]
+			var i := (y * w + x) * 4
+			data[i] = int(c.r8)
+			data[i + 1] = int(c.g8)
+			data[i + 2] = int(c.b8)
+			data[i + 3] = 255
+	var img := Image.create_from_data(w, h, false, Image.FORMAT_RGBA8, data)
+	return ImageTexture.create_from_image(img)
 
 
 # ---------------- 相机与界面 ----------------
@@ -726,8 +784,6 @@ func _find_path(from: Vector2i, to: Vector2i) -> Array:
 func _try_step(d: Vector2i) -> void:
 	if d == Vector2i.ZERO:
 		return
-	if HERO_DIR_ROW.has(d):
-		facing_row = HERO_DIR_ROW[d]
 	var nx := px + d.x
 	var ny := py + d.y
 	if not walkable(nx, ny):
@@ -748,12 +804,11 @@ func _process(delta: float) -> void:
 			py = to_tile.y
 			from_tile = to_tile
 			_update_player_pos(0.0)
-			_set_hero_frame(HERO_IDLE_COL)
+			player_sprite.texture = frames[0]
 		else:
 			_update_player_pos(mt)
-			_set_hero_frame(int(mt * 4.0) % 4)   # 每格 4 帧走路循环
+			player_sprite.texture = frames[1] if int(mt * 4.0) % 2 == 1 else frames[0]
 	else:
-		_set_hero_frame(HERO_IDLE_COL)
 		var d := _dir_from_keys()
 		if d != Vector2i.ZERO:
 			path.clear()
@@ -763,10 +818,6 @@ func _process(delta: float) -> void:
 			_try_step(nxt - Vector2i(px, py))
 	_update_occlusion()
 	cam.position = player.position
-
-
-func _set_hero_frame(col: int) -> void:
-	player_sprite.region_rect = Rect2(col * HERO_CELL_W, facing_row * HERO_CELL_H, HERO_CELL_W, HERO_CELL_H)
 
 
 ## 每帧刷新：被建筑/树木挡住时，物件自己渐隐
