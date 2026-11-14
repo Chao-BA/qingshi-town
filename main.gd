@@ -65,6 +65,14 @@ var PROPS := [
 		"msx": 0.22898, "msy": 0.22857, "mox": 278.0, "moy": 640.0,
 		"fw": 2, "fh": 2, "block": true, "solid": true,
 		"hole": true, "fade": true, "fadeAlpha": 0.3, "holeRadius": 34.0,
+		"fadeGap": 1.0},
+	# 古树（地图左下角）：锚点 (1,14)，1×1 占格
+	#   树干底尖 (81.5,215) 对准锚点格中心；显示宽 104 逻辑px（1.6 格，树冠越界正常）
+	#   fadeGap 1.0：1×1 深度跨度只有 1 格，默认 1.5 会导致树后贴格不触发渐隐
+	{"name": "古树", "src": "res://assets/tree.png", "x": 1, "y": 14,
+		"msx": 0.65, "msy": 0.65, "mox": 81.5, "moy": 215.0,
+		"fw": 1, "fh": 1, "block": true,
+		"hole": true, "fade": true, "fadeAlpha": 0.3, "holeRadius": 36.0,
 		"fadeGap": 1.0}
 ]
 
@@ -338,7 +346,7 @@ func _self_test() -> void:
 					print("FAIL 物件内可走 ", tx, ",", ty)
 					fails += 1
 	# 3) 出生点可达若干目标，且路径不穿障碍
-	var targets := [Vector2i(1, 1), Vector2i(15, 1), Vector2i(1, 14), Vector2i(14, 14), Vector2i(9, 12)]
+	var targets := [Vector2i(1, 1), Vector2i(15, 1), Vector2i(2, 14), Vector2i(14, 14), Vector2i(9, 12)]
 	for t in targets:
 		var p := _find_path(Vector2i(px, py), t)
 		if p.is_empty():
