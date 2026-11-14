@@ -6,31 +6,31 @@
     {
       "anchor_note": "footprint 最南角格；footprint 向西北 (x-fw+1, y-fh+1) 展开",
       "anchor_px": [
-        342.0,
-        306.0
+        512.0,
+        526.0
       ],
       "anchor_tile": [
         13,
         6
       ],
       "blocks_walk": true,
-      "display_h": 408.2,
-      "display_w": 611.8,
+      "display_h": 205.3,
+      "display_w": 256.4,
       "fade_alpha": 0.42,
       "fades_when_occluded": false,
-      "file": "assets/hall_base2.png",
+      "file": "assets/house6_base.png",
       "footprint": [
-        8,
+        6,
         2
       ],
       "has_physics_body": true,
       "mode": "mapped",
-      "msx": 1.17647,
-      "msy": 1.17647,
-      "name": "大厅基座",
+      "msx": 0.38965,
+      "msy": 0.38965,
+      "name": "民居墙体",
       "px": [
-        520,
-        347
+        658,
+        527
       ],
       "x_offset": 0.0,
       "y_offset": 0.0
@@ -38,34 +38,34 @@
     {
       "anchor_note": "footprint 最南角格；footprint 向西北 (x-fw+1, y-fh+1) 展开",
       "anchor_px": [
-        342.0,
-        306.0
+        559.0,
+        354.0
       ],
       "anchor_tile": [
         13,
         6
       ],
       "blocks_walk": false,
-      "display_h": 408.2,
-      "display_w": 611.8,
+      "display_h": 157.8,
+      "display_w": 300.8,
       "fade_alpha": 0.3,
       "fades_when_occluded": true,
-      "file": "assets/hall_roof2.png",
+      "file": "assets/house6_roof.png",
       "footprint": [
-        8,
+        6,
         2
       ],
       "has_physics_body": false,
       "mode": "mapped",
-      "msx": 1.17647,
-      "msy": 1.17647,
-      "name": "大厅屋顶",
+      "msx": 0.38965,
+      "msy": 0.38965,
+      "name": "民居屋顶",
       "px": [
-        520,
-        347
+        772,
+        405
       ],
       "x_offset": 0.0,
-      "y_offset": -66.0
+      "y_offset": -129.0
     }
   ],
   "notes": [

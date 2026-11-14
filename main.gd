@@ -44,17 +44,18 @@ var SCENES := []
 #   block = true 时 footprint 全部不可走；多格物件按建筑方式对齐（底边落在 footprint 南顶点）
 #   fade / fadeAlpha = 是否参与“角色遮挡渐隐”，以及被遮挡时的透明度
 var PROPS := [
-	# 大型茅草厅堂（2×8）：基座（石基+墙体，永远不透明，带碰撞）+ 屋顶（被遮挡时渐隐）
-	#   锚点 (13,6)，footprint 覆盖 (6..13, 5..6)，长边与黄土路平行，位于路北侧
-	#   解析映射：素材以红色菱形模板约束生成，接地菱形实测 (124,198)-(342,306)-(396,278)，
-	#   宽272px ↔ footprint 320px → msx=msy=1.17647；S角(342,306) 对准 footprint 南顶点
-	{"name": "大厅基座", "src": "res://assets/hall_base2.png", "x": 13, "y": 6,
-		"msx": 1.17647, "mox": 342.0, "moy": 306.0,
-		"fw": 8, "fh": 2, "block": true, "solid": true},
-	# 屋顶：屋檐线与地基菱形线重合（画布坐标 342,306），抬升 wallH=66（≈1.2 倍角色高）
-	{"name": "大厅屋顶", "src": "res://assets/hall_roof2.png", "x": 13, "y": 6,
-		"msx": 1.17647, "mox": 342.0, "moy": 306.0, "yOff": -66.0,
-		"fw": 8, "fh": 2, "block": false, "fade": true, "fadeAlpha": 0.3}
+	# 茅草民居（2×6，参考《大侠立志传》比例）：石基极矮、门贴地，墙高≈2.4 倍角色高
+	#   锚点 (13,6)，footprint 覆盖 (8..13, 5..6)，长边与黄土路平行，位于路北侧
+	#   解析映射：模板约束生图 + 实测——地面菱形宽 657px ↔ footprint 256px → msx=0.38965
+	#   S 角(512,526) 对准 footprint 南顶点；墙顶前角 (512,193) → 墙高 333px*0.39 ≈ 130 逻辑px
+	{"name": "民居墙体", "src": "res://assets/house6_base.png", "x": 13, "y": 6,
+		"msx": 0.38965, "mox": 512.0, "moy": 526.0,
+		"fw": 6, "fh": 2, "block": true, "solid": true},
+	# 屋顶：由"墙体+屋顶"合成图剥离（gen_house6_roof.js），与墙体同画布同比例，
+	#   底边轮廓=墙顶线 → msx 同墙体；檐口前角锚定墙顶前角 (961,566)canvas → (559,354)trim
+	{"name": "民居屋顶", "src": "res://assets/house6_roof.png", "x": 13, "y": 6,
+		"msx": 0.38965, "mox": 559.0, "moy": 354.0, "yOff": -129.0,
+		"fw": 6, "fh": 2, "block": false, "fade": true, "fadeAlpha": 0.3}
 ]
 
 # 角色像素图（12×18，两帧走路）
