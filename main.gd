@@ -405,9 +405,9 @@ func _draw_ground(ci: CanvasItem) -> void:
 ## 台地侧面（地图悬浮感）
 func _draw_plateau(ci: CanvasItem) -> void:
 	var deep := 86.0
-	# 边界取地图菱形的真实角点：西角西顶点 / 南角南顶点 / 东角东顶点
+	# 边界取地图菱形的真实角点：西角西顶点 / 南角南底尖(+HH 才与瓦片外轮廓重合) / 东角东顶点
 	var a := Vector2(iso_x(0, MAPH - 1) - HW, iso_y(0, MAPH - 1))
-	var b := Vector2(iso_x(MAPW - 1, MAPH - 1), iso_y(MAPW - 1, MAPH - 1) + TH)
+	var b := Vector2(iso_x(MAPW - 1, MAPH - 1), iso_y(MAPW - 1, MAPH - 1) + HH)
 	var e := Vector2(iso_x(MAPW - 1, 0) + HW, iso_y(MAPW - 1, 0))
 	# 左（西南）侧面：背光暗
 	ci.draw_colored_polygon(PackedVector2Array([a, b, b + Vector2(0, deep), a + Vector2(0, deep)]),
@@ -420,9 +420,12 @@ func _draw_plateau(ci: CanvasItem) -> void:
 		var yoff := deep * float(i) / 5.0
 		ci.draw_line(a + Vector2(0, yoff), b + Vector2(0, yoff), Color(0, 0, 0, 0.16), 1.0)
 		ci.draw_line(b + Vector2(0, yoff), e + Vector2(0, yoff), Color(0, 0, 0, 0.12), 1.0)
-	# 草皮沿
-	ci.draw_line(a, b, Color("33471f"), 3.0)
-	ci.draw_line(b, e, Color("40592e"), 3.0)
+	# 草皮包边：草色从顶面垂下包住侧面顶部（替代旧的深色描边线，避免边缘发黑）
+	var grass := 6.0
+	ci.draw_colored_polygon(PackedVector2Array([a, b, b + Vector2(0, grass), a + Vector2(0, grass)]),
+		Color("4c672d"))
+	ci.draw_colored_polygon(PackedVector2Array([b, e, e + Vector2(0, grass), b + Vector2(0, grass)]),
+		Color("587a37"))
 
 
 func _tile_color(ch: String, x: int, y: int) -> Color:
