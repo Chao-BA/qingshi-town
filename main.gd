@@ -63,7 +63,9 @@ var PROPS := [
 	#   S 角(766,903) 对准 footprint 南顶点；石头本体比菱形略靠北（底部阴影落在菱形内）
 	{"name": "巨石", "src": "res://assets/rock2.png", "x": 5, "y": 7,
 		"msx": 0.22898, "msy": 0.22857, "mox": 278.0, "moy": 640.0,
-		"fw": 2, "fh": 2, "block": true, "solid": true}
+		"fw": 2, "fh": 2, "block": true, "solid": true,
+		"hole": true, "fade": true, "fadeAlpha": 0.3, "holeRadius": 34.0,
+		"fadeGap": 1.0}
 ]
 
 # 角色像素图（12×18，两帧走路）

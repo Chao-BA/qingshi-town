@@ -77,8 +77,11 @@ func setup(d: Dictionary, anchor: Vector2i) -> void:
 	# 可选微调偏移（双层建筑的上层精灵用，单位：逻辑像素）
 	sprite.position += Vector2(float(d.get("xOff", 0.0)), float(d.get("yOff", 0.0)))
 
-	# 径向空洞渐隐材质（hole=true 的建筑部件：墙/屋顶）
+	# 径向空洞渐隐材质（hole=true 的建筑部件：墙/屋顶/巨石）
+	#   半径可逐物件配置：holeRadius（逻辑像素），默认 60 ≈ 1.7 倍角色高；
+	#   小地物（如 2×2 巨石）用较小半径，避免整块透明
 	if d.get("hole", false):
+		hole_radius = float(d.get("holeRadius", 60.0))
 		_apply_hole_material()
 
 	# solid = true：生成 StaticBody2D + footprint 菱形碰撞体
@@ -124,11 +127,14 @@ func is_blocking_view(p_foot: Vector2) -> bool:
 	var p_depth := p_foot.y / HH
 
 	# 2)+3) 逐格：水平覆盖 + 格子确实在角色前方
+	#   fadeGap = 触发渐隐所需的深度差（默认 1.5）。占地小的物件（如 2×2 巨石）
+	#   深度跨度只有 2 格，用 1.0 才能在贴背站立时触发
+	var gap := float(data.get("fadeGap", 1.5))
 	for cell in cells:
 		var sx := float(cell.x - cell.y) * HW
 		if body.x < sx - HW or body.x > sx + HW:
 			continue
-		if float(cell.x + cell.y) >= p_depth + 1.5:
+		if float(cell.x + cell.y) >= p_depth + gap:
 			return true
 	return false
 
