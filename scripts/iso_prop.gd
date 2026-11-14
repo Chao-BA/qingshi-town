@@ -20,7 +20,14 @@ var disp_h: float = 0.0           # 显示高度（按贴图比例）
 var sort_depth: float = 0.0       # 底部接地点 y（深度排序基准）
 var fade_alpha: float = 0.42      # 遮挡时的目标透明度
 var fade_speed: float = 9.0       # 渐隐/恢复速度
-var target_alpha: float = 1.0
+
+# 径向空洞渐隐（参考《大侠立志传》：只有角色周围一圈半透明，而非整栋建筑）
+static var _hole_shader: Shader = null
+var mat: ShaderMaterial = null            # 空洞材质（挂 sprite）
+var hole_strength := 0.0                  # 当前强度（动画过渡）
+var target_strength := 0.0                # 目标强度（由遮挡判定驱动）
+var last_player_pos := Vector2.ZERO       # 角色世界坐标（每帧更新空洞中心）
+var hole_radius := 60.0                   # 空洞半径（逻辑像素，约1.7倍角色高）
 var occluded: bool = false
 
 
@@ -70,6 +77,10 @@ func setup(d: Dictionary, anchor: Vector2i) -> void:
 	# 可选微调偏移（双层建筑的上层精灵用，单位：逻辑像素）
 	sprite.position += Vector2(float(d.get("xOff", 0.0)), float(d.get("yOff", 0.0)))
 
+	# 径向空洞渐隐材质（hole=true 的建筑部件：墙/屋顶）
+	if d.get("hole", false):
+		_apply_hole_material()
+
 	# solid = true：生成 StaticBody2D + footprint 菱形碰撞体
 	# （走格移动用格子阻挡，这个碰撞体留给将来的自由移动/抛射物）
 	if d.get("solid", false):
@@ -101,7 +112,7 @@ func screen_rect() -> Rect2:
 ## 角色是否被此物件遮挡（角色在物件背面）
 ## p_foot: 角色脚点（世界坐标）
 func is_blocking_view(p_foot: Vector2) -> bool:
-	if not data.get("fade", false):
+	if not (data.get("fade", false) or data.get("hole", false)):
 		return false
 
 	# 1) 躯干点必须落在贴图包围盒内
@@ -122,9 +133,50 @@ func is_blocking_view(p_foot: Vector2) -> bool:
 	return false
 
 
-func set_occluded(v: bool) -> void:
+func set_occluded(v: bool, player_pos: Vector2 = Vector2.ZERO) -> void:
 	occluded = v
-	target_alpha = fade_alpha if v else 1.0
+	target_strength = 1.0 if v else 0.0
+	last_player_pos = player_pos
+
+
+## 径向空洞材质：以角色为中心的一圈半透明，边缘平滑过渡到不透明
+func _apply_hole_material() -> void:
+	if _hole_shader == null:
+		_hole_shader = Shader.new()
+		_hole_shader.code = """
+shader_type canvas_item;
+uniform vec2 hole_px = vec2(-99999.0);
+uniform float radius_px = 120.0;
+uniform float edge_px = 30.0;
+uniform float hole_alpha = 0.3;
+uniform float strength = 0.0;
+void fragment() {
+	vec4 col = texture(TEXTURE, UV);
+	float d = distance(UV / TEXTURE_PIXEL_SIZE, hole_px);
+	float hole = 1.0 - smoothstep(radius_px, radius_px + edge_px, d);
+	float target = mix(hole_alpha, 1.0, smoothstep(0.0, radius_px, d));
+	COLOR = vec4(col.rgb, col.a * mix(1.0, target, strength * hole));
+}
+"""
+	mat = ShaderMaterial.new()
+	mat.shader = _hole_shader
+	var ms := maxf(float(data.get("msx", 1.0)), 0.0001)
+	mat.set_shader_parameter("radius_px", hole_radius / ms)
+	mat.set_shader_parameter("hole_alpha", fade_alpha)
+	mat.set_shader_parameter("strength", 0.0)
+	mat.set_shader_parameter("hole_px", Vector2(-99999.0, -99999.0))
+	sprite.material = mat
+
+
+func _process(delta: float) -> void:
+	if mat == null:
+		return
+	if not is_equal_approx(hole_strength, target_strength):
+		hole_strength = lerpf(hole_strength, target_strength, minf(1.0, fade_speed * delta))
+		mat.set_shader_parameter("strength", hole_strength)
+	# 空洞中心跟随角色（换算成该贴图的像素坐标）
+	var tex_px := (last_player_pos - sprite.global_position) / sprite.scale
+	mat.set_shader_parameter("hole_px", tex_px)
 
 
 ## 角色与建筑（实体基座）的前后层关系（动态 z 排序用）
@@ -155,8 +207,3 @@ func player_layer(p_foot: Vector2) -> int:
 	if p_depth > maxd:
 		return 1
 	return -1
-
-
-func _process(delta: float) -> void:
-	if not is_equal_approx(modulate.a, target_alpha):
-		modulate.a = lerpf(modulate.a, target_alpha, minf(1.0, fade_speed * delta))

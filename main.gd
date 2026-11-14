@@ -50,12 +50,14 @@ var PROPS := [
 	#   S 角(512,526) 对准 footprint 南顶点；墙顶前角 (512,193) → 墙高 333px*0.39 ≈ 130 逻辑px
 	{"name": "民居墙体", "src": "res://assets/house6_base.png", "x": 13, "y": 6,
 		"msx": 0.38965, "mox": 512.0, "moy": 526.0,
-		"fw": 6, "fh": 2, "block": true, "solid": true},
+		"fw": 6, "fh": 2, "block": true, "solid": true,
+		"hole": true, "fade": true, "fadeAlpha": 0.3},
 	# 屋顶：由"墙体+屋顶"合成图剥离（gen_house6_roof.js），与墙体同画布同比例，
 	#   底边轮廓=墙顶线 → msx 同墙体；檐口前角锚定墙顶前角 (961,566)canvas → (559,354)trim
 	{"name": "民居屋顶", "src": "res://assets/house6_roof.png", "x": 13, "y": 6,
 		"msx": 0.38965, "mox": 559.0, "moy": 354.0, "yOff": -129.0,
-		"fw": 6, "fh": 2, "block": false, "fade": true, "fadeAlpha": 0.3}
+		"fw": 6, "fh": 2, "block": false, "fade": true, "fadeAlpha": 0.3,
+		"hole": true}
 ]
 
 # 角色像素图（12×18，两帧走路）
@@ -824,7 +826,7 @@ func _process(delta: float) -> void:
 ## 每帧刷新：被建筑/树木挡住时，物件自己渐隐
 func _update_occlusion() -> void:
 	for p in props:
-		p.set_occluded(p.is_blocking_view(player.position))
+		p.set_occluded(p.is_blocking_view(player.position), player.position)
 	_update_player_layering()
 
 
