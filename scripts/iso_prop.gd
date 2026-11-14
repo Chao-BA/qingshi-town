@@ -127,6 +127,35 @@ func set_occluded(v: bool) -> void:
 	target_alpha = fade_alpha if v else 1.0
 
 
+## 角色与建筑（实体基座）的前后层关系（动态 z 排序用）
+## 宽建筑的 y-sort 单锚点会误盖站在其侧前方墙段的角色，需要按重叠列逐格判定：
+##   1 = 角色在建筑前方（应画在建筑之上）→ z_index = 1
+##  -1 = 角色在建筑后方（应画在建筑之下）→ z_index = -1
+##   0 = 无屏幕重叠（交给默认 y-sort）
+func player_layer(p_foot: Vector2) -> int:
+	var r := screen_rect()
+	var body := p_foot + Vector2(0, -20)
+	if body.x < r.position.x or body.x > r.end.x or body.y < r.position.y or body.y > r.end.y:
+		return 0
+	# 角色等轴深度 = 屏幕 y / HH = gx + gy
+	var p_depth := p_foot.y / HH
+	var maxd := -1e9
+	var covered := false
+	for cell in cells:
+		var sx := float(cell.x - cell.y) * HW
+		if body.x < sx - HW or body.x > sx + HW:
+			continue
+		covered = true
+		maxd = maxf(maxd, float(cell.x + cell.y))
+	if not covered:
+		return 0
+	if p_depth > maxd:
+		return 1
+	if p_depth < maxd:
+		return -1
+	return 1  # 深度相等视为前方
+
+
 func _process(delta: float) -> void:
 	if not is_equal_approx(modulate.a, target_alpha):
 		modulate.a = lerpf(modulate.a, target_alpha, minf(1.0, fade_speed * delta))

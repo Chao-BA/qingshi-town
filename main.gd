@@ -825,6 +825,22 @@ func _process(delta: float) -> void:
 func _update_occlusion() -> void:
 	for p in props:
 		p.set_occluded(p.is_blocking_view(player.position))
+	_update_player_layering()
+
+
+## 宽建筑深度修正：角色与实体基座屏幕重叠时按逐格深度动态调 z，
+## 避免"站在房子侧前方却被房子盖住"（y-sort 单锚点的固有缺陷）
+func _update_player_layering() -> void:
+	var z := 0
+	for p in props:
+		if not p.data.get("block", false):
+			continue
+		var l: int = p.player_layer(player.position)
+		if l == 1:
+			z = maxi(z, 1)
+		elif l == -1:
+			z = mini(z, -1)
+	player.z_index = z
 
 
 func _update_player_pos(t: float) -> void:
