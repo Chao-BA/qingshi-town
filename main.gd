@@ -162,13 +162,13 @@ func _ready() -> void:
 		_self_test()
 	if "--fade-test" in OS.get_cmdline_user_args():
 		_fade_test()
-	if "--grid" in OS.get_cmdline_user_args():
-		_build_debug_grid()
+	# 网格线常驻显示：白色瓦片格线 + 房子占格红线（用户要求）
+	_build_debug_grid()
 	if "--manifest" in OS.get_cmdline_user_args():
 		_export_manifest()
 
 
-# ---------------- 调试网格（--grid） ----------------
+# ---------------- 网格线（常驻） ----------------
 ## 叠画等距格线 + 每个物件的 footprint 菱形，用来核对"房子到底占了几格"
 func _build_debug_grid() -> void:
 	var g := Layer.new()
