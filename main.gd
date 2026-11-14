@@ -73,7 +73,15 @@ var PROPS := [
 		"msx": 0.65, "msy": 0.65, "mox": 81.5, "moy": 215.0,
 		"fw": 1, "fh": 1, "block": true,
 		"hole": true, "fade": true, "fadeAlpha": 0.3, "holeRadius": 36.0,
-		"fadeGap": 1.0}
+		"fadeGap": 1.0},
+	# 3×3 池塘（地图右下角，参考用户提供的等距池塘图）：锚点 (15,12)，footprint (13..15, 10..12)
+	#   素材管线：参考图(JPEG) → Godot 转 PNG → gen_pond3.js（泛洪抠白底+最大连通域去水印+清晕
+	#   + 陡菱形0.74纵向压缩到标准2:1 1886×943 + 裁剪）
+	#   S 顶点 (947,942) 对准 footprint 南顶点；msx = 192/1886 = 0.10180
+	#   地面贴片：block 不可走（角色无法踏入），参与动态分层（南侧站位不被盖），无遮挡渐隐
+	{"name": "池塘", "src": "res://assets/pond3.png", "x": 15, "y": 12,
+		"msx": 0.10180, "msy": 0.10180, "mox": 947.0, "moy": 942.0,
+		"fw": 3, "fh": 3, "block": true}
 ]
 
 # 角色像素图（12×18，两帧走路）

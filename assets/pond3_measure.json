@@ -1,0 +1,21 @@
+{
+  "src": "assets/raw/pond_ref.png",
+  "out": "assets/pond3.png",
+  "outSize": [
+    1890,
+    945
+  ],
+  "canvas": [
+    15,
+    0,
+    1904,
+    944
+  ],
+  "S_vertex": [
+    947,
+    942
+  ],
+  "diamondW": 1886,
+  "diamondH": 943,
+  "msx_for_3x3": 0.10180275715800637
+}
