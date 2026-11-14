@@ -1,0 +1,117 @@
+class_name IsoProp
+extends Node2D
+## 等距独立物件：数据驱动实例化，底边对齐网格，被角色遮挡时自动渐隐
+##
+## 渐隐判定（重写版）：逐格判定，只有角色确实在建筑“背面”时才渐隐
+##   1. 角色躯干必须落在贴图包围盒内（保证真的有重叠）
+##   2. 遍历 footprint 每一格：该格在屏幕上的水平范围要覆盖角色
+##   3. 且该格的等轴深度 (gx+gy) 明显大于角色深度 —— 即格子在角色“前方”（靠镜头一侧）
+##   → 三条同时满足才算被遮挡，站正面/侧面靠近都不会误触发
+
+const TH := 32.0
+const HW := 32.0
+const HH := 16.0
+
+var data: Dictionary = {}
+var sprite: Sprite2D
+var cells: Array[Vector2i] = []   # footprint 占用的格（世界网格坐标）
+var disp_w: float = 0.0           # 显示宽度（逻辑像素）
+var disp_h: float = 0.0           # 显示高度（按贴图比例）
+var sort_depth: float = 0.0       # 底部接地点 y（深度排序基准）
+var fade_alpha: float = 0.42      # 遮挡时的目标透明度
+var fade_speed: float = 9.0       # 渐隐/恢复速度
+var target_alpha: float = 1.0
+var occluded: bool = false
+
+
+func setup(d: Dictionary, anchor: Vector2i) -> void:
+	data = d
+	var tex: Texture2D = d["tex"]
+	disp_w = float(d["W"])
+	disp_h = disp_w * float(tex.get_height()) / float(tex.get_width())
+
+	sprite = Sprite2D.new()
+	sprite.name = "Sprite"
+	sprite.texture = tex
+	sprite.centered = false
+	sprite.scale = Vector2(disp_w / float(tex.get_width()), disp_h / float(tex.get_height()))
+
+	# 多格物件（建筑）底边落在 footprint 南顶点；单格物件底边落在格中心
+	var fw := int(d.get("fw", 1))
+	var fh := int(d.get("fh", 1))
+	var multi := fw * fh > 1
+	var ax := float(d.get("alignX", 0.5))
+	sprite.position = Vector2(-ax * disp_w, (TH - disp_h) if multi else -disp_h)
+	add_child(sprite)
+
+	# footprint 展开：锚点格 (anchor) 是最南格，向西北扩 fw×fh
+	for yy in fh:
+		for xx in fw:
+			cells.append(Vector2i(anchor.x - fw + 1 + xx, anchor.y - fh + 1 + yy))
+
+	sort_depth = position.y + (TH if multi else 0.0)
+	fade_alpha = float(d.get("fadeAlpha", 0.42))
+
+	# 可选微调偏移（双层建筑的上层精灵用，单位：逻辑像素）
+	sprite.position += Vector2(float(d.get("xOff", 0.0)), float(d.get("yOff", 0.0)))
+
+	# solid = true：生成 StaticBody2D + footprint 菱形碰撞体
+	# （走格移动用格子阻挡，这个碰撞体留给将来的自由移动/抛射物）
+	if d.get("solid", false):
+		var body := StaticBody2D.new()
+		body.name = "Body"
+		var col := CollisionPolygon2D.new()
+		col.polygon = _footprint_polygon(anchor, fw, fh)
+		body.add_child(col)
+		add_child(body)
+
+
+## footprint 菱形四角（节点局部坐标）
+func _footprint_polygon(anchor: Vector2i, fw: int, fh: int) -> PackedVector2Array:
+	var gx0 := anchor.x - fw + 1
+	var gy0 := anchor.y - fh + 1
+	var o := Vector2(float(anchor.x - anchor.y) * HW, float(anchor.x + anchor.y) * HH)
+	var n := Vector2(float(gx0 - gy0) * HW, float(gx0 + gy0) * HH) - o + Vector2(0, -HH)
+	var e := Vector2(float(anchor.x - gy0) * HW, float(anchor.x + gy0) * HH) - o + Vector2(HW, 0)
+	var s := Vector2(float(anchor.x - anchor.y) * HW, float(anchor.x + anchor.y) * HH) - o + Vector2(0, HH)
+	var w := Vector2(float(gx0 - anchor.y) * HW, float(gx0 + anchor.y) * HH) - o + Vector2(-HW, 0)
+	return PackedVector2Array([n, e, s, w])
+
+
+## 物件在屏幕上的包围矩形（世界坐标）
+func screen_rect() -> Rect2:
+	return Rect2(global_position + sprite.position, Vector2(disp_w, disp_h))
+
+
+## 角色是否被此物件遮挡（角色在物件背面）
+## p_foot: 角色脚点（世界坐标）
+func is_blocking_view(p_foot: Vector2) -> bool:
+	if not data.get("fade", false):
+		return false
+
+	# 1) 躯干点必须落在贴图包围盒内
+	var body := p_foot + Vector2(0, -20)
+	if not screen_rect().has_point(body):
+		return false
+
+	# 角色的等轴深度：屏幕 y / HH = gx + gy
+	var p_depth := p_foot.y / HH
+
+	# 2)+3) 逐格：水平覆盖 + 格子确实在角色前方
+	for cell in cells:
+		var sx := float(cell.x - cell.y) * HW
+		if body.x < sx - HW or body.x > sx + HW:
+			continue
+		if float(cell.x + cell.y) >= p_depth + 1.5:
+			return true
+	return false
+
+
+func set_occluded(v: bool) -> void:
+	occluded = v
+	target_alpha = fade_alpha if v else 1.0
+
+
+func _process(delta: float) -> void:
+	if not is_equal_approx(modulate.a, target_alpha):
+		modulate.a = lerpf(modulate.a, target_alpha, minf(1.0, fade_speed * delta))

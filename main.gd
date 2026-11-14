@@ -1,0 +1,773 @@
+extends Node2D
+## 青石镇 · 等距原型（Godot 版）
+## 2:1 菱形瓦片 / 深度排序遮挡 / 格子碰撞 / WASD 四向走格 / 点击 BFS 寻路
+## 素材：AI 生成的像素风建筑，作为深度实体（房屋）或地面贴片（广场、桥）贴入
+
+# ---------------- 网格与尺寸 ----------------
+const TW := 64
+const TH := 32
+const HW := 32.0
+const HH := 16.0
+const MAPW := 16
+const MAPH := 16
+const STEP := 0.20          # 每走一格耗时（秒）
+const SPRITE_SCALE := 3.0   # 角色像素放大倍数
+
+# 地图：g草地 p土路 m石板 v菜畦 t树 r石
+const ROWS := [
+	"gggggggggggggggg",
+	"gggggggggggggggg",
+	"gggggggggggggggg",
+	"gggggggggggggggg",
+	"gggggggggggggggg",
+	"gggggggggmgggggg",
+	"gggggggggggggggg",
+	"ggvggggggmggrggg",
+	"gggmmmmmmmmmgggg",
+	"gggggggggggggggg",
+	"gggggggggggggggg",
+	"gggggggggggggggg",
+	"gggggggggggggggg",
+	"gggggggggggggggg",
+	"gggggggmgggggggg",
+	"gggggggggggggggg"
+]
+
+# AI 像素素材地块（已清空：平台回归干净地表，等待新素材逐个加入）
+#   depth  = 深度实体（房屋），footprint 全不可走，按地台南格做深度排序
+#   ground = 地面贴片（广场 / 桥），画在地表之上，blocked 子矩形不可走（相对格）
+var SCENES := []
+
+# 独立物件：贴图底边对齐基准线，可挂碰撞
+#   W = 显示宽度（逻辑像素），alignX = 底部顶点在图中的水平比例（抠图 tipX 输出）
+#   fw/fh = footprint 占格（默认 1x1），锚点格 (x,y) 为 footprint 最南格
+#   block = true 时 footprint 全部不可走；多格物件按建筑方式对齐（底边落在 footprint 南顶点）
+#   fade / fadeAlpha = 是否参与“角色遮挡渐隐”，以及被遮挡时的透明度
+var PROPS := [
+	{"name": "古树", "src": "res://assets/tree.png", "x": 2, "y": 0, "W": 104.0, "alignX": 0.5109, "block": true,
+		"fade": true, "fadeAlpha": 0.5},
+	{"name": "古树", "src": "res://assets/tree.png", "x": 14, "y": 0, "W": 112.0, "alignX": 0.5109, "block": true,
+		"fade": true, "fadeAlpha": 0.5},
+	{"name": "古树", "src": "res://assets/tree.png", "x": 1, "y": 5, "W": 112.0, "alignX": 0.5109, "block": true,
+		"fade": true, "fadeAlpha": 0.5},
+	{"name": "古树", "src": "res://assets/tree.png", "x": 0, "y": 11, "W": 104.0, "alignX": 0.5109, "block": true,
+		"fade": true, "fadeAlpha": 0.5},
+	{"name": "古树", "src": "res://assets/tree.png", "x": 14, "y": 11, "W": 112.0, "alignX": 0.5109, "block": true,
+		"fade": true, "fadeAlpha": 0.5},
+	{"name": "古树", "src": "res://assets/tree.png", "x": 6, "y": 14, "W": 112.0, "alignX": 0.5109, "block": true,
+		"fade": true, "fadeAlpha": 0.5},
+	{"name": "山石", "src": "res://assets/rock.png", "x": 6, "y": 5, "W": 96.0, "alignX": 0.526, "block": true},
+	{"name": "山石", "src": "res://assets/rock.png", "x": 12, "y": 8, "W": 96.0, "alignX": 0.526, "block": true},
+	{"name": "山石", "src": "res://assets/rock.png", "x": 3, "y": 10, "W": 96.0, "alignX": 0.526, "block": true},
+	{"name": "茅草民居", "src": "res://assets/cottage2.png", "x": 8, "y": 5, "W": 120.0, "alignX": 0.4364,
+		"fw": 2, "fh": 2, "block": true, "fade": true, "fadeAlpha": 0.34},
+	{"name": "茅草民居", "src": "res://assets/cottage2.png", "x": 13, "y": 11, "W": 120.0, "alignX": 0.4364,
+		"fw": 2, "fh": 2, "block": true, "fade": true, "fadeAlpha": 0.34},
+	# 大型厅堂（2×8）：基座（石基+墙体，永远不透明，带碰撞）+ 屋顶（单独一层，被遮挡时渐隐）
+	#   两层锚点相同；屋顶用画布坐标映射偏移叠放到墙上
+	{"name": "大厅基座", "src": "res://assets/hall_base.png", "x": 14, "y": 2, "W": 535.0, "alignX": 0.6877,
+		"fw": 8, "fh": 2, "block": true, "solid": true},
+	{"name": "大厅屋顶", "src": "res://assets/hall_roof.png", "x": 14, "y": 2, "W": 531.0, "alignX": 0.6853,
+		"fw": 8, "fh": 2, "block": false, "fade": true, "fadeAlpha": 0.3, "yOff": -102.3}
+]
+
+# 角色像素图（12×18，两帧走路）
+const SPRITE_PAL := {
+	"h": Color("2b2320"), "s": Color("e8c39a"), "e": Color("1a1410"),
+	"r": Color("4a6f9e"), "R": Color("2f4d73"), "b": Color("8a5a2b"),
+	"f": Color("3a2f26")
+}
+const FRAME_A := [
+	"...hhhhhh...",
+	"..hhhhhhhh..",
+	"..hssssssh..",
+	"..hsessesh..",
+	"..hssssssh..",
+	"...ssssss...",
+	"...rrrrrr...",
+	"..rrrrrrrr..",
+	".srrrrrrrrs.",
+	".srrRRRRrrs.",
+	".srrRRRRrrs.",
+	"..rrRRRRrr..",
+	"..rbrrrrbr..",
+	"..bbbbbbbb..",
+	"..rrr..rrr..",
+	"..rrr..rrr..",
+	"..fff..fff..",
+	"...f....f..."
+]
+const FRAME_B := [
+	"...hhhhhh...",
+	"..hhhhhhhh..",
+	"..hssssssh..",
+	"..hsessesh..",
+	"..hssssssh..",
+	"...ssssss...",
+	"...rrrrrr...",
+	"..rrrrrrrr..",
+	".srrrrrrrrs.",
+	".srrRRRRrrs.",
+	".srrRRRRrrs.",
+	"..rrRRRRrr..",
+	"..rbrrrrbr..",
+	"..bbbbbbbb..",
+	"..rrrr.rrr..",
+	"..rr....rr..",
+	".ff......ff.",
+	"............"
+]
+
+
+# ---------------- 通用绘制层 ----------------
+class Layer extends Node2D:
+	var host: Node
+	var method: String = ""
+	func _draw() -> void:
+		host.call(method, self)
+
+
+# ---------------- 状态 ----------------
+var blocked: Array = []          # blocked[y][x] -> bool
+var ground_layer: Layer
+var entity_layer: Node2D
+var props: Array = []            # 所有 IsoProp 节点（供遮挡渐隐遍历）
+var player: Node2D
+var player_sprite: Sprite2D
+var frames: Array = []
+var cam: Camera2D
+var hud: Label
+
+var px: int = 9
+var py: int = 8
+var from_tile := Vector2i(9, 8)
+var to_tile := Vector2i(9, 8)
+var moving := false
+var mt := 0.0
+var path: Array = []
+
+
+func _ready() -> void:
+	# 调试参数：--at=x,y 指定出生格（用于验证遮挡渐隐）
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--at="):
+			var v := a.substr(5).split(",")
+			if v.size() == 2:
+				px = int(v[0])
+				py = int(v[1])
+				from_tile = Vector2i(px, py)
+				to_tile = from_tile
+	for s in SCENES:
+		s["tex"] = load(s["src"])
+	for p in PROPS:
+		p["tex"] = load(p["src"])
+	_build_blocked()
+	_build_ground()
+	_build_entities()
+	_build_player()
+	_build_camera()
+	_build_hud()
+	for a in OS.get_cmdline_user_args():
+		if a == "--shot" or a.begins_with("--shot="):
+			_capture()
+	if "--test" in OS.get_cmdline_user_args():
+		_self_test()
+	if "--fade-test" in OS.get_cmdline_user_args():
+		_fade_test()
+	if "--manifest" in OS.get_cmdline_user_args():
+		_export_manifest()
+
+
+# ---------------- 素材清单导出 ----------------
+## 把 PROPS 全部参数导成与引擎无关的 JSON（换引擎/重建工程时按此表重新接入）
+## 通用公式（任何平台）：显示宽 = 图片px宽 × (fw+fh) × 半格宽 ÷ 图内地基菱形px宽
+##   单格物件（fw=fh=1）直接用 display_w / tile_w 的比例换算
+func _export_manifest() -> void:
+	var items: Array = []
+	for p in PROPS:
+		var tex: Texture2D = p["tex"]
+		var pw := tex.get_width()
+		var ph := tex.get_height()
+		var fw: int = int(p.get("fw", 1))
+		var fh: int = int(p.get("fh", 1))
+		var dw: float = float(p["W"])
+		var d := {}
+		d["file"] = String(p["src"]).replace("res://", "")
+		d["px"] = [pw, ph]
+		d["name"] = p.get("name", "")
+		d["footprint"] = [fw, fh]
+		d["anchor_tile"] = [int(p["x"]), int(p["y"])]
+		d["anchor_note"] = "footprint 最南角格；footprint 向西北 (x-fw+1, y-fh+1) 展开"
+		d["align_bottom_x_ratio"] = float(p.get("alignX", 0.5))
+		d["display_w"] = dw
+		d["display_w_in_tiles"] = snappedf(dw / (float(HW) * 2.0), 0.001)
+		d["display_h"] = snappedf(dw * float(ph) / float(pw), 0.1)
+		d["y_offset"] = float(p.get("yOff", 0.0))
+		d["x_offset"] = float(p.get("xOff", 0.0))
+		d["blocks_walk"] = bool(p.get("block", false))
+		d["has_physics_body"] = bool(p.get("solid", false))
+		d["fades_when_occluded"] = bool(p.get("fade", false))
+		d["fade_alpha"] = float(p.get("fadeAlpha", 0.42))
+		items.append(d)
+	var manifest := {}
+	manifest["generated_by"] = "godot-game/main.gd -- --manifest"
+	manifest["engine"] = "Godot 4.7.2"
+	manifest["tile"] = {"w": HW * 2, "h": HH * 2, "half_w": HW, "half_h": HH}
+	manifest["coordinate_system"] = "2:1 等轴菱形瓦片；屏幕 x 向右、y 向下；深度按 gx+gy 排序"
+	manifest["notes"] = [
+		"align_bottom_x_ratio = 贴图底边顶点在图片宽度上的水平比例（抠图工具 tipX 输出）",
+		"display_w = 当 tile.w=64 时的显示宽度（逻辑像素）；换平台按 display_w_in_tiles * 你的 tile.w 换算",
+		"双层建筑：基座与屋顶 anchor_tile 相同，屋顶靠 y_offset 抬到屋檐高度，屋顶不参与阻挡",
+		"所有 PNG 已带 alpha 通道，白底与水印已清除"
+	]
+	manifest["items"] = items
+	var f := FileAccess.open("res://assets/manifest.json", FileAccess.WRITE)
+	if f:
+		f.store_string(JSON.stringify(manifest, "  "))
+		f.close()
+		print("MANIFEST saved assets/manifest.json items=", items.size())
+	else:
+		print("MANIFEST FAILED")
+	get_tree().quit(0)
+
+
+# ---------------- 遮挡渐隐判定测试 ----------------
+## 断言：站在建筑正面不渐隐，站在建筑背面才渐隐，离远了不渐隐
+func _fade_test() -> void:
+	var fails := 0
+	for p in props:
+		if not p.data.get("fade", false):
+			continue
+		var fw := int(p.data.get("fw", 1))
+		var fh := int(p.data.get("fh", 1))
+		if fw * fh <= 1:
+			continue   # 只看建筑
+		var ax := int(p.data["x"])
+		var ay := int(p.data["y"])
+		var front := tile_center(ax, ay + 1)               # 正前方一格
+		var back := tile_center(ax - fw + 1, ay - fh)      # 背面一格
+		var far := tile_center(0, 15)
+
+		var b_front: bool = p.is_blocking_view(front)
+		var b_back: bool = p.is_blocking_view(back)
+		var b_far: bool = p.is_blocking_view(far)
+
+		if b_front:
+			print("FAIL 正面误判渐隐 ", p.name, " @", ax, ",", ay)
+			fails += 1
+		if not b_back:
+			print("FAIL 背面未渐隐 ", p.name, " @", ax, ",", ay)
+			fails += 1
+		if b_far:
+			print("FAIL 远处误判渐隐 ", p.name)
+			fails += 1
+		print("  ", p.name, " 正面=", b_front, " 背面=", b_back, " 远处=", b_far)
+	print("FADETEST fails=", fails)
+	get_tree().quit(1 if fails > 0 else 0)
+
+
+# ---------------- 自检 ----------------
+func _self_test() -> void:
+	var fails := 0
+	# 1) 房屋 footprint 全部不可走
+	for s in SCENES:
+		if s["kind"] != "depth":
+			continue
+		for yy in s["h"]:
+			for xx in s["w"]:
+				if walkable(int(s["x"]) + xx, int(s["y"]) + yy):
+					print("FAIL 房屋内可走 ", int(s["x"]) + xx, ",", int(s["y"]) + yy)
+					fails += 1
+	# 2) 物件 footprint 全部不可走
+	for p in PROPS:
+		if not p.get("block", true):
+			continue
+		var fw: int = p.get("fw", 1)
+		var fh: int = p.get("fh", 1)
+		for yy in fh:
+			for xx in fw:
+				var tx: int = int(p["x"]) - fw + 1 + xx
+				var ty: int = int(p["y"]) - fh + 1 + yy
+				if walkable(tx, ty):
+					print("FAIL 物件内可走 ", tx, ",", ty)
+					fails += 1
+	# 3) 出生点可达若干目标，且路径不穿障碍
+	var targets := [Vector2i(1, 1), Vector2i(15, 1), Vector2i(1, 14), Vector2i(14, 14), Vector2i(9, 12)]
+	for t in targets:
+		var p := _find_path(Vector2i(px, py), t)
+		if p.is_empty():
+			print("FAIL 不可达 ", t)
+			fails += 1
+			continue
+		var c := Vector2i(px, py)
+		for step in p:
+			if not walkable(step.x, step.y):
+				print("FAIL 路径穿障碍 ", c, " -> ", step)
+				fails += 1
+			c = step
+	# 4) 障碍格寻路必须失败
+	for t in [Vector2i(6, 5), Vector2i(12, 8), Vector2i(3, 10), Vector2i(7, 4), Vector2i(12, 10)]:
+		if not _find_path(Vector2i(px, py), t).is_empty():
+			print("FAIL 竟可进入障碍 ", t)
+			fails += 1
+	print("SELFTEST fails=", fails)
+	get_tree().quit(1 if fails > 0 else 0)
+
+
+# ---------------- 坐标换算 ----------------
+func iso_x(gx: float, gy: float) -> float:
+	return (gx - gy) * HW
+
+
+func iso_y(gx: float, gy: float) -> float:
+	return (gx + gy) * HH
+
+
+func tile_center(tx: int, ty: int) -> Vector2:
+	return Vector2(iso_x(tx, ty), iso_y(tx, ty))
+
+
+func screen_to_tile(p: Vector2) -> Vector2i:
+	var gx := (p.x / HW + p.y / HH) / 2.0
+	var gy := (p.y / HH - p.x / HW) / 2.0
+	return Vector2i(int(floor(gx)), int(floor(gy)))
+
+
+# ---------------- 碰撞 ----------------
+func _build_blocked() -> void:
+	for y in MAPH:
+		var row: Array = []
+		var line: String = ROWS[y]
+		for x in MAPW:
+			row.append("trv".contains(line.substr(x, 1)))
+		blocked.append(row)
+	for s in SCENES:
+		var sx: int = s["x"]
+		var sy: int = s["y"]
+		if s["kind"] == "depth":
+			for yy in s["h"]:
+				for xx in s["w"]:
+					blocked[sy + yy][sx + xx] = true
+		else:
+			var spec: String = s["blocked"]
+			if spec == "":
+				continue
+			for part in spec.split(";", false):
+				var n: PackedStringArray = part.split(",")
+				if n.size() < 4:
+					continue
+				var bx := int(n[0])
+				var by := int(n[1])
+				var bw := int(n[2])
+				var bh := int(n[3])
+				for yy2 in bh:
+					for xx2 in bw:
+						var tx := sx + bx + xx2
+						var ty := sy + by + yy2
+						if tx >= 0 and ty >= 0 and tx < MAPW and ty < MAPH:
+							blocked[ty][tx] = true
+	# 独立物件占格（footprint = 锚点格向北/西扩展 fw×fh）
+	for p in PROPS:
+		if not p.get("block", true):
+			continue
+		var fw: int = p.get("fw", 1)
+		var fh: int = p.get("fh", 1)
+		for yy in fh:
+			for xx in fw:
+				var ptx: int = int(p["x"]) - fw + 1 + xx
+				var pty: int = int(p["y"]) - fh + 1 + yy
+				if ptx >= 0 and pty >= 0 and ptx < MAPW and pty < MAPH:
+					blocked[pty][ptx] = true
+
+
+func walkable(tx: int, ty: int) -> bool:
+	if tx < 0 or ty < 0 or tx >= MAPW or ty >= MAPH:
+		return false
+	return not blocked[ty][tx]
+
+
+# ---------------- 地表 ----------------
+func _build_ground() -> void:
+	ground_layer = Layer.new()
+	ground_layer.name = "Ground"
+	ground_layer.host = self
+	ground_layer.method = "_draw_ground"
+	ground_layer.z_index = -20
+	add_child(ground_layer)
+
+
+func _draw_ground(ci: CanvasItem) -> void:
+	_draw_plateau(ci)
+	for d in MAPW + MAPH - 1:
+		var x0: int = max(0, d - MAPH + 1)
+		var x1: int = min(MAPW - 1, d)
+		for x in range(x0, x1 + 1):
+			_draw_tile(ci, x, d - x)
+	# 地面贴片（广场 / 桥）
+	for s in SCENES:
+		if s["kind"] != "ground":
+			continue
+		var tex: Texture2D = s["tex"]
+		if tex == null:
+			continue
+		var gx := iso_x(s["x"], s["y"] + s["h"] - 1) - HW - 4.0
+		var gy := iso_y(s["x"], s["y"]) - 4.0
+		var span: float = float(int(s["w"]) + int(s["h"]))
+		var gw := span * HW + 8.0
+		var gh := span * HH + 8.0
+		ci.draw_texture_rect(tex, Rect2(gx, gy, gw, gh), false)
+
+
+## 台地侧面（地图悬浮感）
+func _draw_plateau(ci: CanvasItem) -> void:
+	var deep := 86.0
+	# 边界取地图菱形的真实角点：西角西顶点 / 南角南顶点 / 东角东顶点
+	var a := Vector2(iso_x(0, MAPH - 1) - HW, iso_y(0, MAPH - 1))
+	var b := Vector2(iso_x(MAPW - 1, MAPH - 1), iso_y(MAPW - 1, MAPH - 1) + TH)
+	var e := Vector2(iso_x(MAPW - 1, 0) + HW, iso_y(MAPW - 1, 0))
+	# 左（西南）侧面：背光暗
+	ci.draw_colored_polygon(PackedVector2Array([a, b, b + Vector2(0, deep), a + Vector2(0, deep)]),
+		Color("4a3c28"))
+	# 右（东南）侧面：受光亮
+	ci.draw_colored_polygon(PackedVector2Array([b, e, e + Vector2(0, deep), b + Vector2(0, deep)]),
+		Color("6b5638"))
+	# 土层分层线
+	for i in range(1, 5):
+		var yoff := deep * float(i) / 5.0
+		ci.draw_line(a + Vector2(0, yoff), b + Vector2(0, yoff), Color(0, 0, 0, 0.16), 1.0)
+		ci.draw_line(b + Vector2(0, yoff), e + Vector2(0, yoff), Color(0, 0, 0, 0.12), 1.0)
+	# 草皮沿
+	ci.draw_line(a, b, Color("33471f"), 3.0)
+	ci.draw_line(b, e, Color("40592e"), 3.0)
+
+
+func _tile_color(ch: String, x: int, y: int) -> Color:
+	var n := _hash(x, y, 7) * 0.06 - 0.03
+	match ch:
+		"m":
+			return Color(0.545 + n, 0.545 + n, 0.510 + n)
+		"p":
+			return Color(0.545 + n, 0.445 + n, 0.310 + n)
+		"v":
+			return Color(0.345 + n, 0.255 + n, 0.180 + n)
+		_:
+			return Color(0.360 + n, 0.490 + n, 0.275 + n)
+
+
+func _draw_tile(ci: CanvasItem, x: int, y: int) -> void:
+	var ch: String = ROWS[y].substr(x, 1)
+	var c := tile_center(x, y)
+	var base := _tile_color(ch, x, y)
+	var pts := PackedVector2Array([
+		c + Vector2(0, -HH), c + Vector2(HW, 0), c + Vector2(0, HH), c + Vector2(-HW, 0)
+	])
+	ci.draw_colored_polygon(pts, base)
+	if ch == "m":
+		# 石板缝
+		ci.draw_line(c + Vector2(-HW * 0.5, -HH * 0.5), c + Vector2(HW * 0.1, HH * 0.1),
+			base.darkened(0.18), 1.0)
+	elif ch == "v":
+		# 菜畦：三行菜苗
+		for i in range(-1, 2):
+			ci.draw_rect(Rect2(c + Vector2(-10 + i * 2, i * 4 - 2), Vector2(20, 2)),
+				Color("4e7a33").darkened(_hash(x, y, i + 3) * 0.25))
+	elif ch == "t" or ch == "r":
+		pass
+	else:
+		# 草地噪点
+		for i in 3:
+			var ox := (_hash(x, y, i) - 0.5) * (HW * 1.2)
+			var oy := (_hash(x, y, i + 11) - 0.5) * (HH * 1.2)
+			var p := c + Vector2(ox, oy)
+			var col := base.lightened(0.10) if i % 2 == 0 else base.darkened(0.10)
+			ci.draw_rect(Rect2(p, Vector2(2, 2)), col)
+
+
+func _hash(x: int, y: int, s: int) -> float:
+	var h := (x * 374761393 + y * 668265263 + s * 144665) & 0x7fffffff
+	h = (h ^ (h >> 13)) * 1274126177 & 0x7fffffff
+	return float(h % 1000) / 1000.0
+
+
+# ---------------- 实体层 ----------------
+func _build_entities() -> void:
+	entity_layer = Node2D.new()
+	entity_layer.name = "Entities"
+	entity_layer.y_sort_enabled = true
+	add_child(entity_layer)
+
+	for s in SCENES:
+		s["tex"] = load(s["src"])
+
+	# 树、石（地图点景，也走深度排序）
+	for y in MAPH:
+		for x in MAPW:
+			var ch: String = ROWS[y].substr(x, 1)
+			if ch != "t" and ch != "r":
+				continue
+			var node := Layer.new()
+			node.host = self
+			node.method = "_draw_tree" if ch == "t" else "_draw_rock"
+			node.position = tile_center(x, y)
+			node.set_meta("seed", x * 31 + y * 17)
+			entity_layer.add_child(node)
+
+	# 房屋（SCENES.depth）：统一走 IsoProp，数据里的 w/h 归一成 fw/fh
+	for s in SCENES:
+		if s["kind"] != "depth":
+			continue
+		var d: Dictionary = s.duplicate()
+		d["fw"] = int(s["w"])
+		d["fh"] = int(s["h"])
+		d["fade"] = true
+		d["fadeAlpha"] = 0.34
+		_spawn_prop(d, int(s["x"]) + int(s["w"]) - 1, int(s["y"]) + int(s["h"]) - 1)
+
+	# 独立物件：底边对齐基准线，按锚点格（footprint 最南格）做深度排序
+	for p in PROPS:
+		_spawn_prop(p, int(p["x"]), int(p["y"]))
+
+
+## 实例化一个独立物件到实体层（数据驱动 → 节点）
+func _spawn_prop(d: Dictionary, ax: int, ay: int) -> void:
+	var node := IsoProp.new()
+	node.name = "%s_%d_%d" % [d.get("name", "prop"), ax, ay]
+	node.position = tile_center(ax, ay)
+	node.setup(d, Vector2i(ax, ay))
+	entity_layer.add_child(node)
+	props.append(node)
+
+
+func _draw_tree(ci: CanvasItem) -> void:
+	var seed: int = ci.get_meta("seed", 0)
+	var sway := (_hash(seed, 3, 1) - 0.5) * 3.0
+	# 影子
+	ci.draw_colored_polygon(_ellipse(Vector2(0, 0), 11, 5), Color(0, 0, 0, 0.18))
+	# 树干
+	ci.draw_rect(Rect2(Vector2(-2, -18), Vector2(4, 18)), Color("5a4227"))
+	# 树冠三层
+	var blobs := [
+		[Vector2(0, -34), 15.0, Color("2f4a24")],
+		[Vector2(-6 + sway, -40), 12.0, Color("3a5a2b")],
+		[Vector2(6 + sway, -42), 12.0, Color("446830")],
+		[Vector2(0 + sway, -48), 10.0, Color("527a37")]
+	]
+	for b in blobs:
+		ci.draw_colored_polygon(_ellipse(b[0], b[1], b[1] * 0.78), b[2])
+
+
+func _draw_rock(ci: CanvasItem) -> void:
+	ci.draw_colored_polygon(_ellipse(Vector2(0, 0), 10, 4), Color(0, 0, 0, 0.18))
+	ci.draw_colored_polygon(PackedVector2Array([
+		Vector2(-9, 0), Vector2(-6, -7), Vector2(0, -10), Vector2(7, -6), Vector2(9, 0)
+	]), Color("7b7b74"))
+	ci.draw_colored_polygon(PackedVector2Array([
+		Vector2(-6, -7), Vector2(0, -10), Vector2(7, -6), Vector2(0, -4)
+	]), Color("9a9a90"))
+
+
+func _ellipse(c: Vector2, rx: float, ry: float) -> PackedVector2Array:
+	var pts := PackedVector2Array()
+	for i in 12:
+		var a := TAU * float(i) / 12.0
+		pts.append(c + Vector2(cos(a) * rx, sin(a) * ry))
+	return pts
+
+
+# ---------------- 角色 ----------------
+func _build_player() -> void:
+	frames = [_make_tex(FRAME_A), _make_tex(FRAME_B)]
+	player = Node2D.new()
+	player.name = "Player"
+	player.position = tile_center(px, py)
+	player_sprite = Sprite2D.new()
+	player_sprite.texture = frames[0]
+	player_sprite.centered = false
+	var w: float = 12.0 * SPRITE_SCALE
+	var h: float = 18.0 * SPRITE_SCALE
+	player_sprite.scale = Vector2(SPRITE_SCALE, SPRITE_SCALE)
+	player_sprite.position = Vector2(-w * 0.5, -h)
+	player.add_child(player_sprite)
+	# 影子
+	var shadow := Layer.new()
+	shadow.host = self
+	shadow.method = "_draw_shadow"
+	shadow.z_index = -1
+	player.add_child(shadow)
+	entity_layer.add_child(player)
+
+
+func _draw_shadow(ci: CanvasItem) -> void:
+	ci.draw_colored_polygon(_ellipse(Vector2(0, 0), 8.0, 3.4), Color(0, 0, 0, 0.22))
+
+
+func _make_tex(art: Array) -> ImageTexture:
+	var w: int = (art[0] as String).length()
+	var h: int = art.size()
+	var data := PackedByteArray()
+	data.resize(w * h * 4)
+	for y in h:
+		var line: String = art[y]
+		for x in w:
+			var k := line.substr(x, 1)
+			if not SPRITE_PAL.has(k):
+				continue
+			var c: Color = SPRITE_PAL[k]
+			var i := (y * w + x) * 4
+			data[i] = int(c.r8)
+			data[i + 1] = int(c.g8)
+			data[i + 2] = int(c.b8)
+			data[i + 3] = 255
+	var img := Image.create_from_data(w, h, false, Image.FORMAT_RGBA8, data)
+	return ImageTexture.create_from_image(img)
+
+
+# ---------------- 相机与界面 ----------------
+func _build_camera() -> void:
+	cam = Camera2D.new()
+	cam.position_smoothing_enabled = true
+	cam.position_smoothing_speed = 9.0
+	add_child(cam)
+	cam.make_current()
+	cam.position = player.position
+
+
+func _build_hud() -> void:
+	var cl := CanvasLayer.new()
+	cl.layer = 10
+	add_child(cl)
+	hud = Label.new()
+	hud.text = "WASD / ↑↓←→ 移动    左键点地寻路    走到房屋与树木背后会自动半透明"
+	hud.position = Vector2(6, 2)
+	hud.add_theme_font_size_override("font_size", 9)
+	hud.add_theme_color_override("font_color", Color("f2e6c8"))
+	hud.add_theme_color_override("font_outline_color", Color("181a12"))
+	hud.add_theme_constant_override("outline_size", 3)
+	cl.add_child(hud)
+
+	# 地块名
+	for s in SCENES:
+		var lb := Label.new()
+		lb.text = s["name"]
+		lb.add_theme_font_size_override("font_size", 8)
+		lb.add_theme_color_override("font_color", Color("2a2118"))
+		lb.add_theme_color_override("font_outline_color", Color("efe4c4"))
+		lb.add_theme_constant_override("outline_size", 3)
+		var pos := tile_center(s["x"] + s["w"] / 2, s["y"])
+		lb.position = pos + Vector2(-16, -6)
+		lb.z_index = 100
+		add_child(lb)
+
+
+# ---------------- 输入与移动 ----------------
+func _dir_from_keys() -> Vector2i:
+	if Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP):
+		return Vector2i(0, -1)
+	if Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN):
+		return Vector2i(0, 1)
+	if Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT):
+		return Vector2i(-1, 0)
+	if Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT):
+		return Vector2i(1, 0)
+	return Vector2i.ZERO
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+		var t := screen_to_tile(get_global_mouse_position())
+		path = _find_path(Vector2i(px, py), t)
+
+
+func _find_path(from: Vector2i, to: Vector2i) -> Array:
+	if not walkable(to.x, to.y):
+		return []
+	var seen := {from: true}
+	var prev := {}
+	var q: Array = [from]
+	while not q.is_empty():
+		var cur: Vector2i = q.pop_front()
+		if cur == to:
+			break
+		for d in [Vector2i(0, -1), Vector2i(0, 1), Vector2i(-1, 0), Vector2i(1, 0)]:
+			var nxt: Vector2i = cur + d
+			if seen.has(nxt) or not walkable(nxt.x, nxt.y):
+				continue
+			seen[nxt] = true
+			prev[nxt] = cur
+			q.append(nxt)
+	if not seen.has(to):
+		return []
+	var out: Array = []
+	var c := to
+	while c != from:
+		out.push_front(c)
+		c = prev[c]
+	return out
+
+
+func _try_step(d: Vector2i) -> void:
+	if d == Vector2i.ZERO:
+		return
+	var nx := px + d.x
+	var ny := py + d.y
+	if not walkable(nx, ny):
+		return
+	from_tile = Vector2i(px, py)
+	to_tile = Vector2i(nx, ny)
+	moving = true
+	mt = 0.0
+
+
+func _process(delta: float) -> void:
+	if moving:
+		mt += delta / STEP
+		if mt >= 1.0:
+			mt = 0.0
+			moving = false
+			px = to_tile.x
+			py = to_tile.y
+			from_tile = to_tile
+			_update_player_pos(0.0)
+			player_sprite.texture = frames[0]
+		else:
+			_update_player_pos(mt)
+			player_sprite.texture = frames[1] if int(mt * 4.0) % 2 == 1 else frames[0]
+	else:
+		var d := _dir_from_keys()
+		if d != Vector2i.ZERO:
+			path.clear()
+			_try_step(d)
+		elif not path.is_empty():
+			var nxt: Vector2i = path.pop_front()
+			_try_step(nxt - Vector2i(px, py))
+	_update_occlusion()
+	cam.position = player.position
+
+
+## 每帧刷新：被建筑/树木挡住时，物件自己渐隐
+func _update_occlusion() -> void:
+	for p in props:
+		p.set_occluded(p.is_blocking_view(player.position))
+
+
+func _update_player_pos(t: float) -> void:
+	var gx := lerpf(float(from_tile.x), float(to_tile.x), t)
+	var gy := lerpf(float(from_tile.y), float(to_tile.y), t)
+	player.position = Vector2(iso_x(gx, gy), iso_y(gx, gy))
+
+
+# ---------------- 截图 ----------------
+func _capture() -> void:
+	# --shot=full：拉远相机俯瞰整张地图（验证物件落位用）；默认跟角色视角
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--shot=full"):
+			cam.zoom = Vector2(0.42, 0.42)
+			cam.position_smoothing_enabled = false
+			cam.position = Vector2(0, (MAPW + MAPH) * HH * 0.5)
+	await get_tree().create_timer(1.2).timeout
+	await RenderingServer.frame_post_draw
+	var img := get_viewport().get_texture().get_image()
+	DirAccess.make_dir_recursive_absolute("res://render")
+	var err := img.save_png("res://render/game.png")
+	print("CAPTURE err=", err, " size=", img.get_width(), "x", img.get_height())
+	get_tree().quit()

@@ -1,0 +1,370 @@
+{
+  "coordinate_system": "2:1 等轴菱形瓦片；屏幕 x 向右、y 向下；深度按 gx+gy 排序",
+  "engine": "Godot 4.7.2",
+  "generated_by": "godot-game/main.gd -- --manifest",
+  "items": [
+    {
+      "align_bottom_x_ratio": 0.5109,
+      "anchor_note": "footprint 最南角格；footprint 向西北 (x-fw+1, y-fh+1) 展开",
+      "anchor_tile": [
+        2,
+        0
+      ],
+      "blocks_walk": true,
+      "display_h": 140.4,
+      "display_w": 104.0,
+      "display_w_in_tiles": 1.625,
+      "fade_alpha": 0.5,
+      "fades_when_occluded": true,
+      "file": "assets/tree.png",
+      "footprint": [
+        1,
+        1
+      ],
+      "has_physics_body": false,
+      "name": "古树",
+      "px": [
+        160,
+        216
+      ],
+      "x_offset": 0.0,
+      "y_offset": 0.0
+    },
+    {
+      "align_bottom_x_ratio": 0.5109,
+      "anchor_note": "footprint 最南角格；footprint 向西北 (x-fw+1, y-fh+1) 展开",
+      "anchor_tile": [
+        14,
+        0
+      ],
+      "blocks_walk": true,
+      "display_h": 151.2,
+      "display_w": 112.0,
+      "display_w_in_tiles": 1.75,
+      "fade_alpha": 0.5,
+      "fades_when_occluded": true,
+      "file": "assets/tree.png",
+      "footprint": [
+        1,
+        1
+      ],
+      "has_physics_body": false,
+      "name": "古树",
+      "px": [
+        160,
+        216
+      ],
+      "x_offset": 0.0,
+      "y_offset": 0.0
+    },
+    {
+      "align_bottom_x_ratio": 0.5109,
+      "anchor_note": "footprint 最南角格；footprint 向西北 (x-fw+1, y-fh+1) 展开",
+      "anchor_tile": [
+        1,
+        5
+      ],
+      "blocks_walk": true,
+      "display_h": 151.2,
+      "display_w": 112.0,
+      "display_w_in_tiles": 1.75,
+      "fade_alpha": 0.5,
+      "fades_when_occluded": true,
+      "file": "assets/tree.png",
+      "footprint": [
+        1,
+        1
+      ],
+      "has_physics_body": false,
+      "name": "古树",
+      "px": [
+        160,
+        216
+      ],
+      "x_offset": 0.0,
+      "y_offset": 0.0
+    },
+    {
+      "align_bottom_x_ratio": 0.5109,
+      "anchor_note": "footprint 最南角格；footprint 向西北 (x-fw+1, y-fh+1) 展开",
+      "anchor_tile": [
+        0,
+        11
+      ],
+      "blocks_walk": true,
+      "display_h": 140.4,
+      "display_w": 104.0,
+      "display_w_in_tiles": 1.625,
+      "fade_alpha": 0.5,
+      "fades_when_occluded": true,
+      "file": "assets/tree.png",
+      "footprint": [
+        1,
+        1
+      ],
+      "has_physics_body": false,
+      "name": "古树",
+      "px": [
+        160,
+        216
+      ],
+      "x_offset": 0.0,
+      "y_offset": 0.0
+    },
+    {
+      "align_bottom_x_ratio": 0.5109,
+      "anchor_note": "footprint 最南角格；footprint 向西北 (x-fw+1, y-fh+1) 展开",
+      "anchor_tile": [
+        14,
+        11
+      ],
+      "blocks_walk": true,
+      "display_h": 151.2,
+      "display_w": 112.0,
+      "display_w_in_tiles": 1.75,
+      "fade_alpha": 0.5,
+      "fades_when_occluded": true,
+      "file": "assets/tree.png",
+      "footprint": [
+        1,
+        1
+      ],
+      "has_physics_body": false,
+      "name": "古树",
+      "px": [
+        160,
+        216
+      ],
+      "x_offset": 0.0,
+      "y_offset": 0.0
+    },
+    {
+      "align_bottom_x_ratio": 0.5109,
+      "anchor_note": "footprint 最南角格；footprint 向西北 (x-fw+1, y-fh+1) 展开",
+      "anchor_tile": [
+        6,
+        14
+      ],
+      "blocks_walk": true,
+      "display_h": 151.2,
+      "display_w": 112.0,
+      "display_w_in_tiles": 1.75,
+      "fade_alpha": 0.5,
+      "fades_when_occluded": true,
+      "file": "assets/tree.png",
+      "footprint": [
+        1,
+        1
+      ],
+      "has_physics_body": false,
+      "name": "古树",
+      "px": [
+        160,
+        216
+      ],
+      "x_offset": 0.0,
+      "y_offset": 0.0
+    },
+    {
+      "align_bottom_x_ratio": 0.526,
+      "anchor_note": "footprint 最南角格；footprint 向西北 (x-fw+1, y-fh+1) 展开",
+      "anchor_tile": [
+        6,
+        5
+      ],
+      "blocks_walk": true,
+      "display_h": 78.0,
+      "display_w": 96.0,
+      "display_w_in_tiles": 1.5,
+      "fade_alpha": 0.42,
+      "fades_when_occluded": false,
+      "file": "assets/rock.png",
+      "footprint": [
+        1,
+        1
+      ],
+      "has_physics_body": false,
+      "name": "山石",
+      "px": [
+        96,
+        78
+      ],
+      "x_offset": 0.0,
+      "y_offset": 0.0
+    },
+    {
+      "align_bottom_x_ratio": 0.526,
+      "anchor_note": "footprint 最南角格；footprint 向西北 (x-fw+1, y-fh+1) 展开",
+      "anchor_tile": [
+        12,
+        8
+      ],
+      "blocks_walk": true,
+      "display_h": 78.0,
+      "display_w": 96.0,
+      "display_w_in_tiles": 1.5,
+      "fade_alpha": 0.42,
+      "fades_when_occluded": false,
+      "file": "assets/rock.png",
+      "footprint": [
+        1,
+        1
+      ],
+      "has_physics_body": false,
+      "name": "山石",
+      "px": [
+        96,
+        78
+      ],
+      "x_offset": 0.0,
+      "y_offset": 0.0
+    },
+    {
+      "align_bottom_x_ratio": 0.526,
+      "anchor_note": "footprint 最南角格；footprint 向西北 (x-fw+1, y-fh+1) 展开",
+      "anchor_tile": [
+        3,
+        10
+      ],
+      "blocks_walk": true,
+      "display_h": 78.0,
+      "display_w": 96.0,
+      "display_w_in_tiles": 1.5,
+      "fade_alpha": 0.42,
+      "fades_when_occluded": false,
+      "file": "assets/rock.png",
+      "footprint": [
+        1,
+        1
+      ],
+      "has_physics_body": false,
+      "name": "山石",
+      "px": [
+        96,
+        78
+      ],
+      "x_offset": 0.0,
+      "y_offset": 0.0
+    },
+    {
+      "align_bottom_x_ratio": 0.4364,
+      "anchor_note": "footprint 最南角格；footprint 向西北 (x-fw+1, y-fh+1) 展开",
+      "anchor_tile": [
+        8,
+        5
+      ],
+      "blocks_walk": true,
+      "display_h": 113.5,
+      "display_w": 120.0,
+      "display_w_in_tiles": 1.875,
+      "fade_alpha": 0.34,
+      "fades_when_occluded": true,
+      "file": "assets/cottage2.png",
+      "footprint": [
+        2,
+        2
+      ],
+      "has_physics_body": false,
+      "name": "茅草民居",
+      "px": [
+        220,
+        208
+      ],
+      "x_offset": 0.0,
+      "y_offset": 0.0
+    },
+    {
+      "align_bottom_x_ratio": 0.4364,
+      "anchor_note": "footprint 最南角格；footprint 向西北 (x-fw+1, y-fh+1) 展开",
+      "anchor_tile": [
+        13,
+        11
+      ],
+      "blocks_walk": true,
+      "display_h": 113.5,
+      "display_w": 120.0,
+      "display_w_in_tiles": 1.875,
+      "fade_alpha": 0.34,
+      "fades_when_occluded": true,
+      "file": "assets/cottage2.png",
+      "footprint": [
+        2,
+        2
+      ],
+      "has_physics_body": false,
+      "name": "茅草民居",
+      "px": [
+        220,
+        208
+      ],
+      "x_offset": 0.0,
+      "y_offset": 0.0
+    },
+    {
+      "align_bottom_x_ratio": 0.6877,
+      "anchor_note": "footprint 最南角格；footprint 向西北 (x-fw+1, y-fh+1) 展开",
+      "anchor_tile": [
+        14,
+        2
+      ],
+      "blocks_walk": true,
+      "display_h": 331.3,
+      "display_w": 535.0,
+      "display_w_in_tiles": 8.359,
+      "fade_alpha": 0.42,
+      "fades_when_occluded": false,
+      "file": "assets/hall_base.png",
+      "footprint": [
+        8,
+        2
+      ],
+      "has_physics_body": true,
+      "name": "大厅基座",
+      "px": [
+        520,
+        322
+      ],
+      "x_offset": 0.0,
+      "y_offset": 0.0
+    },
+    {
+      "align_bottom_x_ratio": 0.6853,
+      "anchor_note": "footprint 最南角格；footprint 向西北 (x-fw+1, y-fh+1) 展开",
+      "anchor_tile": [
+        14,
+        2
+      ],
+      "blocks_walk": false,
+      "display_h": 271.6,
+      "display_w": 531.0,
+      "display_w_in_tiles": 8.297,
+      "fade_alpha": 0.3,
+      "fades_when_occluded": true,
+      "file": "assets/hall_roof.png",
+      "footprint": [
+        8,
+        2
+      ],
+      "has_physics_body": false,
+      "name": "大厅屋顶",
+      "px": [
+        520,
+        266
+      ],
+      "x_offset": 0.0,
+      "y_offset": -102.3
+    }
+  ],
+  "notes": [
+    "align_bottom_x_ratio = 贴图底边顶点在图片宽度上的水平比例（抠图工具 tipX 输出）",
+    "display_w = 当 tile.w=64 时的显示宽度（逻辑像素）；换平台按 display_w_in_tiles * 你的 tile.w 换算",
+    "双层建筑：基座与屋顶 anchor_tile 相同，屋顶靠 y_offset 抬到屋檐高度，屋顶不参与阻挡",
+    "所有 PNG 已带 alpha 通道，白底与水印已清除"
+  ],
+  "tile": {
+    "h": 32.0,
+    "half_h": 16.0,
+    "half_w": 32.0,
+    "w": 64.0
+  }
+}
