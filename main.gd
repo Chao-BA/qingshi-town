@@ -46,10 +46,15 @@ var SCENES := []
 var PROPS := [
 	# 大型茅草厅堂（2×8）：基座（石基+墙体，永远不透明，带碰撞）+ 屋顶（被遮挡时渐隐）
 	#   锚点 (13,6)，footprint 覆盖 (6..13, 5..6)，长边与黄土路平行，位于路北侧
-	{"name": "大厅基座", "src": "res://assets/hall_base.png", "x": 13, "y": 6, "W": 340.0, "alignX": 0.6877,
+	#   解析映射：素材以红色菱形模板约束生成，接地菱形实测 (124,198)-(342,306)-(396,278)，
+	#   宽272px ↔ footprint 320px → msx=msy=1.17647；S角(342,306) 对准 footprint 南顶点
+	{"name": "大厅基座", "src": "res://assets/hall_base2.png", "x": 13, "y": 6,
+		"msx": 1.17647, "mox": 342.0, "moy": 306.0,
 		"fw": 8, "fh": 2, "block": true, "solid": true},
-	{"name": "大厅屋顶", "src": "res://assets/hall_roof.png", "x": 13, "y": 6, "W": 338.0, "alignX": 0.6853,
-		"fw": 8, "fh": 2, "block": false, "fade": true, "fadeAlpha": 0.3, "yOff": -65.1}
+	# 屋顶：屋檐线与地基菱形线重合（画布坐标 342,306），抬升 wallH=66（≈1.2 倍角色高）
+	{"name": "大厅屋顶", "src": "res://assets/hall_roof2.png", "x": 13, "y": 6,
+		"msx": 1.17647, "mox": 342.0, "moy": 306.0, "yOff": -66.0,
+		"fw": 8, "fh": 2, "block": false, "fade": true, "fadeAlpha": 0.3}
 ]
 
 # 角色像素图（12×18，两帧走路）
@@ -209,7 +214,6 @@ func _export_manifest() -> void:
 		var ph := tex.get_height()
 		var fw: int = int(p.get("fw", 1))
 		var fh: int = int(p.get("fh", 1))
-		var dw: float = float(p["W"])
 		var d := {}
 		d["file"] = String(p["src"]).replace("res://", "")
 		d["px"] = [pw, ph]
@@ -217,10 +221,22 @@ func _export_manifest() -> void:
 		d["footprint"] = [fw, fh]
 		d["anchor_tile"] = [int(p["x"]), int(p["y"])]
 		d["anchor_note"] = "footprint 最南角格；footprint 向西北 (x-fw+1, y-fh+1) 展开"
-		d["align_bottom_x_ratio"] = float(p.get("alignX", 0.5))
-		d["display_w"] = dw
-		d["display_w_in_tiles"] = snappedf(dw / (float(HW) * 2.0), 0.001)
-		d["display_h"] = snappedf(dw * float(ph) / float(pw), 0.1)
+		if p.has("msx"):
+			# 解析映射模式（推荐）：贴图点 (mox,moy) 对准 footprint 南顶点，轴缩放 msx/msy
+			d["mode"] = "mapped"
+			d["msx"] = float(p["msx"])
+			d["msy"] = float(p.get("msy", p["msx"]))
+			d["anchor_px"] = [float(p.get("mox", 0.0)), float(p.get("moy", 0.0))]
+			d["display_w"] = snappedf(pw * float(p["msx"]), 0.1)
+			d["display_h"] = snappedf(ph * float(d["msy"]), 0.1)
+		else:
+			# 传统模式：等比缩放 + 底尖水平比例
+			d["mode"] = "legacy"
+			var dw_legacy: float = float(p["W"])
+			d["align_bottom_x_ratio"] = float(p.get("alignX", 0.5))
+			d["display_w"] = dw_legacy
+			d["display_w_in_tiles"] = snappedf(dw_legacy / (float(HW) * 2.0), 0.001)
+			d["display_h"] = snappedf(dw_legacy * float(ph) / float(pw), 0.1)
 		d["y_offset"] = float(p.get("yOff", 0.0))
 		d["x_offset"] = float(p.get("xOff", 0.0))
 		d["blocks_walk"] = bool(p.get("block", false))

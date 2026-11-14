@@ -27,29 +27,44 @@ var occluded: bool = false
 func setup(d: Dictionary, anchor: Vector2i) -> void:
 	data = d
 	var tex: Texture2D = d["tex"]
-	disp_w = float(d["W"])
-	disp_h = disp_w * float(tex.get_height()) / float(tex.get_width())
-
-	sprite = Sprite2D.new()
-	sprite.name = "Sprite"
-	sprite.texture = tex
-	sprite.centered = false
-	sprite.scale = Vector2(disp_w / float(tex.get_width()), disp_h / float(tex.get_height()))
-
-	# 多格物件（建筑）底边落在 footprint 南顶点；单格物件底边落在格中心
-	var fw := int(d.get("fw", 1))
-	var fh := int(d.get("fh", 1))
-	var multi := fw * fh > 1
-	var ax := float(d.get("alignX", 0.5))
-	sprite.position = Vector2(-ax * disp_w, (TH - disp_h) if multi else -disp_h)
-	add_child(sprite)
 
 	# footprint 展开：锚点格 (anchor) 是最南格，向西北扩 fw×fh
+	var fw := int(d.get("fw", 1))
+	var fh := int(d.get("fh", 1))
 	for yy in fh:
 		for xx in fw:
 			cells.append(Vector2i(anchor.x - fw + 1 + xx, anchor.y - fh + 1 + yy))
 
-	sort_depth = position.y + (TH if multi else 0.0)
+	var multi := fw * fh > 1
+	sprite = Sprite2D.new()
+	sprite.name = "Sprite"
+	sprite.texture = tex
+	sprite.centered = false
+
+	if d.has("msx"):
+		# 解析映射模式：贴图坐标系 → 世界坐标系的仿射（轴对齐缩放+平移）
+		#   msx/msy = 贴图px → 逻辑px 的缩放；(mox,moy) = 贴图中须落在
+		#   “footprint 南顶点”（格中心 + (0,HH)）的那个点
+		var msx := float(d["msx"])
+		var msy := float(d.get("msy", msx))
+		var mox := float(d.get("mox", 0.0))
+		var moy := float(d.get("moy", 0.0))
+		disp_w = tex.get_width() * msx
+		disp_h = tex.get_height() * msy
+		sprite.scale = Vector2(msx, msy)
+		sprite.position = Vector2(-mox * msx, (HH if multi else 0.0) - moy * msy)
+	else:
+		# 传统模式：等比缩放，底尖/底边对齐
+		disp_w = float(d["W"])
+		disp_h = disp_w * float(tex.get_height()) / float(tex.get_width())
+		sprite.scale = Vector2(disp_w / float(tex.get_width()), disp_h / float(tex.get_height()))
+		# 多格物件（建筑）底边落在 footprint 南顶点；单格物件底边落在格中心
+		var ax := float(d.get("alignX", 0.5))
+		sprite.position = Vector2(-ax * disp_w, (HH - disp_h) if multi else -disp_h)
+
+	add_child(sprite)
+
+	sort_depth = position.y + (HH if multi else 0.0)
 	fade_alpha = float(d.get("fadeAlpha", 0.42))
 
 	# 可选微调偏移（双层建筑的上层精灵用，单位：逻辑像素）
