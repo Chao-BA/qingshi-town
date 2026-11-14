@@ -134,8 +134,10 @@ func set_occluded(v: bool) -> void:
 ##   0 = 无屏幕重叠（交给默认 y-sort）
 func player_layer(p_foot: Vector2) -> int:
 	var r := screen_rect()
-	var body := p_foot + Vector2(0, -20)
-	if body.x < r.position.x or body.x > r.end.x or body.y < r.position.y or body.y > r.end.y:
+	# 用角色整个精灵矩形（宽24 高36，脚点在底部中点）判定重叠——
+	# 单点判定会漏掉"躯干点已出包围盒、但手臂仍与山墙重叠"的情况
+	var cr := Rect2(p_foot + Vector2(-12.0, -36.0), Vector2(24.0, 36.0))
+	if not cr.intersects(r):
 		return 0
 	# 角色等轴深度 = 屏幕 y / HH = gx + gy
 	var p_depth := p_foot.y / HH
@@ -143,7 +145,7 @@ func player_layer(p_foot: Vector2) -> int:
 	var covered := false
 	for cell in cells:
 		var sx := float(cell.x - cell.y) * HW
-		if body.x < sx - HW or body.x > sx + HW:
+		if cr.end.x < sx - HW or cr.position.x > sx + HW:
 			continue
 		covered = true
 		maxd = maxf(maxd, float(cell.x + cell.y))
