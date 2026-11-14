@@ -46,10 +46,10 @@ var SCENES := []
 var PROPS := [
 	# 大型茅草厅堂（2×8）：基座（石基+墙体，永远不透明，带碰撞）+ 屋顶（被遮挡时渐隐）
 	#   锚点 (13,6)，footprint 覆盖 (6..13, 5..6)，长边与黄土路平行，位于路北侧
-	{"name": "大厅基座", "src": "res://assets/hall_base.png", "x": 13, "y": 6, "W": 535.0, "alignX": 0.6877,
+	{"name": "大厅基座", "src": "res://assets/hall_base.png", "x": 13, "y": 6, "W": 394.0, "alignX": 0.6877,
 		"fw": 8, "fh": 2, "block": true, "solid": true},
-	{"name": "大厅屋顶", "src": "res://assets/hall_roof.png", "x": 13, "y": 6, "W": 531.0, "alignX": 0.6853,
-		"fw": 8, "fh": 2, "block": false, "fade": true, "fadeAlpha": 0.3, "yOff": -102.3}
+	{"name": "大厅屋顶", "src": "res://assets/hall_roof.png", "x": 13, "y": 6, "W": 391.0, "alignX": 0.6853,
+		"fw": 8, "fh": 2, "block": false, "fade": true, "fadeAlpha": 0.3, "yOff": -75.3}
 ]
 
 # 角色像素图（12×18，两帧走路）
@@ -156,8 +156,45 @@ func _ready() -> void:
 		_self_test()
 	if "--fade-test" in OS.get_cmdline_user_args():
 		_fade_test()
+	if "--grid" in OS.get_cmdline_user_args():
+		_build_debug_grid()
 	if "--manifest" in OS.get_cmdline_user_args():
 		_export_manifest()
+
+
+# ---------------- 调试网格（--grid） ----------------
+## 叠画等距格线 + 每个物件的 footprint 菱形，用来核对"房子到底占了几格"
+func _build_debug_grid() -> void:
+	var g := Layer.new()
+	g.name = "DebugGrid"
+	g.host = self
+	g.method = "_draw_debug_grid"
+	g.z_index = 1000
+	add_child(g)
+
+
+func _draw_debug_grid(ci: CanvasItem) -> void:
+	# 所有瓦片的菱形轮廓
+	for y in MAPH:
+		for x in MAPW:
+			var c := tile_center(x, y)
+			var pts := PackedVector2Array([
+				c + Vector2(0, -HH), c + Vector2(HW, 0), c + Vector2(0, HH), c + Vector2(-HW, 0),
+				c + Vector2(0, -HH)
+			])
+			ci.draw_polyline(pts, Color(1, 1, 1, 0.16), 1.0)
+	# 每个物件的 footprint 轮廓（红）
+	for p in props:
+		var d: Dictionary = p.data
+		var fw := int(d.get("fw", 1))
+		var fh := int(d.get("fh", 1))
+		var ax := int(d["x"])
+		var ay := int(d["y"])
+		var n := tile_center(ax - fw + 1, ay - fh + 1) + Vector2(0, -HH)
+		var e := tile_center(ax, ay - fh + 1) + Vector2(HW, 0)
+		var s := tile_center(ax, ay) + Vector2(0, HH)
+		var w := tile_center(ax - fw + 1, ay) + Vector2(-HW, 0)
+		ci.draw_polyline(PackedVector2Array([n, e, s, w, n]), Color(1, 0.3, 0.25, 0.95), 2.0)
 
 
 # ---------------- 素材清单导出 ----------------
