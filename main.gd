@@ -95,6 +95,9 @@ const PREFABS := {
 }
 var use_prefabs := false
 
+# 行囊界面（B 键开关）：独立场景，挂在 CanvasLayer 上
+const INV_UI_SCENE := preload("res://scenes/ui/inventory_ui.tscn")
+
 # 角色像素图（12×18，两帧走路）
 const SPRITE_PAL := {
 	"h": Color("2b2320"), "s": Color("e8c39a"), "e": Color("1a1410"),
@@ -162,6 +165,8 @@ var player_sprite: Sprite2D
 var frames: Array = []
 var cam: Camera2D
 var hud: Label
+var inventory: Inventory
+var inv_ui                      # inventory_ui 场景实例（CanvasLayer，动态调用）
 
 var px: int = 9
 var py: int = 8
@@ -194,6 +199,7 @@ func _ready() -> void:
 	_build_player()
 	_build_camera()
 	_build_hud()
+	_build_inventory()
 	for a in OS.get_cmdline_user_args():
 		if a == "--shot" or a.begins_with("--shot="):
 			_capture()
@@ -762,7 +768,7 @@ func _build_hud() -> void:
 	cl.layer = 10
 	add_child(cl)
 	hud = Label.new()
-	hud.text = "WASD / ↑↓←→ 移动    左键点地寻路    走到房屋与树木背后会自动半透明"
+	hud.text = "WASD / ↑↓←→ 移动    左键点地寻路    B 行囊    走到房屋与树木背后会自动半透明"
 	hud.position = Vector2(6, 2)
 	hud.add_theme_font_size_override("font_size", 9)
 	hud.add_theme_color_override("font_color", Color("f2e6c8"))
@@ -785,6 +791,23 @@ func _build_hud() -> void:
 
 
 # ---------------- 输入与移动 ----------------
+## 行囊：数据在 Inventory，界面是独立场景（scenes/ui/inventory_ui.tscn）
+##   原型阶段的起始物品，用来验证格子布局、堆叠数字与点击说明
+func _build_inventory() -> void:
+	inventory = Inventory.new(20)
+	inventory.add("stone_piece", 3)
+	inventory.add("herb", 2)
+	inventory.add("dry_ration", 1)
+	inventory.add("copper_coin", 5)
+	inventory.add("old_letter", 1)
+	inv_ui = INV_UI_SCENE.instantiate()
+	inv_ui.inventory = inventory
+	add_child(inv_ui)
+	# --bag：开局即打开（截图验证界面用）
+	if "--bag" in OS.get_cmdline_user_args():
+		inv_ui.set_open(true)
+
+
 func _dir_from_keys() -> Vector2i:
 	if Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP):
 		return Vector2i(0, -1)
@@ -798,6 +821,20 @@ func _dir_from_keys() -> Vector2i:
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	# 行囊开关：B 打开/关闭，Esc 关闭（界面打开时不再响应点地寻路）
+	if event is InputEventKey and event.pressed and not event.echo:
+		if event.keycode == KEY_B:
+			if inv_ui != null:
+				inv_ui.toggle()
+				path.clear()
+				get_viewport().set_input_as_handled()
+			return
+		if event.keycode == KEY_ESCAPE and inv_ui != null and inv_ui.is_open():
+			inv_ui.set_open(false)
+			get_viewport().set_input_as_handled()
+			return
+	if inv_ui != null and inv_ui.is_open():
+		return
 	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
 		var t := screen_to_tile(get_global_mouse_position())
 		path = _find_path(Vector2i(px, py), t)
@@ -858,13 +895,17 @@ func _process(delta: float) -> void:
 			_update_player_pos(mt)
 			player_sprite.texture = frames[1] if int(mt * 4.0) % 2 == 1 else frames[0]
 	else:
-		var d := _dir_from_keys()
-		if d != Vector2i.ZERO:
+		# 行囊打开时冻结移动输入（正在走的那一步会走完，不会卡在半格）
+		if inv_ui != null and inv_ui.is_open():
 			path.clear()
-			_try_step(d)
-		elif not path.is_empty():
-			var nxt: Vector2i = path.pop_front()
-			_try_step(nxt - Vector2i(px, py))
+		else:
+			var d := _dir_from_keys()
+			if d != Vector2i.ZERO:
+				path.clear()
+				_try_step(d)
+			elif not path.is_empty():
+				var nxt: Vector2i = path.pop_front()
+				_try_step(nxt - Vector2i(px, py))
 	_update_occlusion()
 	cam.position = player.position
 
