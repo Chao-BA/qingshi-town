@@ -1,0 +1,25 @@
+[gd_scene load_steps=4 format=3]
+
+[ext_resource type="Script" path="res://scripts/iso_prop.gd" id="1_prop"]
+[ext_resource type="Texture2D" path="res://assets/house6_base.png" id="2_wall"]
+[ext_resource type="Texture2D" path="res://assets/house6_roof.png" id="3_roof"]
+
+[node name="House6x2" type="Node2D"]
+script = ExtResource("1_prop")
+
+[node name="Sprite" type="Sprite2D" parent="."]
+texture = ExtResource("2_wall")
+centered = false
+scale = Vector2(0.38965, 0.38965)
+position = Vector2(-199.5008, -188.9559)
+
+[node name="Roof" type="Sprite2D" parent="."]
+texture = ExtResource("3_roof")
+centered = false
+scale = Vector2(0.38965, 0.38965)
+position = Vector2(-217.8135, -250.9361)
+
+[node name="Body" type="StaticBody2D" parent="."]
+
+[node name="Collision" type="CollisionPolygon2D" parent="Body"]
+polygon = PackedVector2Array(-128, -112, 64, -16, 0, 16, -192, -80)

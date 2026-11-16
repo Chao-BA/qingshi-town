@@ -54,10 +54,12 @@ var PROPS := [
 		"hole": true, "fade": true, "fadeAlpha": 0.3},
 	# 屋顶：由"墙体+屋顶"合成图剥离（gen_house6_roof.js），与墙体同画布同比例，
 	#   底边轮廓=墙顶线 → msx 同墙体；檐口前角锚定墙顶前角 (961,566)canvas → (559,354)trim
+	#   merged=true：预制体模式下屋顶已并入墙体预制体（scenes/props/house_6x2.tscn），
+	#   本行只为数据驱动模式保留，不再单独实例化
 	{"name": "民居屋顶", "src": "res://assets/house6_roof.png", "x": 13, "y": 6,
 		"msx": 0.38965, "mox": 559.0, "moy": 354.0, "yOff": -129.0,
 		"fw": 6, "fh": 2, "block": false, "fade": true, "fadeAlpha": 0.3,
-		"hole": true},
+		"hole": true, "merged": true},
 	# 2×2 巨石（民居西侧，隔 1 格不重叠）：锚点 (5,7)，footprint (4..5, 6..7)
 	#   红菱形模板约束生图，实测菱形宽 559px（AI 放大 1.75×，2:1 比例正确）→ msx=0.22898
 	#   S 角(766,903) 对准 footprint 南顶点；石头本体比菱形略靠北（底部阴影落在菱形内）
@@ -87,8 +89,9 @@ var PROPS := [
 # 预制体映射：物件名 → 场景（--prefab 时启用）
 #   场景里已经摆好 Sprite2D（贴图/缩放/锚点）与 StaticBody2D 菱形碰撞，
 #   数据表只负责"放在哪个格"；未登记的物件仍走原来的运行时构建路径
+#   民居：墙体与屋顶合为一个预制体（两个 Sprite2D 子节点），占格与锚点不变
 const PREFABS := {
-	"民居墙体": preload("res://scenes/props/house_wall.tscn"),
+	"民居墙体": preload("res://scenes/props/house_6x2.tscn"),
 }
 var use_prefabs := false
 
@@ -638,6 +641,9 @@ func _build_entities() -> void:
 
 	# 独立物件：底边对齐基准线，按锚点格（footprint 最南格）做深度排序
 	for p in PROPS:
+		# 合体预制体模式下，已并入其它物件的部件（如民居屋顶）不再单独实例化
+		if use_prefabs and p.get("merged", false):
+			continue
 		_spawn_prop(p, int(p["x"]), int(p["y"]))
 
 

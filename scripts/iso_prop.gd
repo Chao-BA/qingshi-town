@@ -13,7 +13,8 @@ const HW := 32.0
 const HH := 16.0
 
 var data: Dictionary = {}
-var sprite: Sprite2D
+var sprite: Sprite2D              # 主精灵（决定包围盒基准、数据驱动模式的唯一精灵）
+var sprites: Array[Sprite2D] = [] # 全部精灵：预制体可含多个（如民居 = 墙体 + 屋顶）
 var cells: Array[Vector2i] = []   # footprint 占用的格（世界网格坐标）
 var disp_w: float = 0.0           # 显示宽度（逻辑像素）
 var disp_h: float = 0.0           # 显示高度（按贴图比例）
@@ -23,7 +24,8 @@ var fade_speed: float = 9.0       # 渐隐/恢复速度
 
 # 径向空洞渐隐（参考《大侠立志传》：只有角色周围一圈半透明，而非整栋建筑）
 static var _hole_shader: Shader = null
-var mat: ShaderMaterial = null            # 空洞材质（挂 sprite）
+var mat: ShaderMaterial = null            # 空洞材质（主精灵，兼容旧引用）
+var mats: Array[ShaderMaterial] = []      # 与 sprites 一一对应的空洞材质
 var hole_strength := 0.0                  # 当前强度（动画过渡）
 var target_strength := 0.0                # 目标强度（由遮挡判定驱动）
 var last_player_pos := Vector2.ZERO       # 角色世界坐标（每帧更新空洞中心）
@@ -45,19 +47,28 @@ func setup(d: Dictionary, anchor: Vector2i) -> void:
 	var multi := fw * fh > 1
 
 	# 预制体模式：场景里已经摆好 Sprite2D（贴图/缩放/锚点都在编辑器里），直接复用
+	#   一个预制体可以含多个精灵（民居 = 墙体 + 屋顶合为一体），全部纳入包围盒与渐隐
 	# 数据驱动模式：运行时按参数新建 Sprite2D
-	if has_node("Sprite"):
+	var from_prefab := has_node("Sprite")
+	if from_prefab:
 		sprite = $Sprite
+		sprites = [sprite]
+		for c in get_children():
+			if c is Sprite2D and c != sprite:
+				sprites.append(c)
 		disp_w = float(sprite.texture.get_width()) * absf(sprite.scale.x)
 		disp_h = float(sprite.texture.get_height()) * absf(sprite.scale.y)
 	else:
 		_build_sprite(d, tex, multi)
+		sprites = [sprite]
 
 	sort_depth = position.y + (HH if multi else 0.0)
 	fade_alpha = float(d.get("fadeAlpha", 0.42))
 
 	# 可选微调偏移（双层建筑的上层精灵用，单位：逻辑像素）
-	sprite.position += Vector2(float(d.get("xOff", 0.0)), float(d.get("yOff", 0.0)))
+	#   预制体模式已把偏移烘进场景里的精灵坐标，不再叠加
+	if not from_prefab:
+		sprite.position += Vector2(float(d.get("xOff", 0.0)), float(d.get("yOff", 0.0)))
 
 	# 径向空洞渐隐材质（hole=true 的建筑部件：墙/屋顶/巨石）
 	#   半径可逐物件配置：holeRadius（逻辑像素），默认 60 ≈ 1.7 倍角色高；
@@ -120,8 +131,24 @@ func _footprint_polygon(anchor: Vector2i, fw: int, fh: int) -> PackedVector2Arra
 	return PackedVector2Array([n, e, s, w])
 
 
-## 物件在屏幕上的包围矩形（世界坐标）
+## 物件在屏幕上的包围矩形（世界坐标）：所有精灵的并集
+##   合体建筑（墙体 + 屋顶）用并集做遮挡判定，任一部件与角色重叠都算重叠
 func screen_rect() -> Rect2:
+	if sprites.size() <= 1:
+		return Rect2(global_position + sprite.position, Vector2(disp_w, disp_h))
+	var r := Rect2()
+	for i in sprites.size():
+		var s := sprites[i]
+		var sr := Rect2(s.global_position, Vector2(
+			float(s.texture.get_width()) * absf(s.scale.x),
+			float(s.texture.get_height()) * absf(s.scale.y)))
+		r = sr if i == 0 else r.merge(sr)
+	return r
+
+
+## 主精灵（实体基座）的矩形：动态层级只用它判定
+##   屋顶檐口向外挑出 20+px，若参与层级判定会让站在檐下侧边的角色被误判为“在建筑后面”
+func base_rect() -> Rect2:
 	return Rect2(global_position + sprite.position, Vector2(disp_w, disp_h))
 
 
@@ -177,25 +204,33 @@ void fragment() {
 	COLOR = vec4(col.rgb, col.a * mix(1.0, target, strength * hole));
 }
 """
-	mat = ShaderMaterial.new()
-	mat.shader = _hole_shader
-	var ms := maxf(float(data.get("msx", 1.0)), 0.0001)
-	mat.set_shader_parameter("radius_px", hole_radius / ms)
-	mat.set_shader_parameter("hole_alpha", fade_alpha)
-	mat.set_shader_parameter("strength", 0.0)
-	mat.set_shader_parameter("hole_px", Vector2(-99999.0, -99999.0))
-	sprite.material = mat
+	# 每个精灵一份材质：空洞中心要按各自的贴图坐标换算（墙体和屋顶画布不同）
+	#   半径 uniform 用的是“贴图像素”，按该精灵的缩放折算
+	mats.clear()
+	for s in sprites:
+		var m := ShaderMaterial.new()
+		m.shader = _hole_shader
+		var sc := maxf(absf(s.scale.x), 0.0001)
+		m.set_shader_parameter("radius_px", hole_radius / sc)
+		m.set_shader_parameter("hole_alpha", fade_alpha)
+		m.set_shader_parameter("strength", 0.0)
+		m.set_shader_parameter("hole_px", Vector2(-99999.0, -99999.0))
+		s.material = m
+		mats.append(m)
+	mat = mats[0]
 
 
 func _process(delta: float) -> void:
-	if mat == null:
+	if mats.is_empty():
 		return
 	if not is_equal_approx(hole_strength, target_strength):
 		hole_strength = lerpf(hole_strength, target_strength, minf(1.0, fade_speed * delta))
-		mat.set_shader_parameter("strength", hole_strength)
-	# 空洞中心跟随角色（换算成该贴图的像素坐标）
-	var tex_px := (last_player_pos - sprite.global_position) / sprite.scale
-	mat.set_shader_parameter("hole_px", tex_px)
+		for m in mats:
+			m.set_shader_parameter("strength", hole_strength)
+	# 空洞中心跟随角色（按各精灵自己的贴图坐标换算）
+	for i in sprites.size():
+		var s := sprites[i]
+		mats[i].set_shader_parameter("hole_px", (last_player_pos - s.global_position) / s.scale)
 
 
 ## 角色与建筑（实体基座）的前后层关系（动态 z 排序用）
@@ -204,7 +239,7 @@ func _process(delta: float) -> void:
 ##  -1 = 角色在建筑后方（应画在建筑之下）→ z_index = -1
 ##   0 = 无屏幕重叠（交给默认 y-sort）
 func player_layer(p_foot: Vector2) -> int:
-	var r := screen_rect()
+	var r := base_rect()
 	# 用角色整个精灵矩形（宽24 高36，脚点在底部中点）判定重叠——
 	# 单点判定会漏掉"躯干点已出包围盒、但手臂仍与山墙重叠"的情况
 	var cr := Rect2(p_foot + Vector2(-12.0, -36.0), Vector2(24.0, 36.0))
