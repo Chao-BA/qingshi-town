@@ -85,17 +85,18 @@ var PROPS := [
 		"msx": 0.10180, "msy": 0.10180, "mox": 947.0, "moy": 942.0,
 		"fw": 3, "fh": 3, "block": true},
 	# 可拾取物·包子（第一个交互物件）：1×1 占格有阻挡，体型小（显示宽 16 逻辑px ≈ 1/4 格）
-	#   素材：豆包参考图 → gen_baozi.js（泛洪抠白底+最大连通域去水印+清晕+盒式降采样到 16×14，锚点=阴影底尖）
+	#   素材：豆包参考图 → gen_baozi.js（泛洪抠白底+最大连通域去水印+清晕+盒式降采样到 16×14）
+	#   锚点取精灵包围盒中心（mox=8, moy=7）→ 包子摆在格子的正中间，而非"底边压在格心"
 	#   label/prompt 由 IsoProp 生成白色小字（名字常显、提示靠近才显示）
-	#   glow=true 靠近泛白光；interact/item：F 拾取后物品入背包、占格解锁
+	#   glow=true 靠近泛白光；interact/item：F 拾取后物品入背包、占格解锁、红线消失
 	{"name": "包子", "src": "res://assets/baozi.png", "x": 11, "y": 9,
-		"msx": 1.0, "msy": 1.0, "mox": 7.875, "moy": 13.95,
+		"msx": 1.0, "msy": 1.0, "mox": 8.0, "moy": 7.0,
 		"fw": 1, "fh": 1, "block": true,
 		"label": "包子", "prompt": "按 F 拾取", "glow": true,
 		"interact": "pickup", "item": "baozi"},
 ]
 
-# 预制体映射：物件名 → 场景（--prefab 时启用）
+# 预制体映射：物件名 → 场景（默认启用；--no-prefab 回退到运行时构建）
 #   场景里已经摆好 Sprite2D（贴图/缩放/锚点）与 StaticBody2D 菱形碰撞，
 #   数据表只负责"放在哪个格"；未登记的物件仍走原来的运行时构建路径
 #   民居：墙体与屋顶合为一个预制体（两个 Sprite2D 子节点），占格与锚点不变
@@ -103,7 +104,7 @@ const PREFABS := {
 	"民居墙体": preload("res://scenes/props/house_6x2.tscn"),
 	"包子": preload("res://scenes/props/baozi.tscn"),
 }
-var use_prefabs := false
+var use_prefabs := true
 
 # 行囊界面（B 键开关）：独立场景，挂在 CanvasLayer 上
 const INV_UI_SCENE := preload("res://scenes/ui/inventory_ui.tscn")
@@ -175,6 +176,7 @@ var player_sprite: Sprite2D
 var frames: Array = []
 var cam: Camera2D
 var hud: Label
+var debug_grid: Node2D            # 常驻网格层（物件增删后需 queue_redraw）
 var inventory: Inventory
 var inv_ui                      # inventory_ui 场景实例（CanvasLayer，动态调用）
 var interact_target: IsoProp = null   # 当前可交互目标（最近的 interact 物件）
@@ -201,6 +203,8 @@ func _ready() -> void:
 				to_tile = from_tile
 		if a == "--prefab":
 			use_prefabs = true
+		if a == "--no-prefab":
+			use_prefabs = false
 	for s in SCENES:
 		s["tex"] = load(s["src"])
 	for p in PROPS:
@@ -212,6 +216,12 @@ func _ready() -> void:
 	_build_camera()
 	_build_hud()
 	_build_inventory()
+	# 截图辅助：--shot-pick 先拾取最近的可交互物再截图（验证消失后红线也消失）
+	if "--shot-pick" in OS.get_cmdline_user_args():
+		for p in props.duplicate():
+			if String(p.data.get("interact", "")) == "pickup":
+				_pick_up(p)
+				break
 	for a in OS.get_cmdline_user_args():
 		if a == "--shot" or a.begins_with("--shot="):
 			_capture()
@@ -236,6 +246,13 @@ func _build_debug_grid() -> void:
 	g.method = "_draw_debug_grid"
 	g.z_index = 1000
 	add_child(g)
+	debug_grid = g
+
+
+## 物件增删后重绘网格（否则拾取物消失后它的红线会留在画面上）
+func _refresh_grid() -> void:
+	if debug_grid != null and is_instance_valid(debug_grid):
+		debug_grid.queue_redraw()
 
 
 func _draw_debug_grid(ci: CanvasItem) -> void:
@@ -972,6 +989,7 @@ func _pick_up(p: IsoProp) -> void:
 		interact_target = null
 	props.erase(p)
 	p.queue_free()
+	_refresh_grid()          # 物件已移除：同步清掉它的红色占格线
 
 
 ## 拾取流程自检：靠近包子 → 成为交互目标 + 提示显示 → 拾取 → 入包、目标清空

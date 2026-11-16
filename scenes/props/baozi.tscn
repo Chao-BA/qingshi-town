@@ -10,7 +10,7 @@ script = ExtResource("1_prop")
 texture = ExtResource("2_tex")
 centered = false
 scale = Vector2(1.0, 1.0)
-position = Vector2(-7.875, -13.95)
+position = Vector2(-8.0, -7.0)
 
 [node name="Body" type="StaticBody2D" parent="."]
 
