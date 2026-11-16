@@ -84,12 +84,12 @@ var PROPS := [
 	{"name": "池塘", "src": "res://assets/pond3.png", "x": 15, "y": 12,
 		"msx": 0.10180, "msy": 0.10180, "mox": 947.0, "moy": 942.0,
 		"fw": 3, "fh": 3, "block": true},
-	# 可拾取物·包子（第一个交互物件）：1×1 占格有阻挡，体型小（显示宽 36 逻辑px）
-	#   素材：豆包参考图 → gen_baozi.js（泛洪抠白底+最大连通域去水印+清晕，锚点=阴影底尖）
+	# 可拾取物·包子（第一个交互物件）：1×1 占格有阻挡，体型小（显示宽 16 逻辑px ≈ 1/4 格）
+	#   素材：豆包参考图 → gen_baozi.js（泛洪抠白底+最大连通域去水印+清晕+盒式降采样到 16×14，锚点=阴影底尖）
 	#   label/prompt 由 IsoProp 生成白色小字（名字常显、提示靠近才显示）
-	#   glow=true 靠近泛白光；interact/item：F 拾取后物品入背包
+	#   glow=true 靠近泛白光；interact/item：F 拾取后物品入背包、占格解锁
 	{"name": "包子", "src": "res://assets/baozi.png", "x": 11, "y": 9,
-		"msx": 0.03526, "msy": 0.03526, "mox": 504.5, "moy": 859.0,
+		"msx": 1.0, "msy": 1.0, "mox": 7.875, "moy": 13.95,
 		"fw": 1, "fh": 1, "block": true,
 		"label": "包子", "prompt": "按 F 拾取", "glow": true,
 		"interact": "pickup", "item": "baozi"},
@@ -957,6 +957,17 @@ func _pick_up(p: IsoProp) -> void:
 	var item := String(p.data.get("item", ""))
 	if item != "":
 		inventory.add(item, 1)
+	# 解除占格阻挡：按地表字符恢复原可走性（路面/桥仍按 ROWS 判定）
+	var fw: int = int(p.data.get("fw", 1))
+	var fh: int = int(p.data.get("fh", 1))
+	var ax: int = int(p.data.get("x", -1))
+	var ay: int = int(p.data.get("y", -1))
+	for yy in fh:
+		for xx in fw:
+			var tx := ax - fw + 1 + xx
+			var ty := ay - fh + 1 + yy
+			if tx >= 0 and ty >= 0 and tx < MAPW and ty < MAPH:
+				blocked[ty][tx] = "trv".contains(ROWS[ty].substr(tx, 1))
 	if interact_target == p:
 		interact_target = null
 	props.erase(p)
@@ -989,6 +1000,9 @@ func _pick_test() -> void:
 		if inventory.count_of("baozi") != before + 1:
 			fails += 1
 			print("PICKTEST FAIL 物品未入包")
+		if not walkable(int(target.data.get("x", -1)), int(target.data.get("y", -1))):
+			fails += 1
+			print("PICKTEST FAIL 拾取后占格未解锁")
 		if interact_target != null:
 			fails += 1
 			print("PICKTEST FAIL 目标未清空")

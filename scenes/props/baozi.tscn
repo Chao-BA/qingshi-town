@@ -9,8 +9,8 @@ script = ExtResource("1_prop")
 [node name="Sprite" type="Sprite2D" parent="."]
 texture = ExtResource("2_tex")
 centered = false
-scale = Vector2(0.03526, 0.03526)
-position = Vector2(-17.789, -30.288)
+scale = Vector2(1.0, 1.0)
+position = Vector2(-7.875, -13.95)
 
 [node name="Body" type="StaticBody2D" parent="."]
 

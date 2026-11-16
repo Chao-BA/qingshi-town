@@ -139,24 +139,48 @@ for (let y = Math.max(miny, maxy - 5); y <= maxy; y++) for (let x = minx; x <= m
 const mox = (rowXs[0] + rowXs[rowXs.length - 1]) / 2;
 const moy = maxy;
 
-// 6) 裁剪(留 2px) + 目标显示宽 36 逻辑px → msx
+// 6) 裁剪(留 2px) + 目标显示宽 16 逻辑px → msx
 const MX = 2;
 const x0 = Math.max(0, minx - MX), y0 = Math.max(0, miny - MX);
 const x1 = Math.min(w - 1, maxx + MX), y1 = Math.min(h - 1, maxy + MX);
 const ow = x1 - x0 + 1, oh = y1 - y0 + 1;
-const TARGET_W = 36.0;
+const TARGET_W = 16.0;
 const msx = TARGET_W / Wd;
 const out = Buffer.alloc(ow * oh * 4);
 for (let y = 0; y < oh; y++) for (let x = 0; x < ow; x++) {
   const si = ((y0 + y) * w + (x0 + x)) * 4, di = (y * ow + x) * 4;
   out[di] = d[si]; out[di + 1] = d[si + 1]; out[di + 2] = d[si + 2]; out[di + 3] = d[si + 3];
 }
-fs.writeFileSync('assets/baozi.png', encodePNG(ow, oh, out));
+
+// 6.5) 盒式降采样到显示分辨率（引擎 default_texture_filter=nearest，
+//      直接把 1000px 图缩到 16px 会闪烁；先降采样到 1:1 像素再进场）
+const AD = Math.max(1, Math.round(ow * msx));
+const AH = Math.max(1, Math.round(oh * msx));
+const small = Buffer.alloc(AD * AH * 4);
+for (let y = 0; y < AH; y++) for (let x = 0; x < AD; x++) {
+  const xs0 = Math.floor(x * ow / AD), xs1 = Math.max(xs0 + 1, Math.floor((x + 1) * ow / AD));
+  const ys0 = Math.floor(y * oh / AH), ys1 = Math.max(ys0 + 1, Math.floor((y + 1) * oh / AH));
+  let r = 0, g = 0, b = 0, a = 0, n = 0;
+  for (let yy = ys0; yy < ys1 && yy < oh; yy++) for (let xx = xs0; xx < xs1 && xx < ow; xx++) {
+    const si = (yy * ow + xx) * 4; const al = out[si + 3] / 255;
+    r += out[si] * al; g += out[si + 1] * al; b += out[si + 2] * al; a += al; n++;
+  }
+  const di = (y * AD + x) * 4;
+  if (a > 0.001) {
+    small[di] = Math.round(r / a); small[di + 1] = Math.round(g / a); small[di + 2] = Math.round(b / a);
+  }
+  small[di + 3] = Math.round(255 * a / n);
+}
+const msxSmall = TARGET_W / AD;           // 引擎缩放 = 显示宽 / 素材宽（≈1）
+const moxSmall = (mox - x0) * AD / ow;    // 锚点随之换算
+const moySmall = (moy - y0) * AH / oh;
+
+fs.writeFileSync('assets/baozi.png', encodePNG(AD, AH, small));
 fs.writeFileSync('assets/baozi_measure.json', JSON.stringify({
-  src: 'assets/raw/baozi_ref.png', out: 'assets/baozi.png', outSize: [ow, oh],
+  src: 'assets/raw/baozi_ref.png', out: 'assets/baozi.png', outSize: [AD, AH],
   bbox: [minx, miny, maxx, maxy],
-  msx, msy: msx,
-  mox: mox - x0, moy: moy - y0,
-  targetW: TARGET_W
+  msx: msxSmall, msy: msxSmall,
+  mox: moxSmall, moy: moySmall,
+  targetW: TARGET_W, downsampled: true
 }, null, 2));
-console.log('ok assets/baozi.png', ow, 'x', oh, 'msx=', msx.toFixed(5), 'anchor=', (mox - x0).toFixed(1), (moy - y0));
+console.log('ok assets/baozi.png', AD, 'x', AH, 'msx=', msxSmall.toFixed(5), 'anchor=', moxSmall.toFixed(1), moySmall.toFixed(1));

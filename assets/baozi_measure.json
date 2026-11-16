@@ -2,8 +2,8 @@
   "src": "assets/raw/baozi_ref.png",
   "out": "assets/baozi.png",
   "outSize": [
-    1025,
-    862
+    16,
+    14
   ],
   "bbox": [
     459,
@@ -11,9 +11,10 @@
     1479,
     1406
   ],
-  "msx": 0.03525954946131244,
-  "msy": 0.03525954946131244,
-  "mox": 504.5,
-  "moy": 859,
-  "targetW": 36
+  "msx": 1,
+  "msy": 1,
+  "mox": 7.875121951219512,
+  "moy": 13.951276102088167,
+  "targetW": 16,
+  "downsampled": true
 }
