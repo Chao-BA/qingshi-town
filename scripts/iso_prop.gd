@@ -43,6 +43,42 @@ func setup(d: Dictionary, anchor: Vector2i) -> void:
 			cells.append(Vector2i(anchor.x - fw + 1 + xx, anchor.y - fh + 1 + yy))
 
 	var multi := fw * fh > 1
+
+	# 预制体模式：场景里已经摆好 Sprite2D（贴图/缩放/锚点都在编辑器里），直接复用
+	# 数据驱动模式：运行时按参数新建 Sprite2D
+	if has_node("Sprite"):
+		sprite = $Sprite
+		disp_w = float(sprite.texture.get_width()) * absf(sprite.scale.x)
+		disp_h = float(sprite.texture.get_height()) * absf(sprite.scale.y)
+	else:
+		_build_sprite(d, tex, multi)
+
+	sort_depth = position.y + (HH if multi else 0.0)
+	fade_alpha = float(d.get("fadeAlpha", 0.42))
+
+	# 可选微调偏移（双层建筑的上层精灵用，单位：逻辑像素）
+	sprite.position += Vector2(float(d.get("xOff", 0.0)), float(d.get("yOff", 0.0)))
+
+	# 径向空洞渐隐材质（hole=true 的建筑部件：墙/屋顶/巨石）
+	#   半径可逐物件配置：holeRadius（逻辑像素），默认 60 ≈ 1.7 倍角色高；
+	#   小地物（如 2×2 巨石）用较小半径，避免整块透明
+	if d.get("hole", false):
+		hole_radius = float(d.get("holeRadius", 60.0))
+		_apply_hole_material()
+
+	# solid = true：预制体已带 StaticBody2D 时沿用；否则运行时生成 footprint 菱形碰撞体
+	# （走格移动用格子阻挡，这个碰撞体留给将来的自由移动/抛射物）
+	if d.get("solid", false) and not has_node("Body"):
+		var body := StaticBody2D.new()
+		body.name = "Body"
+		var col := CollisionPolygon2D.new()
+		col.polygon = _footprint_polygon(anchor, fw, fh)
+		body.add_child(col)
+		add_child(body)
+
+
+## 数据驱动模式：按解析映射参数新建精灵并挂到节点上
+func _build_sprite(d: Dictionary, tex: Texture2D, multi: bool) -> void:
 	sprite = Sprite2D.new()
 	sprite.name = "Sprite"
 	sprite.texture = tex
@@ -70,29 +106,6 @@ func setup(d: Dictionary, anchor: Vector2i) -> void:
 		sprite.position = Vector2(-ax * disp_w, (HH - disp_h) if multi else -disp_h)
 
 	add_child(sprite)
-
-	sort_depth = position.y + (HH if multi else 0.0)
-	fade_alpha = float(d.get("fadeAlpha", 0.42))
-
-	# 可选微调偏移（双层建筑的上层精灵用，单位：逻辑像素）
-	sprite.position += Vector2(float(d.get("xOff", 0.0)), float(d.get("yOff", 0.0)))
-
-	# 径向空洞渐隐材质（hole=true 的建筑部件：墙/屋顶/巨石）
-	#   半径可逐物件配置：holeRadius（逻辑像素），默认 60 ≈ 1.7 倍角色高；
-	#   小地物（如 2×2 巨石）用较小半径，避免整块透明
-	if d.get("hole", false):
-		hole_radius = float(d.get("holeRadius", 60.0))
-		_apply_hole_material()
-
-	# solid = true：生成 StaticBody2D + footprint 菱形碰撞体
-	# （走格移动用格子阻挡，这个碰撞体留给将来的自由移动/抛射物）
-	if d.get("solid", false):
-		var body := StaticBody2D.new()
-		body.name = "Body"
-		var col := CollisionPolygon2D.new()
-		col.polygon = _footprint_polygon(anchor, fw, fh)
-		body.add_child(col)
-		add_child(body)
 
 
 ## footprint 菱形四角（节点局部坐标）

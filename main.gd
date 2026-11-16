@@ -84,6 +84,14 @@ var PROPS := [
 		"fw": 3, "fh": 3, "block": true}
 ]
 
+# 预制体映射：物件名 → 场景（--prefab 时启用）
+#   场景里已经摆好 Sprite2D（贴图/缩放/锚点）与 StaticBody2D 菱形碰撞，
+#   数据表只负责"放在哪个格"；未登记的物件仍走原来的运行时构建路径
+const PREFABS := {
+	"民居墙体": preload("res://scenes/props/house_wall.tscn"),
+}
+var use_prefabs := false
+
 # 角色像素图（12×18，两帧走路）
 const SPRITE_PAL := {
 	"h": Color("2b2320"), "s": Color("e8c39a"), "e": Color("1a1410"),
@@ -171,6 +179,8 @@ func _ready() -> void:
 				py = int(v[1])
 				from_tile = Vector2i(px, py)
 				to_tile = from_tile
+		if a == "--prefab":
+			use_prefabs = true
 	for s in SCENES:
 		s["tex"] = load(s["src"])
 	for p in PROPS:
@@ -633,7 +643,13 @@ func _build_entities() -> void:
 
 ## 实例化一个独立物件到实体层（数据驱动 → 节点）
 func _spawn_prop(d: Dictionary, ax: int, ay: int) -> void:
-	var node := IsoProp.new()
+	var node: IsoProp
+	var pname := str(d.get("name", ""))
+	if use_prefabs and PREFABS.has(pname):
+		node = PREFABS[pname].instantiate()
+		print("[prefab] %s → 实例化场景" % pname)
+	else:
+		node = IsoProp.new()
 	node.name = "%s_%d_%d" % [d.get("name", "prop"), ax, ay]
 	node.position = tile_center(ax, ay)
 	node.setup(d, Vector2i(ax, ay))
