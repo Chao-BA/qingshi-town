@@ -1,0 +1,18 @@
+[gd_scene load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://scripts/iso_prop.gd" id="1_prop"]
+[ext_resource type="Texture2D" path="res://assets/baozi.png" id="2_tex"]
+
+[node name="Baozi" type="Node2D"]
+script = ExtResource("1_prop")
+
+[node name="Sprite" type="Sprite2D" parent="."]
+texture = ExtResource("2_tex")
+centered = false
+scale = Vector2(0.03526, 0.03526)
+position = Vector2(-17.789, -30.288)
+
+[node name="Body" type="StaticBody2D" parent="."]
+
+[node name="Collision" type="CollisionPolygon2D" parent="Body"]
+polygon = PackedVector2Array(0, -16, 32, 0, 0, 16, -32, 0)

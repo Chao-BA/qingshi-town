@@ -83,7 +83,16 @@ var PROPS := [
 	#   地面贴片：block 不可走（角色无法踏入），参与动态分层（南侧站位不被盖），无遮挡渐隐
 	{"name": "池塘", "src": "res://assets/pond3.png", "x": 15, "y": 12,
 		"msx": 0.10180, "msy": 0.10180, "mox": 947.0, "moy": 942.0,
-		"fw": 3, "fh": 3, "block": true}
+		"fw": 3, "fh": 3, "block": true},
+	# 可拾取物·包子（第一个交互物件）：1×1 占格有阻挡，体型小（显示宽 36 逻辑px）
+	#   素材：豆包参考图 → gen_baozi.js（泛洪抠白底+最大连通域去水印+清晕，锚点=阴影底尖）
+	#   label/prompt 由 IsoProp 生成白色小字（名字常显、提示靠近才显示）
+	#   glow=true 靠近泛白光；interact/item：F 拾取后物品入背包
+	{"name": "包子", "src": "res://assets/baozi.png", "x": 11, "y": 9,
+		"msx": 0.03526, "msy": 0.03526, "mox": 504.5, "moy": 859.0,
+		"fw": 1, "fh": 1, "block": true,
+		"label": "包子", "prompt": "按 F 拾取", "glow": true,
+		"interact": "pickup", "item": "baozi"},
 ]
 
 # 预制体映射：物件名 → 场景（--prefab 时启用）
@@ -92,6 +101,7 @@ var PROPS := [
 #   民居：墙体与屋顶合为一个预制体（两个 Sprite2D 子节点），占格与锚点不变
 const PREFABS := {
 	"民居墙体": preload("res://scenes/props/house_6x2.tscn"),
+	"包子": preload("res://scenes/props/baozi.tscn"),
 }
 var use_prefabs := false
 
@@ -167,6 +177,8 @@ var cam: Camera2D
 var hud: Label
 var inventory: Inventory
 var inv_ui                      # inventory_ui 场景实例（CanvasLayer，动态调用）
+var interact_target: IsoProp = null   # 当前可交互目标（最近的 interact 物件）
+const INTERACT_RANGE := 46.0         # 交互触发距离（约 1.4 格）
 
 var px: int = 9
 var py: int = 8
@@ -207,6 +219,8 @@ func _ready() -> void:
 		_self_test()
 	if "--fade-test" in OS.get_cmdline_user_args():
 		_fade_test()
+	if "--pick-test" in OS.get_cmdline_user_args():
+		_pick_test()
 	# 网格线常驻显示：白色瓦片格线 + 房子占格红线（用户要求）
 	_build_debug_grid()
 	if "--manifest" in OS.get_cmdline_user_args():
@@ -768,7 +782,7 @@ func _build_hud() -> void:
 	cl.layer = 10
 	add_child(cl)
 	hud = Label.new()
-	hud.text = "WASD / ↑↓←→ 移动    左键点地寻路    B 行囊    走到房屋与树木背后会自动半透明"
+	hud.text = "WASD / ↑↓←→ 移动    左键点地寻路    B 行囊    F 拾取    走到房屋与树木背后会自动半透明"
 	hud.position = Vector2(6, 2)
 	hud.add_theme_font_size_override("font_size", 9)
 	hud.add_theme_color_override("font_color", Color("f2e6c8"))
@@ -831,6 +845,11 @@ func _unhandled_input(event: InputEvent) -> void:
 			return
 		if event.keycode == KEY_ESCAPE and inv_ui != null and inv_ui.is_open():
 			inv_ui.set_open(false)
+			get_viewport().set_input_as_handled()
+			return
+		# F：拾取当前交互目标
+		if event.keycode == KEY_F and interact_target != null:
+			_pick_up(interact_target)
 			get_viewport().set_input_as_handled()
 			return
 	if inv_ui != null and inv_ui.is_open():
@@ -907,7 +926,77 @@ func _process(delta: float) -> void:
 				var nxt: Vector2i = path.pop_front()
 				_try_step(nxt - Vector2i(px, py))
 	_update_occlusion()
+	_update_interact()
 	cam.position = player.position
+
+
+## 交互目标：距角色最近、在触发距离内的 interact 物件；切换时更新泛光与提示显隐
+func _update_interact() -> void:
+	var best: IsoProp = null
+	var best_d := 1e9
+	for p in props:
+		if not p.data.has("interact"):
+			continue
+		var dist: float = p.position.distance_to(player.position)
+		if dist <= INTERACT_RANGE and dist < best_d:
+			best_d = dist
+			best = p
+	if best == interact_target:
+		return
+	if interact_target != null:
+		interact_target.set_glow(0.0)
+		interact_target.set_prompt(false)
+	interact_target = best
+	if interact_target != null:
+		interact_target.set_glow(1.0)
+		interact_target.set_prompt(true)
+
+
+## 拾取：物品入背包，物件从场景移除
+func _pick_up(p: IsoProp) -> void:
+	var item := String(p.data.get("item", ""))
+	if item != "":
+		inventory.add(item, 1)
+	if interact_target == p:
+		interact_target = null
+	props.erase(p)
+	p.queue_free()
+
+
+## 拾取流程自检：靠近包子 → 成为交互目标 + 提示显示 → 拾取 → 入包、目标清空
+## 用法: godot --headless --path . -- --pick-test
+func _pick_test() -> void:
+	var fails := 0
+	var target: IsoProp = null
+	for p in props:
+		if String(p.data.get("interact", "")) == "pickup":
+			target = p
+	if target == null:
+		fails += 1
+		print("PICKTEST FAIL 找不到可拾取物")
+	else:
+		# 站到包子南侧相邻位（+22px，1 格=16px）
+		player.position = target.position + Vector2(0, 22.0)
+		_update_interact()
+		if interact_target != target:
+			fails += 1
+			print("PICKTEST FAIL 未成为交互目标")
+		if target.prompt_label == null or not target.prompt_label.visible:
+			fails += 1
+			print("PICKTEST FAIL 提示未显示")
+		var before := inventory.count_of("baozi")
+		_pick_up(target)
+		if inventory.count_of("baozi") != before + 1:
+			fails += 1
+			print("PICKTEST FAIL 物品未入包")
+		if interact_target != null:
+			fails += 1
+			print("PICKTEST FAIL 目标未清空")
+		if is_instance_valid(target) and not target.is_queued_for_deletion():
+			fails += 1
+			print("PICKTEST FAIL 物件未移除")
+	print("PICKTEST fails=", fails)
+	get_tree().quit()
 
 
 ## 每帧刷新：被建筑/树木挡住时，物件自己渐隐

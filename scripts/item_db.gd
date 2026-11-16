@@ -72,6 +72,20 @@ const ITEMS := {
 			"..yyyy..",
 		],
 	},
+	"baozi": {
+		"name": "包子",
+		"desc": "刚出锅的肉包子，还冒着热气。",
+		"px": [
+			"..wwww..",
+			".wwwwww.",
+			"wwiwwiww",
+			"wwwwwwww",
+			"wwiwwiww",
+			"wwwwwwww",
+			".pwwwwp.",
+			"..pppp..",
+		],
+	},
 	"old_letter": {
 		"name": "旧信",
 		"desc": "边角发脆的信纸，字迹被水洇开了一半，落款只剩一个「陈」字。",

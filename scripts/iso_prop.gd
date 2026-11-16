@@ -32,6 +32,12 @@ var last_player_pos := Vector2.ZERO       # 角色世界坐标（每帧更新空
 var hole_radius := 60.0                   # 空洞半径（逻辑像素，约1.7倍角色高）
 var occluded: bool = false
 
+# 交互泛光：可拾取物靠近时整体泛白（shader 内自带呼吸），与空洞互斥（同一 sprite.material）
+static var _glow_shader: Shader = null
+var glow_mat: ShaderMaterial = null
+var name_label: Label = null              # 物件名（常显白色小字）
+var prompt_label: Label = null            # 交互提示（靠近时显示，如"按 F 拾取"）
+
 
 func setup(d: Dictionary, anchor: Vector2i) -> void:
 	data = d
@@ -76,6 +82,14 @@ func setup(d: Dictionary, anchor: Vector2i) -> void:
 	if d.get("hole", false):
 		hole_radius = float(d.get("holeRadius", 60.0))
 		_apply_hole_material()
+
+	# 交互标签：物件名（常显）与交互提示（靠近时显示），白色小字挂在精灵上方
+	if d.has("label") or d.has("prompt"):
+		_build_labels(d)
+
+	# 交互泛光（与空洞互斥：共用 sprite.material）
+	if d.get("glow", false):
+		_apply_glow_material()
 
 	# solid = true：预制体已带 StaticBody2D 时沿用；否则运行时生成 footprint 菱形碰撞体
 	# （走格移动用格子阻挡，这个碰撞体留给将来的自由移动/抛射物）
@@ -183,6 +197,73 @@ func set_occluded(v: bool, player_pos: Vector2 = Vector2.ZERO) -> void:
 	occluded = v
 	target_strength = 1.0 if v else 0.0
 	last_player_pos = player_pos
+
+
+## 交互提示显隐（由 main 的交互目标切换调用）
+func set_prompt(v: bool) -> void:
+	if prompt_label != null:
+		prompt_label.visible = v
+
+
+## 泛光开关：1.0 = 泛白（shader 内自带呼吸），0.0 = 恢复本色
+func set_glow(v: float) -> void:
+	if glow_mat != null:
+		glow_mat.set_shader_parameter("glow", v)
+
+
+## 物件名 + 交互提示标签（白色小字，位于精灵上方；名字在下、提示在上）
+func _build_labels(d: Dictionary) -> void:
+	if d.has("label"):
+		name_label = _make_label(String(d["label"]), 8, Color(1, 1, 1, 0.95))
+		name_label.position = Vector2(-60.0, -disp_h - 14.0)
+		add_child(name_label)
+	if d.has("prompt"):
+		prompt_label = _make_label(String(d["prompt"]), 9, Color(1, 1, 1))
+		prompt_label.position = Vector2(-60.0, -disp_h - 27.0)
+		prompt_label.visible = false
+		add_child(prompt_label)
+
+
+func _make_label(text: String, fsize: int, col: Color) -> Label:
+	var lb := Label.new()
+	lb.text = text
+	lb.size = Vector2(120.0, 14.0)
+	lb.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	lb.add_theme_font_size_override("font_size", fsize)
+	lb.add_theme_color_override("font_color", col)
+	lb.add_theme_color_override("font_outline_color", Color(0.07, 0.08, 0.05, 0.9))
+	lb.add_theme_constant_override("outline_size", 3)
+	lb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	return lb
+
+
+## 交互泛光材质：靠近可拾取物时整体泛白、边缘更亮（轮廓用 alpha 梯度近似），自带呼吸
+func _apply_glow_material() -> void:
+	if _glow_shader == null:
+		_glow_shader = Shader.new()
+		_glow_shader.code = """
+shader_type canvas_item;
+uniform float glow : hint_range(0.0, 1.0) = 0.0;
+void fragment() {
+	vec4 col = texture(TEXTURE, UV);
+	float g = glow * (0.82 + 0.18 * sin(TIME * 3.2));
+	vec3 white = vec3(1.0, 0.99, 0.94);
+	vec2 px = TEXTURE_PIXEL_SIZE;
+	float a0 = col.a;
+	float an = texture(TEXTURE, UV + vec2(px.x, 0.0)).a;
+	float as_ = texture(TEXTURE, UV - vec2(px.x, 0.0)).a;
+	float ae = texture(TEXTURE, UV + vec2(0.0, px.y)).a;
+	float aw = texture(TEXTURE, UV - vec2(0.0, px.y)).a;
+	float amin = min(min(an, as_), min(ae, aw));
+	float edge = clamp(a0 - amin, 0.0, 1.0);
+	float k = clamp(g * (0.45 + 0.55 * edge), 0.0, 1.0);
+	COLOR = vec4(mix(col.rgb, white, k), col.a);
+}
+"""
+		glow_mat = ShaderMaterial.new()
+		glow_mat.shader = _glow_shader
+		glow_mat.set_shader_parameter("glow", 0.0)
+		sprite.material = glow_mat
 
 
 ## 径向空洞材质：以角色为中心的一圈半透明，边缘平滑过渡到不透明
