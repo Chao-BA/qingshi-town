@@ -11,7 +11,7 @@ script = ExtResource("1_prop")
 texture = ExtResource("2_wall")
 centered = false
 scale = Vector2(0.38965, 0.38965)
-position = Vector2(-199.5008, -188.9559)
+position = Vector2(-193.3874, -188.9559)
 
 [node name="Roof" type="Sprite2D" parent="."]
 texture = ExtResource("3_roof")

@@ -49,7 +49,7 @@ var PROPS := [
 	#   解析映射：模板约束生图 + 实测——地面菱形宽 657px ↔ footprint 256px → msx=0.38965
 	#   S 角(512,526) 对准 footprint 南顶点；墙顶前角 (512,193) → 墙高 333px*0.39 ≈ 130 逻辑px
 	{"name": "民居墙体", "src": "res://assets/house6_base.png", "x": 13, "y": 6,
-		"msx": 0.38965, "mox": 512.0, "moy": 526.0,
+		"msx": 0.38965, "mox": 496.0, "moy": 526.0,
 		"fw": 6, "fh": 2, "block": true, "solid": true,
 		"hole": true, "fade": true, "fadeAlpha": 0.3},
 	# 屋顶：由"墙体+屋顶"合成图剥离（gen_house6_roof.js），与墙体同画布同比例，
