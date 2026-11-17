@@ -181,6 +181,9 @@ var inventory: Inventory
 var inv_ui                      # inventory_ui 场景实例（CanvasLayer，动态调用）
 var interact_target: IsoProp = null   # 当前可交互目标（最近的 interact 物件）
 const INTERACT_RANGE := 46.0         # 交互触发距离（约 1.4 格）
+const NAME_REVEAL_TILES := 3         # 物件名显示范围（格）：角色走到 3 格内才显示
+const ABSORB_TIME := 0.26            # 拾取动画：飞向角色的时长（秒）
+const ABSORB_FADE := 0.12            # 拾取动画：到达后淡出的时长（秒）
 
 var px: int = 9
 var py: int = 8
@@ -225,6 +228,8 @@ func _ready() -> void:
 	for a in OS.get_cmdline_user_args():
 		if a == "--shot" or a.begins_with("--shot="):
 			_capture()
+	if "--shot-absorb" in OS.get_cmdline_user_args():
+		_capture_absorb()
 	if "--test" in OS.get_cmdline_user_args():
 		_self_test()
 	if "--fade-test" in OS.get_cmdline_user_args():
@@ -944,6 +949,7 @@ func _process(delta: float) -> void:
 				_try_step(nxt - Vector2i(px, py))
 	_update_occlusion()
 	_update_interact()
+	_update_name_labels()
 	cam.position = player.position
 
 
@@ -969,6 +975,16 @@ func _update_interact() -> void:
 		interact_target.set_prompt(true)
 
 
+## 物件名显示：角色走到 3 格内才显现（切比雪夫格距，斜向也算 1 格）
+func _update_name_labels() -> void:
+	for p in props:
+		if p.name_label == null:
+			continue
+		var dx: int = abs(int(p.data.get("x", 0)) - px)
+		var dy: int = abs(int(p.data.get("y", 0)) - py)
+		p.set_name_visible(maxi(dx, dy) <= NAME_REVEAL_TILES)
+
+
 ## 拾取：物品入背包，物件从场景移除
 func _pick_up(p: IsoProp) -> void:
 	var item := String(p.data.get("item", ""))
@@ -988,11 +1004,29 @@ func _pick_up(p: IsoProp) -> void:
 	if interact_target == p:
 		interact_target = null
 	props.erase(p)
-	p.queue_free()
 	_refresh_grid()          # 物件已移除：同步清掉它的红色占格线
+	_play_absorb(p)          # 包子飞向角色、缩小淡出后自行消失
 
 
-## 拾取流程自检：靠近包子 → 成为交互目标 + 提示显示 → 拾取 → 入包、目标清空
+## 拾取动画：物件脱离场景列表后吸附到角色身上（位移+缩小），到达后淡出并移除
+func _play_absorb(p: IsoProp) -> void:
+	if p == null or not is_instance_valid(p):
+		return
+	p.set_glow(0.0)
+	p.set_prompt(false)
+	p.set_name_visible(false)
+	# 吸附点：角色躯干位置（角色锚点在脚下，包子精灵自锚点向上绘制）
+	var dst: Vector2 = player.position + Vector2(0.0, -5.0)
+	var tw := create_tween()
+	tw.set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+	tw.tween_property(p, "position", dst, ABSORB_TIME)
+	tw.parallel().tween_property(p, "scale", Vector2(0.55, 0.55), ABSORB_TIME)
+	tw.tween_property(p, "modulate:a", 0.0, ABSORB_FADE)
+	tw.tween_callback(p.queue_free)
+
+
+## 拾取流程自检：靠近包子 → 成为交互目标 + 提示显示 → 拾取 → 入包、占格解锁、
+## 吸附动画结束后物件移除；名字只在 3 格内显示
 ## 用法: godot --headless --path . -- --pick-test
 func _pick_test() -> void:
 	var fails := 0
@@ -1004,6 +1038,25 @@ func _pick_test() -> void:
 		fails += 1
 		print("PICKTEST FAIL 找不到可拾取物")
 	else:
+		var bx: int = int(target.data.get("x", -1))
+		var by: int = int(target.data.get("y", -1))
+		# 名字距离：远处隐藏、3 格内显示
+		var orig_px := px
+		var orig_py := py
+		px = bx + NAME_REVEAL_TILES + 1
+		py = by
+		_update_name_labels()
+		if target.name_label != null and target.name_label.visible:
+			fails += 1
+			print("PICKTEST FAIL 名字超出 3 格仍显示")
+		px = bx + NAME_REVEAL_TILES
+		py = by
+		_update_name_labels()
+		if target.name_label == null or not target.name_label.visible:
+			fails += 1
+			print("PICKTEST FAIL 名字在 3 格内未显示")
+		px = orig_px
+		py = orig_py
 		# 站到包子南侧相邻位（+22px，1 格=16px）
 		player.position = target.position + Vector2(0, 22.0)
 		_update_interact()
@@ -1018,15 +1071,30 @@ func _pick_test() -> void:
 		if inventory.count_of("baozi") != before + 1:
 			fails += 1
 			print("PICKTEST FAIL 物品未入包")
-		if not walkable(int(target.data.get("x", -1)), int(target.data.get("y", -1))):
+		if not walkable(bx, by):
 			fails += 1
 			print("PICKTEST FAIL 拾取后占格未解锁")
 		if interact_target != null:
 			fails += 1
 			print("PICKTEST FAIL 目标未清空")
-		if is_instance_valid(target) and not target.is_queued_for_deletion():
+		if target in props:
 			fails += 1
-			print("PICKTEST FAIL 物件未移除")
+			print("PICKTEST FAIL 物件未从场景列表移除")
+		# 吸附动画期间物件仍在场上（有位移），动画结束后才移除
+		var start_pos: Vector2 = target.position
+		var waited := 0.0
+		var moved := false
+		while is_instance_valid(target) and waited < 1.0:
+			await get_tree().process_frame
+			waited += get_process_delta_time()
+			if is_instance_valid(target) and target.position.distance_to(start_pos) > 1.0:
+				moved = true
+		if not moved:
+			fails += 1
+			print("PICKTEST FAIL 拾取时物件没有吸附位移")
+		if is_instance_valid(target):
+			fails += 1
+			print("PICKTEST FAIL 吸附动画结束后物件未消失")
 	print("PICKTEST fails=", fails)
 	get_tree().quit()
 
@@ -1073,4 +1141,20 @@ func _capture() -> void:
 	DirAccess.make_dir_recursive_absolute("res://render")
 	var err := img.save_png("res://render/game.png")
 	print("CAPTURE err=", err, " size=", img.get_width(), "x", img.get_height())
+	get_tree().quit()
+
+
+## 抓拾取吸附动画的中间帧（验证位移效果用）
+## 用法: godot --path . -- --shot-absorb [--at=x,y]
+func _capture_absorb() -> void:
+	for p in props.duplicate():
+		if String(p.data.get("interact", "")) == "pickup":
+			_pick_up(p)
+			break
+	await get_tree().create_timer(0.13).timeout
+	await RenderingServer.frame_post_draw
+	var img := get_viewport().get_texture().get_image()
+	DirAccess.make_dir_recursive_absolute("res://render")
+	var err := img.save_png("res://render/absorb.png")
+	print("ABSORB SHOT err=", err, " size=", img.get_width(), "x", img.get_height())
 	get_tree().quit()

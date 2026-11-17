@@ -205,6 +205,12 @@ func set_prompt(v: bool) -> void:
 		prompt_label.visible = v
 
 
+## 名字标签显隐（由 main 按角色距离控制：走近才显示）
+func set_name_visible(v: bool) -> void:
+	if name_label != null:
+		name_label.visible = v
+
+
 ## 泛光开关：1.0 = 泛白（shader 内自带呼吸），0.0 = 恢复本色
 func set_glow(v: float) -> void:
 	if glow_mat != null:
@@ -212,10 +218,12 @@ func set_glow(v: float) -> void:
 
 
 ## 物件名 + 交互提示标签（白色小字，位于精灵上方；名字在下、提示在上）
+## 名字默认隐藏，由 main 按角色距离（3 格内）显示
 func _build_labels(d: Dictionary) -> void:
 	if d.has("label"):
 		name_label = _make_label(String(d["label"]), 8, Color(1, 1, 1, 0.95))
 		name_label.position = Vector2(-60.0, -disp_h - 14.0)
+		name_label.visible = false
 		add_child(name_label)
 	if d.has("prompt"):
 		prompt_label = _make_label(String(d["prompt"]), 9, Color(1, 1, 1))
