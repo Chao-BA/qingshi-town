@@ -6,18 +6,18 @@
     {
       "anchor_note": "footprint 最南角格；footprint 向西北 (x-fw+1, y-fh+1) 展开",
       "anchor_px": [
-        512.0,
-        526.0
+        496.0,
+        550.0
       ],
       "anchor_tile": [
         13,
         6
       ],
       "blocks_walk": true,
-      "display_h": 205.3,
+      "display_h": 214.7,
       "display_w": 256.4,
-      "fade_alpha": 0.42,
-      "fades_when_occluded": false,
+      "fade_alpha": 0.3,
+      "fades_when_occluded": true,
       "file": "assets/house6_base.png",
       "footprint": [
         6,
@@ -30,7 +30,7 @@
       "name": "民居墙体",
       "px": [
         658,
-        527
+        551
       ],
       "x_offset": 0.0,
       "y_offset": 0.0
@@ -66,6 +66,134 @@
       ],
       "x_offset": 0.0,
       "y_offset": -129.0
+    },
+    {
+      "anchor_note": "footprint 最南角格；footprint 向西北 (x-fw+1, y-fh+1) 展开",
+      "anchor_px": [
+        278.0,
+        640.0
+      ],
+      "anchor_tile": [
+        5,
+        7
+      ],
+      "blocks_walk": true,
+      "display_h": 137.4,
+      "display_w": 134.2,
+      "fade_alpha": 0.3,
+      "fades_when_occluded": true,
+      "file": "assets/rock2.png",
+      "footprint": [
+        2,
+        2
+      ],
+      "has_physics_body": true,
+      "mode": "mapped",
+      "msx": 0.22898,
+      "msy": 0.22857,
+      "name": "巨石",
+      "px": [
+        586,
+        601
+      ],
+      "x_offset": 0.0,
+      "y_offset": 0.0
+    },
+    {
+      "anchor_note": "footprint 最南角格；footprint 向西北 (x-fw+1, y-fh+1) 展开",
+      "anchor_px": [
+        81.5,
+        215.0
+      ],
+      "anchor_tile": [
+        1,
+        14
+      ],
+      "blocks_walk": true,
+      "display_h": 140.4,
+      "display_w": 104.0,
+      "fade_alpha": 0.3,
+      "fades_when_occluded": true,
+      "file": "assets/tree.png",
+      "footprint": [
+        1,
+        1
+      ],
+      "has_physics_body": false,
+      "mode": "mapped",
+      "msx": 0.65,
+      "msy": 0.65,
+      "name": "古树",
+      "px": [
+        160,
+        216
+      ],
+      "x_offset": 0.0,
+      "y_offset": 0.0
+    },
+    {
+      "anchor_note": "footprint 最南角格；footprint 向西北 (x-fw+1, y-fh+1) 展开",
+      "anchor_px": [
+        947.0,
+        942.0
+      ],
+      "anchor_tile": [
+        15,
+        12
+      ],
+      "blocks_walk": true,
+      "display_h": 96.2,
+      "display_w": 192.4,
+      "fade_alpha": 0.42,
+      "fades_when_occluded": false,
+      "file": "assets/pond3.png",
+      "footprint": [
+        3,
+        3
+      ],
+      "has_physics_body": false,
+      "mode": "mapped",
+      "msx": 0.1018,
+      "msy": 0.1018,
+      "name": "池塘",
+      "px": [
+        1890,
+        945
+      ],
+      "x_offset": 0.0,
+      "y_offset": 0.0
+    },
+    {
+      "anchor_note": "footprint 最南角格；footprint 向西北 (x-fw+1, y-fh+1) 展开",
+      "anchor_px": [
+        8.0,
+        7.0
+      ],
+      "anchor_tile": [
+        11,
+        9
+      ],
+      "blocks_walk": true,
+      "display_h": 14.0,
+      "display_w": 16.0,
+      "fade_alpha": 0.42,
+      "fades_when_occluded": false,
+      "file": "assets/baozi.png",
+      "footprint": [
+        1,
+        1
+      ],
+      "has_physics_body": false,
+      "mode": "mapped",
+      "msx": 1.0,
+      "msy": 1.0,
+      "name": "包子",
+      "px": [
+        16,
+        14
+      ],
+      "x_offset": 0.0,
+      "y_offset": 0.0
     }
   ],
   "notes": [
