@@ -1,0 +1,21 @@
+{
+  "src": "assets/raw/A_single_Chinese_antique_woode_2026-11-18T02-57-17.png",
+  "out": "assets/table.png",
+  "outSize": [
+    52,
+    35
+  ],
+  "bbox": [
+    88,
+    224,
+    935,
+    799
+  ],
+  "msx": 1,
+  "msy": 1,
+  "mox": 25.969483568075116,
+  "moy": 34.81896551724138,
+  "targetW": 52,
+  "tabletopCenterSrcY": 499.5,
+  "yOffForTopItem": -18.36556603773585
+}

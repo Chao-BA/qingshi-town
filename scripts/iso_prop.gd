@@ -220,14 +220,16 @@ func set_glow(v: float) -> void:
 ## 物件名 + 交互提示标签（白色小字，位于精灵上方；名字在下、提示在上）
 ## 名字默认隐藏，由 main 按角色距离（3 格内）显示
 func _build_labels(d: Dictionary) -> void:
+	# 标签字号可按物件缩放（默认 1）：桌面小摆件用较小字号，避免盖住自身
+	var ls := float(d.get("labelScale", 1.0))
 	if d.has("label"):
-		name_label = _make_label(String(d["label"]), 8, Color(1, 1, 1, 0.95))
-		name_label.position = Vector2(-60.0, -disp_h - 14.0)
+		name_label = _make_label(String(d["label"]), maxi(4, int(round(8.0 * ls))), Color(1, 1, 1, 0.95))
+		name_label.position = Vector2(-60.0, -disp_h - 14.0 + float(d.get("labelLift", 0.0)))
 		name_label.visible = false
 		add_child(name_label)
 	if d.has("prompt"):
-		prompt_label = _make_label(String(d["prompt"]), 9, Color(1, 1, 1))
-		prompt_label.position = Vector2(-60.0, -disp_h - 27.0)
+		prompt_label = _make_label(String(d["prompt"]), maxi(4, int(round(9.0 * ls))), Color(1, 1, 1))
+		prompt_label.position = Vector2(-60.0, -disp_h - 27.0 + float(d.get("labelLift", 0.0)))
 		prompt_label.visible = false
 		add_child(prompt_label)
 
