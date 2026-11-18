@@ -21,6 +21,12 @@ const MAPW := 16
 const MAPH := 16
 const LAYOUT_PATH := "res://assets/layout.json"
 
+# 民居屋顶层：游戏里墙体+屋顶两层精灵叠出完整民居，搭图场景也必须显示屋顶。
+# 参数与 main.gd PROPS「民居屋顶」及 house_6x2.tscn 的 Roof 节点一致。
+const HOUSE_ROOF := {"src": "res://assets/house6_roof.png", "msx": 0.38965, "mox": 559.0, "moy": 354.0, "yOff": -129.0}
+const WALL_NAME := "民居墙体"
+const ROOF_NAME := "民居屋顶"
+
 # 地表 atlas 坐标 → 字符（草 g / 土路 p / 石 m / 菜畦 v）
 const ATLAS_GRASS := [Vector2i(0,0), Vector2i(1,0), Vector2i(2,0), Vector2i(3,0), Vector2i(4,0), Vector2i(5,0)]
 const ATLAS_STONE := [Vector2i(6,0), Vector2i(7,0)]
@@ -90,6 +96,11 @@ func _ensure_props() -> void:
 	# 节点不存在时才建（避免覆盖用户在编辑器里摆好的位置）
 	if _props.get_child_count() == 0:
 		_build_props_from(DEFAULT_PROPS)
+	else:
+		# 兼容旧场景：已存过物件但墙体还没屋顶层时补上（不改动用户摆好的位置）
+		var wall := _props.get_node_or_null(WALL_NAME)
+		if wall != null and wall.get_node_or_null("Roof") == null:
+			_add_roof_to(wall)
 
 
 func _build_props_from(list: Array) -> void:
@@ -115,6 +126,25 @@ func _build_props_from(list: Array) -> void:
 		if root != null:
 			node.owner = root
 			sp.owner = root
+		# 民居墙体补屋顶层（与游戏 house_6x2 预制体、--no-prefab 独立屋顶一致）
+		if String(d["name"]) == WALL_NAME:
+			_add_roof_to(node)
+
+
+func _add_roof_to(wall: Node2D) -> void:
+	var roof := Sprite2D.new()
+	roof.name = "Roof"
+	roof.texture = load(String(HOUSE_ROOF["src"]))
+	roof.centered = false
+	var msx := float(HOUSE_ROOF["msx"])
+	roof.scale = Vector2(msx, msx)
+	# 屋顶与墙体 same-canvas：偏移 = -mox*msx, HH - moy*msy + yOff
+	roof.position = Vector2(-float(HOUSE_ROOF["mox"]) * msx,
+		HH - float(HOUSE_ROOF["moy"]) * msx + float(HOUSE_ROOF["yOff"]))
+	wall.add_child(roof)
+	var root := get_tree().edited_scene_root if Engine.is_editor_hint() else null
+	if root != null:
+		roof.owner = root
 
 
 func do_reset_props() -> void:
@@ -173,12 +203,23 @@ func do_export() -> void:
 			multi = bool(d.get("multi", false))
 			moy = float(d["moy"])
 		var base_y := (HH if multi else 0.0) - moy * absf(sp.scale.y)
+		var xoff := roundf((p.x - cx) * 10.0) / 10.0
+		var yoff := roundf((sp.position.y - base_y) * 10.0) / 10.0
 		data["props"].append({
 			"name": node.name,
 			"x": gx, "y": gy,
-			"xOff": roundf((p.x - cx) * 10.0) / 10.0,
-			"yOff": roundf((sp.position.y - base_y) * 10.0) / 10.0,
+			"xOff": xoff,
+			"yOff": yoff,
 		})
+		# 民居屋顶：与墙体同格同格内偏移，yOff 固定为内置值；
+		# 这样 --no-prefab 回退模式下独立屋顶才跟着墙走，不留在原地
+		if node.name == WALL_NAME:
+			data["props"].append({
+				"name": ROOF_NAME,
+				"x": gx, "y": gy,
+				"xOff": xoff,
+				"yOff": float(HOUSE_ROOF["yOff"]),
+			})
 	var f := FileAccess.open(LAYOUT_PATH, FileAccess.WRITE)
 	if f == null:
 		push_error("无法写入 " + LAYOUT_PATH)
