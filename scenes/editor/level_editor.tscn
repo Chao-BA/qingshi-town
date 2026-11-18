@@ -1,0 +1,13 @@
+[gd_scene format=3 uid="uid://cleveleditor"]
+
+[ext_resource type="Script" path="res://scenes/editor/level_editor.gd" id="1_editor"]
+[ext_resource type="TileSet" path="res://assets/ground_tileset.tres" id="2_tileset"]
+
+[node name="LevelEditor" type="Node2D"]
+script = ExtResource("1_editor")
+
+[node name="GroundTiles" type="TileMapLayer" parent="."]
+tile_set = ExtResource("2_tileset")
+position = Vector2(-32, -16)
+
+[node name="Props" type="Node2D" parent="."]

@@ -72,9 +72,16 @@ func setup(d: Dictionary, anchor: Vector2i) -> void:
 	fade_alpha = float(d.get("fadeAlpha", 0.42))
 
 	# 可选微调偏移（双层建筑的上层精灵用，单位：逻辑像素）
-	#   预制体模式已把偏移烘进场景里的精灵坐标，不再叠加
+	#   数据驱动模式：直接叠加 xOff/yOff
+	#   预制体模式：偏移已烘进场景精灵，只叠加关卡布局带来的增量 layoutDX/layoutDY
 	if not from_prefab:
 		sprite.position += Vector2(float(d.get("xOff", 0.0)), float(d.get("yOff", 0.0)))
+	else:
+		var ldx := float(d.get("layoutDX", 0.0))
+		var ldy := float(d.get("layoutDY", 0.0))
+		if ldx != 0.0 or ldy != 0.0:
+			for s in sprites:
+				s.position += Vector2(ldx, ldy)
 
 	# 径向空洞渐隐材质（hole=true 的建筑部件：墙/屋顶/巨石）
 	#   半径可逐物件配置：holeRadius（逻辑像素），默认 60 ≈ 1.7 倍角色高；

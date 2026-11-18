@@ -1,0 +1,41 @@
+[gd_resource type="TileSet" format=3]
+
+[ext_resource type="Texture2D" path="res://assets/tiles_ground.png" id="1_qmpr8"]
+
+[sub_resource type="TileSetAtlasSource" id="TileSetAtlasSource_7b8ni"]
+texture = ExtResource("1_qmpr8")
+texture_region_size = Vector2i(64, 32)
+0:0/0 = 0
+0:0/0/metadata/brush_name = "草1"
+1:0/0 = 0
+1:0/0/metadata/brush_name = "草2"
+2:0/0 = 0
+2:0/0/metadata/brush_name = "草3"
+3:0/0 = 0
+3:0/0/metadata/brush_name = "草4"
+4:0/0 = 0
+4:0/0/metadata/brush_name = "草5"
+5:0/0 = 0
+5:0/0/metadata/brush_name = "草6"
+6:0/0 = 0
+6:0/0/metadata/brush_name = "石1"
+7:0/0 = 0
+7:0/0/metadata/brush_name = "石2"
+0:1/0 = 0
+0:1/0/metadata/brush_name = "土路1"
+1:1/0 = 0
+1:1/0/metadata/brush_name = "土路2"
+2:1/0 = 0
+2:1/0/metadata/brush_name = "菜畦1"
+3:1/0 = 0
+3:1/0/metadata/brush_name = "菜畦2"
+4:1/0 = 0
+5:1/0 = 0
+6:1/0 = 0
+7:1/0 = 0
+
+[resource]
+tile_shape = 1
+tile_layout = 5
+tile_size = Vector2i(64, 32)
+sources/0 = SubResource("TileSetAtlasSource_7b8ni")

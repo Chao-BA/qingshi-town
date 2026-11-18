@@ -1,0 +1,64 @@
+{
+  "props": [
+    {
+      "name": "民居墙体",
+      "x": 13,
+      "xOff": 0.0,
+      "y": 6,
+      "yOff": 0.0
+    },
+    {
+      "name": "巨石",
+      "x": 5,
+      "xOff": 0.0,
+      "y": 7,
+      "yOff": 0.0
+    },
+    {
+      "name": "古树",
+      "x": 1,
+      "xOff": 0.0,
+      "y": 14,
+      "yOff": 0.0
+    },
+    {
+      "name": "池塘",
+      "x": 15,
+      "xOff": 0.0,
+      "y": 12,
+      "yOff": 0.0
+    },
+    {
+      "name": "桌子",
+      "x": 9,
+      "xOff": 0.0,
+      "y": 10,
+      "yOff": 16.0
+    },
+    {
+      "name": "包子",
+      "x": 9,
+      "xOff": 0.0,
+      "y": 10,
+      "yOff": -4.5
+    }
+  ],
+  "rows": [
+    "gggggggggggggggg",
+    "gggggggggggggggg",
+    "gggggggggggggggg",
+    "gggggggggggggggg",
+    "gggggggggggggggg",
+    "gggggggggggggggg",
+    "gggggggggggggggg",
+    "gggggggggggggggg",
+    "pppppppppppppppp",
+    "gggggggggggggggg",
+    "gggggggggggggggg",
+    "gggggggggggggggg",
+    "gggggggggggggggg",
+    "gggggggggggggggg",
+    "gggggggggggggggg",
+    "gggggggggggggggg"
+  ]
+}

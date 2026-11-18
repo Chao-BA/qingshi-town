@@ -14,7 +14,7 @@ const STEP := 0.20          # 每走一格耗时（秒）
 const SPRITE_SCALE := 3.0   # 角色像素放大倍数
 
 # 地图：g草地 p土路 m石板 v菜畦 t树 r石
-const ROWS := [
+var ROWS := [
 	"gggggggggggggggg",
 	"gggggggggggggggg",
 	"gggggggggggggggg",
@@ -205,6 +205,57 @@ var mt := 0.0
 var path: Array = []
 
 
+## 加载关卡搭图工具（scenes/editor/level_editor.tscn）导出的布局。
+## 文件不存在 → 保持内置 ROWS/PROPS，行为与改造前完全一致（零回归）。
+## 存在 → 用 rows 覆盖地表，用 props 覆盖对应物件的 x/y/xOff/yOff。
+## 预制体模式的 yOff 烘在 .tscn 里不生效 → 存成 layoutDX/layoutDY 增量，
+##   由 IsoProp.setup 在预制体实例化后叠加，保证两种渲染模式位置一致。
+func _load_layout() -> void:
+	var path := "res://assets/layout.json"
+	if not FileAccess.file_exists(path):
+		return
+	var f := FileAccess.open(path, FileAccess.READ)
+	if f == null:
+		return
+	var data: Variant = JSON.parse_string(f.get_as_text())
+	f.close()
+	if data == null or not data is Dictionary:
+		return
+	var d: Dictionary = data
+	# 地表字符行
+	if d.has("rows") and d["rows"] is Array:
+		var rows: Array = d["rows"]
+		if rows.size() == MAPH:
+			for y in MAPH:
+				var line := String(rows[y])
+				if line.length() == MAPW:
+					ROWS[y] = line
+	# 物件位置
+	if d.has("props") and d["props"] is Array:
+		for item in d["props"]:
+			if not item is Dictionary:
+				continue
+			var name := String(item.get("name", ""))
+			for p in PROPS:
+				if String(p.get("name", "")) != name:
+					continue
+				var nx := int(item.get("x", p["x"]))
+				var ny := int(item.get("y", p["y"]))
+				var nxoff := float(item.get("xOff", 0.0))
+				var nyoff := float(item.get("yOff", 0.0))
+				if use_prefabs:
+					# 预制体精灵已烘入原 xOff/yOff；只叠加"新值 - 原值"的增量
+					p["layoutDX"] = nxoff - float(p.get("xOff", 0.0))
+					p["layoutDY"] = nyoff - float(p.get("yOff", 0.0))
+				else:
+					p["xOff"] = nxoff
+					p["yOff"] = nyoff
+				p["x"] = nx
+				p["y"] = ny
+				break
+	print("[布局] 已加载 ", path)
+
+
 func _ready() -> void:
 	# 调试参数：--at=x,y 指定出生格（用于验证遮挡渐隐）
 	for a in OS.get_cmdline_user_args():
@@ -219,6 +270,7 @@ func _ready() -> void:
 			use_prefabs = true
 		if a == "--no-prefab":
 			use_prefabs = false
+	_load_layout()   # 关卡搭图工具导出的布局（assets/layout.json）；不存在则沿用内置数据
 	for s in SCENES:
 		s["tex"] = load(s["src"])
 	for p in PROPS:
@@ -1095,14 +1147,25 @@ func _pick_test() -> void:
 			fails += 1
 			print("PICKTEST FAIL 提示未显示")
 		var before := inventory.count_of("baozi")
+		# 拾取前先判断该格是否被"包子以外"的东西阻挡（如包子摆在桌上时由桌子占格）
+		var had_other_blocker := false
+		for q in props:
+			if q == target or not q.data.get("block", false):
+				continue
+			var qfw: int = int(q.data.get("fw", 1))
+			var qfh: int = int(q.data.get("fh", 1))
+			for yy in qfh:
+				for xx in qfw:
+					if int(q.data.get("x")) - qfw + 1 + xx == bx and int(q.data.get("y")) - qfh + 1 + yy == by:
+						had_other_blocker = true
 		_pick_up(target)
 		if inventory.count_of("baozi") != before + 1:
 			fails += 1
 			print("PICKTEST FAIL 物品未入包")
-		# 桌上包子 block=false，占格由桌子承担：拾取后该格仍被桌子阻挡（不可走）
-		if walkable(bx, by):
+		# 占格按"包子以外"的阻挡动态判断：桌上有桌子挡→仍不可走；摆放后无遮挡→应解锁
+		if walkable(bx, by) == had_other_blocker:
 			fails += 1
-			print("PICKTEST FAIL 拾取包子后桌子占格被误解锁")
+			print("PICKTEST FAIL 拾取后占格状态错误（期望 other_blocker=", had_other_blocker, "）")
 		var table_alive := false
 		for q in props:
 			if q.data.get("name", "") == "桌子":
