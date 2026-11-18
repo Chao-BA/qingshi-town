@@ -86,17 +86,20 @@ var PROPS := [
 		"fw": 3, "fh": 3, "block": true},
 	# 桌子（角色旁空地 (9,10)，1×1 精灵体）：桌面平整可摆放物品，占 1 格不可走
 	#   素材：AI 生成国风等距像素桌 → gen_table.js（抠白底+降采样到显示宽 52px）
-	#   锚点取底边中点（mox=26, moy=34.8）→ 桌腿落在格心、桌面向上生长
+	#   锚点取底边中点（mox=26, moy=34.8）。关键：单格物件默认锚点落格心，但桌子是
+	#   铺满一格的立体家具，桌腿必须落到格子南顶点（格心+HH=16px）才不浮空 → yOff=+16。
+	#   solid 碰撞/红色占格线也以南顶点为底，与桌腿对齐。
 	{"name": "桌子", "src": "res://assets/table.png", "x": 9, "y": 10,
-		"msx": 1.0, "msy": 1.0, "mox": 26.0, "moy": 34.8,
+		"msx": 1.0, "msy": 1.0, "mox": 26.0, "moy": 34.8, "yOff": 16.0,
 		"fw": 1, "fh": 1, "block": true, "solid": true},
 	# 可拾取物·包子（放在桌子上）：与桌子同格 (9,10)，yOff 把包子抬到桌面中心
 	#   显示宽 16 逻辑px ≈ 1/4 格；锚点精灵中心（mox=8, moy=7）
+	#   桌面中心在格心上方 18.4px，桌子下移 16 后为 18.4-16=2.4 → yOff=-2.4
 	#   block=false：地面占格由桌子承担，包子只做桌面上的可拾取摆件
 	#   label/prompt 由 IsoProp 生成白色小字；glow=true 靠近泛白光
 	#   interact/item：F 拾取后物品入背包、从场景移除、红线刷新（桌子仍留原地）
 	{"name": "包子", "src": "res://assets/baozi.png", "x": 9, "y": 10,
-		"msx": 1.0, "msy": 1.0, "mox": 8.0, "moy": 7.0, "yOff": -18.4,
+		"msx": 1.0, "msy": 1.0, "mox": 8.0, "moy": 7.0, "yOff": -2.4,
 		"fw": 1, "fh": 1, "block": false,
 		"label": "包子", "prompt": "按 F 拾取", "glow": true,
 		"labelScale": 0.6, "labelLift": -10.0,

@@ -65,8 +65,8 @@ Godot = D:/像素小游戏/2026-11-11-10-44-33/tools/godot/Godot_v4.7.2-stable_w
 | 巨石 | (5,7) | 2×2 | solid |
 | 古树 | (1,14) | 1×1 | `holeRadius 36 / fadeGap 1.0` 径向渐隐 |
 | 池塘 | (15,12) | 3×3 | `msx 0.10180`、锚点 (947,942)、不可走 |
-| 桌子 | (9,10) | 1×1 | `msx 1.0`、锚点 (26,34.8)、block+solid；素材 AI 生成 → `gen_table.js`；桌面中心在格心上方 18.4px |
-| 包子 | (9,10) 桌上 | 1×1 | 与桌子同格、`yOff -18.4` 抬到桌面中心、`block false`（占格归桌子）；`labelScale 0.6 / labelLift -10`（小字号+上移避免盖住包子）；glow、`interact pickup`、`item baozi` |
+| 桌子 | (9,10) | 1×1 | `msx 1.0`、锚点 (26,34.8)、`yOff +16`（落到南顶点，见第8节）、block+solid；素材 AI 生成 → `gen_table.js`；桌面中心在格心上方 18.4px |
+| 包子 | (9,10) 桌上 | 1×1 | 与桌子同格、`yOff -2.4`（=桌面 18.4−桌子下移 16）抬到桌面中心、`block false`（占格归桌子）；`labelScale 0.6 / labelLift -10`（小字号+上移避免盖住包子）；glow、`interact pickup`、`item baozi` |
 
 ## 5. 预制体机制
 
@@ -107,6 +107,7 @@ Godot = D:/像素小游戏/2026-11-11-10-44-33/tools/godot/Godot_v4.7.2-stable_w
 - 双模式截图有约 4% 像素差，是历史亚像素取整（0.12px），非 bug
 - 桌上包子与桌子同格：包子 `block=false` 占格归桌子；拾取走 `_cell_has_blocker()` 重算，**不能**直接按地表解锁，否则会误释放桌子的格子
 - 预制体模式下 `yOff` 不生效（偏移烘进 tscn）：改桌上物件高度要同时改数据表 `yOff` 和对应 `.tscn` 的 Sprite.position，两模式才一致
+- **单格物件默认锚点落格心，立体家具会浮空半格**：`IsoProp._build_sprite` 只有 `multi=fw*fh>1` 才 `+HH(16px)` 把底边落到 footprint 南顶点；单格物件底边停在格心（菱形中心），比红色占格线底部高 16px。桌子这种铺满一格的立体家具必须加 `yOff +16` 让桌腿落到南顶点。桌面摆件（包子）的 `yOff` 要同步减 16（18.4→2.4）才仍坐在桌面。地面平坦的贴片（池塘）或树尖端落格心是正常，不要一律 +16
 - `--shot-pick` 单独用只拾取不截图（窗口不退出会被超时杀掉）；要出图需配 `--shot`
 
 ## 9. 待办 / 未决
