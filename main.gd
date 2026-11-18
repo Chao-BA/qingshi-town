@@ -94,12 +94,13 @@ var PROPS := [
 		"fw": 1, "fh": 1, "block": true, "solid": true},
 	# 可拾取物·包子（放在桌子上）：与桌子同格 (9,10)，yOff 把包子抬到桌面中心
 	#   显示宽 16 逻辑px ≈ 1/4 格；锚点精灵中心（mox=8, moy=7）
-	#   桌面中心在格心上方 18.4px，桌子下移 16 后为 18.4-16=2.4 → yOff=-2.4
+	#   桌面顶面菱形中心（截图实测）在格心上方约 4.5px → yOff=-4.5。
+	#   gen_table.js 的 yOffForTopItem 按满宽带算会偏低，只作参考；以截图量顶面中心为准。
 	#   block=false：地面占格由桌子承担，包子只做桌面上的可拾取摆件
 	#   label/prompt 由 IsoProp 生成白色小字；glow=true 靠近泛白光
 	#   interact/item：F 拾取后物品入背包、从场景移除、红线刷新（桌子仍留原地）
 	{"name": "包子", "src": "res://assets/baozi.png", "x": 9, "y": 10,
-		"msx": 1.0, "msy": 1.0, "mox": 8.0, "moy": 7.0, "yOff": -2.4,
+		"msx": 1.0, "msy": 1.0, "mox": 8.0, "moy": 7.0, "yOff": -4.5,
 		"fw": 1, "fh": 1, "block": false,
 		"label": "包子", "prompt": "按 F 拾取", "glow": true,
 		"labelScale": 0.6, "labelLift": -10.0,

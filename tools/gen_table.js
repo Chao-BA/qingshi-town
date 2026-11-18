@@ -136,7 +136,10 @@ console.log('bbox', minx, maxx, miny, maxy, 'W', Wd, 'H', Hd);
 const mox = (minx + maxx) / 2;
 const moy = maxy;
 
-// 5b) 桌面中心: 逐行统计不透明宽度, 最宽的那个带(宽度>=0.9*max)的中点即桌面菱形中心
+// 5b) 桌面中心: 逐行不透明宽度最大的"满宽带"中点，作为顶面中心近似。
+//   注意：这张桌子有厚度，桌沿/侧面的宽度≈顶面最宽处，会把满宽带向下拉长，
+//   所以这个近似会偏低（实测真实顶面中心在本值与 band 上沿之间，约偏高 2px）。
+//   摆件的精确高度请以游戏截图量的顶面菱形中心为准，本值只作粗参考（见 PROJECT_STATE.md）。
 const rowW = new Int32Array(h);
 for (let y = miny; y <= maxy; y++) {
   let c = 0; for (let x = minx; x <= maxx; x++) if (A(x, y) > 10) c++;
@@ -173,7 +176,9 @@ const msx = TARGET_W / AD;
 const moxSmall = (mox - x0) * AD / ow;
 const moySmall = (moy - y0) * AH / oh;
 // 桌腿底(moy)对准格心，桌面中心在格心上方 (moy - tableTopY) 源px；
-// 乘"源图→逻辑像素"比例(TARGET_W/Wd)换成逻辑px → 包子 yOff 取负
+// 乘"源图→逻辑像素"比例(TARGET_W/Wd)换成逻辑px → 包子 yOff 取负。
+// 注：这是"桌面中心相对格心"的原始高度；若桌子本身另有 yOff(如落地 +16)，
+// 摆件的实际 yOff 还要再减去桌子的 yOff，见 PROJECT_STATE.md。
 const srcToLogic = TARGET_W / Wd;
 const yOffBaozi = -((moy - tableTopY) * srcToLogic);
 
