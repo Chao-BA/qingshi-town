@@ -70,6 +70,10 @@ func _ready() -> void:
 	if Engine.is_editor_hint():
 		_ensure_tileset()
 		_ensure_props()
+		# 打开即见地图：地表一格都没有时自动铺一遍内置默认地图。
+		# 用户刷地后 Ctrl+S 保存，格子数据会写进 tscn，下次打开非空就不会重铺。
+		if _tiles != null and _tiles.get_used_cells().is_empty():
+			do_fill_ground()
 
 
 func _ensure_tileset() -> void:

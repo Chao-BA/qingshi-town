@@ -84,7 +84,7 @@ Godot = D:/像素小游戏/2026-11-11-10-44-33/tools/godot/Godot_v4.7.2-stable_w
 - 拾取：逻辑立即（入包 / 解锁占格 / 清交互 / `_refresh_grid()`）+ 表现异步（`_play_absorb`：0.26s 加速飞向 `player.position+(0,-5)`、缩到 0.55、0.12s 淡出、`queue_free`）
 - 空洞 shader 与 glow shader 互斥；遮挡用 `is_blocking_view` + `player_layer()`
 - 背包：B 开关、Esc 关闭；开包时冻结移动与点地寻路
-- **做地图 / 调物件位置 → 用关卡搭图编辑器，全程鼠标不碰代码**：打开 `scenes/editor/level_editor.tscn`（`@tool`），像搭积木一样编辑：
+- **做地图 / 调物件位置 → 用关卡搭图编辑器，全程鼠标不碰代码**：在 Godot 编辑器左下文件系统双击 `scenes/editor/level_editor.tscn`（`@tool`）打开——**打开即显示完整等距地图**（`_ready` 检测地表全空时自动铺内置默认地图，用户刷地后 Ctrl+S 存进 tscn 就不再重铺）。注意：主场景 `main.tscn` 是空的（地图由代码运行时生成），别打开它找地图。像搭积木一样编辑：
   - **刷地表**：选中 `GroundTiles` 图层，用画笔刷草/土路/石/菜畦（TileSet 瓦片已按 brush_name 命名：草1-6/石1-2/土路1-2/菜畦1-2）；
   - **拖物件**：`Props` 下有民居/巨石/古树/池塘/桌子/包子，移动工具拖——拖物件节点改格、拖其下 Sprite 改格内像素偏移；
   - **导出**：根节点 Inspector 勾 `[导出布局]` → 写 `res://assets/layout.json`（勾选后自动复位）；另有 `[重置物件]`、`[填充默认地表]` 按钮。
