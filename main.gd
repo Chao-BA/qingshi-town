@@ -101,7 +101,7 @@ var PROPS := [
 	#   interact/item：F 拾取后物品入背包、从场景移除、红线刷新（桌子仍留原地）
 	{"name": "包子", "src": "res://assets/baozi.png", "x": 9, "y": 10,
 		"msx": 1.0, "msy": 1.0, "mox": 8.0, "moy": 7.0, "yOff": -4.5,
-		"fw": 1, "fh": 1, "block": false,
+		"fw": 1, "fh": 1, "block": false, "draggable": true,
 		"label": "包子", "prompt": "按 F 拾取", "glow": true,
 		"labelScale": 0.6, "labelLift": -10.0,
 		"interact": "pickup", "item": "baozi"},
@@ -191,6 +191,12 @@ var debug_grid: Node2D            # 常驻网格层（物件增删后需 queue_r
 var inventory: Inventory
 var inv_ui                      # inventory_ui 场景实例（CanvasLayer，动态调用）
 var interact_target: IsoProp = null   # 当前可交互目标（最近的 interact 物件）
+# 运行时拖拽（调位置用）：左键按住 draggable 物件拖动，松手落位。
+#   只改节点 position，不改 data/PROPS → 重启即恢复原样；松手打印等效格坐标供写回数据表。
+var drag_target: IsoProp = null
+var drag_grab_offset: Vector2 = Vector2.ZERO
+const DRAG_HIT_PAD := 5.0             # 命中外扩像素（包子精灵很小，便于点中）
+const DRAG_Z := 50                    # 拖拽期间置顶 z，避免被桌子等物件盖住
 const INTERACT_RANGE := 46.0         # 交互触发距离（约 1.4 格）
 const NAME_REVEAL_TILES := 3         # 物件名显示范围（格）：角色走到 3 格内才显示
 const ABSORB_TIME := 0.26            # 拾取动画：飞向角色的时长（秒）
@@ -226,6 +232,15 @@ func _ready() -> void:
 	_build_blocked()
 	_build_ground()
 	_build_entities()
+	# 拖拽模拟（仅调试截图用）：--drag-to=像素x,像素y 把包子直接放到指定世界坐标
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--drag-to="):
+			var v := a.substr(10).split(",")
+			if v.size() == 2:
+				for p in props:
+					if p.data.get("draggable", false):
+						p.position = Vector2(float(v[0]), float(v[1]))
+						break
 	_build_player()
 	_build_camera()
 	_build_hud()
@@ -288,6 +303,11 @@ func _draw_debug_grid(ci: CanvasItem) -> void:
 		var fh := int(d.get("fh", 1))
 		var ax := int(d["x"])
 		var ay := int(d["y"])
+		# 可拖拽物件按节点实际位置反算格，红线随拖动跟随（数据包坐标不变，重启恢复）
+		if d.get("draggable", false):
+			var g: Vector2i = screen_to_tile(p.position)
+			ax = g.x
+			ay = g.y
 		var n := tile_center(ax - fw + 1, ay - fh + 1) + Vector2(0, -HH)
 		var e := tile_center(ax, ay - fh + 1) + Vector2(HW, 0)
 		var s := tile_center(ax, ay) + Vector2(0, HH)
@@ -815,7 +835,7 @@ func _build_hud() -> void:
 	cl.layer = 10
 	add_child(cl)
 	hud = Label.new()
-	hud.text = "WASD / ↑↓←→ 移动    左键点地寻路    B 行囊    F 拾取    走到房屋与树木背后会自动半透明"
+	hud.text = "WASD / ↑↓←→ 移动    左键点地寻路    左键按住包子拖动(临时)    B 行囊    F 拾取    走到房屋与树木背后会自动半透明"
 	hud.position = Vector2(6, 2)
 	hud.add_theme_font_size_override("font_size", 9)
 	hud.add_theme_color_override("font_color", Color("f2e6c8"))
@@ -887,9 +907,60 @@ func _unhandled_input(event: InputEvent) -> void:
 			return
 	if inv_ui != null and inv_ui.is_open():
 		return
-	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
-		var t := screen_to_tile(get_global_mouse_position())
-		path = _find_path(Vector2i(px, py), t)
+	if event is InputEventMouseMotion and drag_target != null:
+		# 拖拽中：物件跟随鼠标（保持抓取时的相对偏移），红线同步跟随
+		drag_target.position = get_global_mouse_position() + drag_grab_offset
+		_refresh_grid()
+		get_viewport().set_input_as_handled()
+		return
+	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
+		if event.pressed:
+			var mp := get_global_mouse_position()
+			var hit := _prop_at_point(mp)
+			if hit != null:
+				# 点中可拖拽物件 → 开始拖拽（不再寻路）
+				drag_target = hit
+				drag_grab_offset = hit.position - mp
+				hit.z_index = DRAG_Z
+				path.clear()
+				get_viewport().set_input_as_handled()
+				return
+			# 点空地 → 寻路（原逻辑）
+			var t := screen_to_tile(mp)
+			path = _find_path(Vector2i(px, py), t)
+		elif drag_target != null:
+			# 松手 → 落位
+			_end_drag()
+			get_viewport().set_input_as_handled()
+			return
+
+
+## 命中检测：鼠标点落在哪个可拖拽物件的精灵矩形内（含外扩）
+func _prop_at_point(mp: Vector2) -> IsoProp:
+	for p in props:
+		if not p.data.get("draggable", false):
+			continue
+		var r: Rect2 = p.screen_rect().grow(DRAG_HIT_PAD)
+		if r.has_point(mp):
+			return p
+	return null
+
+
+## 结束拖拽：恢复层级，打印等效坐标（格 + 精灵偏移），供写回数据表固化
+func _end_drag() -> void:
+	if drag_target == null:
+		return
+	var p := drag_target
+	p.z_index = 0
+	_refresh_grid()   # 红线落到新格
+	# 节点位置反算：格 = screen_to_tile(pos)；精灵偏移 = pos - 格心 - 原 xOff/yOff 基准
+	var g: Vector2i = screen_to_tile(p.position)
+	var center := tile_center(g.x, g.y)
+	var dx := p.position.x - center.x
+	var dy := p.position.y - center.y
+	print("[DRAG] %s 落位 pos=(%.1f,%.1f) 格=(%d,%d) 格心偏移=(%.1f,%.1f)"
+		% [p.data.get("name", "?"), p.position.x, p.position.y, g.x, g.y, dx, dy])
+	drag_target = null
 
 
 func _find_path(from: Vector2i, to: Vector2i) -> Array:

@@ -81,6 +81,14 @@ Godot = D:/像素小游戏/2026-11-11-10-44-33/tools/godot/Godot_v4.7.2-stable_w
 - 空洞 shader 与 glow shader 互斥；遮挡用 `is_blocking_view` + `player_layer()`
 - 背包：B 开关、Esc 关闭；开包时冻结移动与点地寻路
 
+### 运行时拖拽（临时调位置，2026-11-18）
+- 用途：用户想自己用鼠标拖包子找合适的视觉落位；**纯运行时，不写数据表，重启恢复**
+- 触发：PROPS 里 `draggable: true` 的物件（目前只有包子）。左键按在其精灵上（`screen_rect().grow(5)` 命中）→ 进入拖拽并 `z_index=50` 置顶、清寻路；移动跟随鼠标（`drag_grab_offset` 保持抓取偏移）；松开 `_end_drag()` 落位、`z_index=0`
+- 红线跟随：`_draw_debug_grid` 对 draggable 物件用 `screen_to_tile(p.position)` 反算格而非 `data["x"]/["y"]`，拖动/落位时 `_refresh_grid()`
+- 松手 console 打印 `[DRAG] ... 格=(x,y) 格心偏移=(dx,dy)` —— 这是固化回 PROPS 的坐标依据（写回 `x/y` + `xOff/yOff`）
+- 调试参数 `--drag-to=世界x,世界y`：启动即把包子放到指定坐标（配合 `--shot=full` 截图验证；例：格(4,9)格心=-160,208）
+- 注意：拖拽只改节点 position，`data["x"]/["y"]` 不变 → 拾取后占格重算仍按原格 (9,10)（包子 block=false，无影响）；真正固化需把打印的坐标写回数据表并删掉 debug 参数
+
 ## 7. 像素修复管线（最重要，务必先读）
 
 历史遗留是"AI 素材本身歪"，修法全是对 PNG 做逐列像素位移。**所有修复脚本都已应用并提交，绝对不要再跑一遍**——它们是"从当前状态再改"，重跑会双重叠加把素材毁掉。
