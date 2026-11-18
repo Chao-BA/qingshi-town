@@ -45,6 +45,7 @@ Godot = D:/像素小游戏/2026-11-11-10-44-33/tools/godot/Godot_v4.7.2-stable_w
 | `scenes/props/baozi.tscn` | 包子预制体 |
 | `scenes/props/house_wall.tscn` | 旧样板，保留不用 |
 | `scenes/ui/inventory_ui.tscn` | 背包 UI（CanvasLayer + 5×4 格） |
+| `scenes/editor/baozi_positioner.tscn` + `.gd` | **编辑器可视化定位工具**（`@tool`）：在编辑器里拖包子到桌面满意位置，自动打印等效 `格(x,y)/xOff/yOff`，见第 6 节 |
 | `assets/` | 素材；`raw/` 是 AI 原图，`manifest.json` 是导出文档 |
 | `tools/` | 28 个 Node/GDScript 工具：生成、测量、修复、比对、截图裁剪 |
 
@@ -80,14 +81,9 @@ Godot = D:/像素小游戏/2026-11-11-10-44-33/tools/godot/Godot_v4.7.2-stable_w
 - 拾取：逻辑立即（入包 / 解锁占格 / 清交互 / `_refresh_grid()`）+ 表现异步（`_play_absorb`：0.26s 加速飞向 `player.position+(0,-5)`、缩到 0.55、0.12s 淡出、`queue_free`）
 - 空洞 shader 与 glow shader 互斥；遮挡用 `is_blocking_view` + `player_layer()`
 - 背包：B 开关、Esc 关闭；开包时冻结移动与点地寻路
-
-### 运行时拖拽（临时调位置，2026-11-18）
-- 用途：用户想自己用鼠标拖包子找合适的视觉落位；**纯运行时，不写数据表，重启恢复**
-- 触发：PROPS 里 `draggable: true` 的物件（目前只有包子）。左键按在其精灵上（`screen_rect().grow(5)` 命中）→ 进入拖拽并 `z_index=50` 置顶、清寻路；移动跟随鼠标（`drag_grab_offset` 保持抓取偏移）；松开 `_end_drag()` 落位、`z_index=0`
-- 红线跟随：`_draw_debug_grid` 对 draggable 物件用 `screen_to_tile(p.position)` 反算格而非 `data["x"]/["y"]`，拖动/落位时 `_refresh_grid()`
-- 松手 console 打印 `[DRAG] ... 格=(x,y) 格心偏移=(dx,dy)` —— 这是固化回 PROPS 的坐标依据（写回 `x/y` + `xOff/yOff`）
-- 调试参数 `--drag-to=世界x,世界y`：启动即把包子放到指定坐标（配合 `--shot=full` 截图验证；例：格(4,9)格心=-160,208）
-- 注意：拖拽只改节点 position，`data["x"]/["y"]` 不变 → 拾取后占格重算仍按原格 (9,10)（包子 block=false，无影响）；真正固化需把打印的坐标写回数据表并删掉 debug 参数
+- **包子在桌上的像素级定位 → 用编辑器工具，别再靠截图猜坐标**：打开 `scenes/editor/baozi_positioner.tscn`（`@tool` 脚本会在编辑器里画出等距网格 + 桌子红色占格参照 + 包子），选中 `Baozi` 节点用移动工具拖到桌面满意位置，输出面板打印 `[定位] 包子等效参数 → 格(x,y) xOff=.. yOff=..`。把参数发来写回 `main.gd` 包子条目的 `x/y`/`xOff/yOff`，并同步 `baozi.tscn` 精灵 position（预制体模式 `yOff` 不生效）。
+  - 换算原理：包子贴图锚点 `(mox,moy)=(8,7)` 的世界坐标 = `Baozi.position + Sprite.position + (8,7)`；`格 = round(逆等距投影)`（`gx=(px/HW+py/HH)/2, gy=(py/HH-px/HW)/2`）；`xOff=锚点x-格心x`、`yOff=锚点y-格心y`。初始 `Baozi.pos=(-32,299.5)`、`Sprite.pos=(-8,-7)` → 格(9,10) xOff=0 yOff=-4.5，与数据表一致。
+  - 该工具**不是游戏功能**：不出现在主场景 `main.tscn`，仅开发期在编辑器里打开使用；游戏运行时无拖包子逻辑（曾临时加过已撤销）。
 
 ## 7. 像素修复管线（最重要，务必先读）
 
@@ -123,7 +119,7 @@ Godot = D:/像素小游戏/2026-11-11-10-44-33/tools/godot/Godot_v4.7.2-stable_w
 
 - 左端檐角"悬出量"是否再截短一点（用户尚未拍板；现形态已与右端封檐板一致）
 - 进屋交互：已论证**不需要重做预制体**，只需门标记 + 交互 → 切场景 + 室内素材
-- 31 个新素材/截图的 `.import` 未跟踪，下次提交带上
+- 包子桌面位置若还要微调：用第 6 节编辑器定位工具，用户拖完发参数，勿再截图猜坐标
 - 后续方向见 `output/srs-1116/stage3/青石镇等距像素游戏需求规格说明书.docx`（剧情冒险，43 条 FR）
 
 ## 10. 用户偏好（写代码前先记住）
