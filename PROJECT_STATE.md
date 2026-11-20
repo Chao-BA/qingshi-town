@@ -91,7 +91,7 @@ git diff --stat assets/layout_v2.json
 | `assets/ground_tileset.tres` | 真实 TileSet 资源（等距 DIAMOND_DOWN，图集 `tiles_ground.png` 8×3=512×96，20 个 tile、16 个有 brush_name），供 level_editor 画笔刷地 |
 | `assets/tiles_ground.png` + `tools/gen_tileset.js` | 程序化生成的地表图集（纯 Node，无依赖，8×3=512×96）。**三档配色**写在脚本顶部 `PALETTES` 里，`--palette=A\|base\|B` 切换，默认 A。地表永远不用 AI 生图（菱形必须像素级对齐） |
 | `assets/player_wuxia05.png` | **主角贴图**（武侠修仙免费包第 5 号角色，384×832 = 6 列 × 13 行，单帧 64×64）。只用 0 基第 7/8/9 行 = 正面/侧面/背面 的 6 帧行走循环；侧面那一行画的是**朝左**，向右走才靠 `flip_h` |
-| `assets/tb_house_6x4.png` | 工坊民居贴图（460×561，**无台基/无台阶**，落地 6×4 米 = 占 6×4 格）。`mox/moy=(246,368.49)` 是占地矩形南顶点（那点没有像素，位于两根廊柱之间）。**廊下 4 格可走**：`PROPS` 里用 `openCells`（相对 footprint 西北角的 (i,j)）标出来，两端柱脚格仍挡；这 4 格同时从遮挡/层级判定里剔除，否则站进廊子会被人判成"在房子后面"而沉到墙面底下 |
+| `assets/tb_house_6x4.png` | 工坊民居贴图（460×561，**无台基/无台阶**，落地 6×4 米 = 占 6×4 格）。`mox/moy=(246,368.49)` 是占地矩形南顶点（那点没有像素，位于两根廊柱之间）。**廊下 4 格是地面格**：`PROPS` 里用 `openCells`（相对 footprint 西北角的 (i,j)）标出来，两端柱脚格仍挡；这 4 格同时从遮挡/层级判定里剔除，否则站进廊子会被人判成"在房子后面"而沉到墙面底下。**其中 i=4 那格压着贴图自带的木货架**，用 `blockCells` 单独挡人（详见下方"廊下两件事别混"一条） |
 | `tools/_compose_house.js` | 离线合成：把房屋按「锚点格南顶点 = mox/moy」贴到真实地表瓦片上并画出 footprint 轮廓，用来独立验证「精灵/占格/地表」三者对齐（不依赖编辑器场景状态） |
 | `tools/_check_sprites.js` | 落点体检：`mox/moy` 必须正好落在贴图**最底部不透明像素**上（±2px）。`node tools/_check_sprites.js` 全量跑，也可 `node tools/_check_sprites.js a.png mox moy` 单查 |
 | `assets/layout.json` | **旧地图 · 已冻结（只读）**（47×36，含老茅草民居）。关卡布局（rows 地表字符 + props 物件 x/y/xOff/yOff/sx/sy/msx/msy/ndy + spawn）。`--map=v1` 加载；不存在则走内置数据。**不再修改**，只作老版本对照 |
@@ -219,6 +219,7 @@ git diff --stat assets/layout_v2.json
 - **"编辑器地图 vs 游戏地图"先做数据对账，别靠肉眼**：`_regen_layout.gd --scene=res://scenes/editor/level_editor_v2.tscn` 会按编辑器场景重导一次 layout，重导后 `diff assets/layout_v2.json` **为空**即说明两边内容完全一致（地表逐格、7 个物件坐标、归一化原点全同）；再用 `_dump_ground.gd` 比地表字符行、`_check_align.js --v2` 比物件世界坐标（fails=0）。三项都过，剩下的差异只可能来自相机取景/缩放
 - **"有些地块走不动"= 幽灵阻挡（2026-11-20 修）**：`_build_entities()` 早已按"布局里有没有这个名字"决定画不画，但 `_build_blocked()` 仍然无脑遍历**整张内置 PROPS 表**加碰撞。于是旧镇的老 `民居墙体`(6×2)、`池塘`(3×3)、`巨石`、`桌子`、`古树` 在新镇里**不画出来却照样挡路**——一片空草地/石板路上莫名走不过去，玩家完全看不出原因（v2 实测被挡 20 格）。现在三处（实例化 / 碰撞 / 自检）共用 `_prop_exists(p)`：布局里没有的名字 = 不存在 = 不画也不挡。自检加了不变量「每个不可走格必须有 `blocked_src` 来源」，幽灵阻挡会直接报 FAIL。排查命令：`--dump-blocked`（ASCII + 来源统计）、`--shot=full --blocked`（整片染红）
 - **工坊 `--godot-prefab` 会顺手把贴图改写成「裁掉透明边」的版本**（`prefabStats.crop`，例：508×592 → 404×344），而 `mox/moy` 是按**完整画布**算的。把这张裁过的图当正式贴图用，精灵整体就偏 `(裁掉左边, 裁掉上边)`，例：房子偏 (49,57) px —— 编辑器里青色占用格整块跑到房子右下角的草地上，看着像"格子没修"，其实是图被裁了。正确做法：出正式贴图只给 `-o`，**不要加 `--godot-prefab`**；要读碰撞多边形就把预制体导到临时路径（`_chk.tscn` + `_chk.png`）读完即删。兜底：`node tools/_check_sprites.js`
+- **廊下"能不能走"和"算不算在房子前面"是两件事，别用一个 openCells 表达（2026-11-20 踩过）**：工坊民居门前那排 4 格地面，其中东端一格压着**贴图自带的木货架**（那排带红橙色陶罐的架子），人不该走上去。第一版图省事，直接把该格从 `openCells` 里删掉 → 阻挡对了，但站在旁边第 3 格时**整个人沉进墙里、只露一截鞋尖**：因为 `player_layer()` / `is_blocking_view()` 用 `openCells`（`open_set`）判断"这格算不算房子的一部分"，删掉后那格按深度 `gx+gy` 比角色深，角色被判成"在房子后面"→ `z_index=-1`。正确模型是两个字段分开：`openCells` = 廊下地面格（决定遮挡/层级，保持 4 格），`blockCells` = 地面上的家具格（决定能不能走，只写货架那格）。自检同步改成双向断言「`blockCells` 必须挡 / 其余 openCells 必须可走」。判货架在哪一格别猜：`--shot --at=x,y` 逐格拍，人被整块架子盖住的那格就是它（v2 里房子在 (20,8)，货架格 = footprint 相对 (4,3) = 世界 (19,8)）
 
 ## 9. 待办 / 未决
 

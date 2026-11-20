@@ -133,15 +133,22 @@ var PROPS := [
 	#   锚点 (mox,moy)=(246,368.49) 是占地矩形南顶点，由 --godot-prefab 的
 	#   CollisionPolygon2D 读出：(16,87.99) + origin(230,280.5)
 	#   ⚠️ 这点上没有像素（两根廊柱之间是空的），别再拿"最底部像素"去校准
-	#   ★ openCells：廊下那 4 格不占地，人物可以走进廊子、贴到门前。
+	#   ★ openCells：廊下的地面格（j=3 一整排，i=1..4），人可走进廊子、贴到门前。
 	#     坐标是相对 footprint 西北角 (i,j)：i 从西往东 0..fw-1，j 从北往南 0..fh-1。
-	#     最南一排 j=3 就是廊子；两端 i=0 / i=5 是两根廊柱的柱脚格，继续挡。
-	#     这 4 格同时从"遮挡判定"里剔除（见 iso_prop.gd 的 open_set）：
+	#     两端 i=0 / i=5 是两根廊柱的柱脚格，不在 openCells 里，照旧挡。
+	#     这些格还会从"遮挡/前后层级"判定里剔除（见 iso_prop.gd 的 open_set）：
 	#     否则站进廊子会被判成"在房子后面"，人会沉到墙面贴图底下去。
+	#   ★ blockCells：同样是廊下地面、但地面上有家具的格，要挡。
+	#     i=4 那格压着出图自带的木货架（贴图右侧那排带红橙色陶罐的架子），
+	#     人走上去会被整块架子盖住、只露出一截鞋尖。
+	#     ⚠️ 别为了挡人就把 i=4 从 openCells 里删掉：openCells 决定"人算不算在房子前面"，
+	#       删了之后站在旁边 i=3 会被判成在房子后面，整个人沉进墙里（实测过）。
+	#       能不能走 → blockCells 管；算不算房子前面 → openCells 管，两件事分开。
 	{"name": "工坊民居", "src": "res://assets/tb_house_6x4.png", "x": 18, "y": 15,
 		"msx": 1.0, "msy": 1.0, "mox": 246.0, "moy": 368.49,
 		"fw": 6, "fh": 4, "block": true, "solid": true,
 		"openCells": [[1, 3], [2, 3], [3, 3], [4, 3]],
+		"blockCells": [[4, 3]],
 		"hole": true, "fade": true, "fadeAlpha": 0.3},
 ]
 
@@ -701,23 +708,25 @@ func _self_test() -> void:
 				if walkable(int(s["x"]) + xx, int(s["y"]) + yy):
 					print("FAIL 房屋内可走 ", int(s["x"]) + xx, ",", int(s["y"]) + yy)
 					fails += 1
-	# 2) 本局存在的物件 footprint 全部不可走；openCells（廊下这类能站人的格）反过来必须可走
+	# 2) 本局存在的物件 footprint 全部不可走；openCells（廊下这类能站人的格）反过来必须可走，
+	#    但 blockCells（廊下地面上的货架/柜台）是例外：它虽然在 openCells 里，仍必须挡
 	for p in PROPS:
 		if not p.get("block", true) or not _prop_exists(p):
 			continue
 		var fw: int = p.get("fw", 1)
 		var fh: int = p.get("fh", 1)
 		var open: Dictionary = _open_cells_set(p)
+		var solid: Dictionary = _cell_set(p, "blockCells")
 		for yy in fh:
 			for xx in fw:
+				var rel := Vector2i(xx, yy)
 				var tx: int = int(p["x"]) - fw + 1 + xx
 				var ty: int = int(p["y"]) - fh + 1 + yy
-				if open.has(Vector2i(xx, yy)):
-					if not walkable(tx, ty):
-						print("FAIL openCells 应可走却挡着 ", tx, ",", ty)
-						fails += 1
-				elif walkable(tx, ty):
-					print("FAIL 物件内可走 ", tx, ",", ty)
+				var should_block: bool = solid.has(rel) or not open.has(rel)
+				if should_block == walkable(tx, ty):
+					print("FAIL 占格不符 rel", rel, " @ ", tx, ",", ty,
+						" 应挡=", should_block, " 实际可走=", walkable(tx, ty),
+						" 物件", p.get("name", "?"))
 					fails += 1
 	# 3) 出生点可达若干目标，且路径不穿障碍
 	var targets := [Vector2i(1, 1), Vector2i(15, 1), Vector2i(2, 14), Vector2i(14, 14), Vector2i(9, 12)]
@@ -818,25 +827,35 @@ func _build_blocked() -> void:
 			continue
 		var fw: int = p.get("fw", 1)
 		var fh: int = p.get("fh", 1)
-		# openCells（footprint 相对坐标）里的格子不挡路：廊下、门洞这类"能站人"的地方
+		# openCells（footprint 相对坐标）里的格子不挡路：廊下、门洞这类"能站人"的地方；
+		# blockCells 是例外——同样是廊下地面，但地面上摆着货架/柜台，仍然要挡
 		var open: Dictionary = _open_cells_set(p)
+		var solid: Dictionary = _cell_set(p, "blockCells")
 		for yy in fh:
 			for xx in fw:
-				if open.has(Vector2i(xx, yy)):
+				var rel := Vector2i(xx, yy)
+				if open.has(rel) and not solid.has(rel):
 					continue
 				var ptx: int = int(p["x"]) - fw + 1 + xx
 				var pty: int = int(p["y"]) - fh + 1 + yy
 				if ptx >= 0 and pty >= 0 and ptx < MAPW and pty < MAPH:
 					blocked[pty][ptx] = true
-					blocked_src[Vector2i(ptx, pty)] = "物件" + str(p.get("name", "?"))
+					blocked_src[Vector2i(ptx, pty)] = "物件" + str(p.get("name", "?")) \
+						+ ("（家具）" if solid.has(rel) else "")
 
 
-## openCells → {Vector2i(i,j): true}。i 从 footprint 西北角往东、j 往南。
-func _open_cells_set(p: Dictionary) -> Dictionary:
+## 物件上形如 [[i,j], ...] 的相对格数组 → {Vector2i(i,j): true}。
+## i 从 footprint 西北角往东、j 往南，和 iso_prop.gd 的换算是同一套。
+func _cell_set(p: Dictionary, key: String) -> Dictionary:
 	var out := {}
-	for c in p.get("openCells", []):
+	for c in p.get(key, []):
 		out[Vector2i(int(c[0]), int(c[1]))] = true
 	return out
+
+
+## openCells → 廊下这类"能站人/不算挡视线"的地面格
+func _open_cells_set(p: Dictionary) -> Dictionary:
+	return _cell_set(p, "openCells")
 
 
 func walkable(tx: int, ty: int) -> bool:
