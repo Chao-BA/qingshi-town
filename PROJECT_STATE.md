@@ -1,7 +1,7 @@
 # 青石镇 · 项目交接单
 
 > 给"新会话里的自己"看的一页纸。读完这份 + `git log --oneline -15`，就能接手。
-> 最后更新：2026-11-20 15:25
+> 最后更新：2026-11-20 16:05
 
 ## 0. 一句话现状
 
@@ -10,7 +10,8 @@ Godot 4.7.2 等距像素小游戏，2D 预制体（`.tscn`）路线。已完成�
 
 **2026-11-20 本轮**：地表图集换成「配色 A 青石冷调」（`gen_tileset.js --palette=A`），并新增**第二套地图**
 `scenes/editor/level_editor_v2.tscn` + `assets/layout_v2.json`（26×20，只用工坊体系建筑，无老茅草屋）。
-两套地图各导各的 json，游戏用 `--layout=` 选。旧地图 `layout.json` 一字未动。
+两套地图各导各的 json。**默认跑 v2**（`--map=v1` 看旧镇，`--layout=` 可指定任意布局），
+HUD 左上角常显「地图：…」，避免"在编辑器里搭 v2、按 F5 却看到旧镇"的误会。旧地图 `layout.json` 一字未动。
 
 ## 1. 环境与命令
 
@@ -35,8 +36,9 @@ node tools/gen_tileset.js assets/tiles_ground.png --palette=A
 # 新地图 v2：铺地表 → 存回 tscn → 导 layout_v2.json，一条命令走完
 "$Godot" --headless --path . --script res://tools/_build_v2.gd
 
-# 游戏加载指定地图（不加 --layout 就还是旧的 layout.json）
-"$Godot" --path . -- --layout=assets/layout_v2.json --shot=full --nogrid
+# 游戏加载哪套地图：默认 v2（新镇）；--map=v1 = 旧镇；--layout= 可指定任意 json
+"$Godot" --path . -- --map=v1 --shot=full --nogrid
+"$Godot" --path . -- --layout=assets/layout_v2.json --shot=full --nogrid   # 等价于默认
 
 # 任意搭图场景的编辑器视角截图（对账/看效果）
 "$Godot" --path . --script res://tools/_shot_editor.gd -- --scene=res://scenes/editor/level_editor_v2.tscn --out=res://render/editor_v2.png
@@ -69,8 +71,13 @@ node tools/gen_tileset.js assets/tiles_ground.png --palette=A
 | `assets/tb_house_6x4.png` | 工坊民居贴图（460×561，**无台基/无台阶**，落地 6×4 米 = 占 6×4 格）。`mox/moy=(246,368.49)` 是占地矩形南顶点（那点没有像素，位于两根廊柱之间） |
 | `tools/_compose_house.js` | 离线合成：把房屋按「锚点格南顶点 = mox/moy」贴到真实地表瓦片上并画出 footprint 轮廓，用来独立验证「精灵/占格/地表」三者对齐（不依赖编辑器场景状态） |
 | `tools/_check_sprites.js` | 落点体检：`mox/moy` 必须正好落在贴图**最底部不透明像素**上（±2px）。`node tools/_check_sprites.js` 全量跑，也可 `node tools/_check_sprites.js a.png mox moy` 单查 |
-| `assets/layout.json` | **旧地图**（47×36，含老茅草民居）。关卡布局（rows 地表字符 + props 物件 x/y/xOff/yOff/sx/sy/msx/msy/ndy + spawn）。main.gd 启动默认加载；不存在则走内置数据 |
-| `scenes/editor/level_editor_v2.tscn` + `assets/layout_v2.json` | **新地图**（26×20，只用工坊体系建筑）。同一个 `level_editor.gd`，区别只是根节点 `[布局文件]` 指向 `layout_v2.json` |
+| `assets/layout.json` | **旧地图**（47×36，含老茅草民居）。关卡布局（rows 地表字符 + props 物件 x/y/xOff/yOff/sx/sy/msx/msy/ndy + spawn）。`--map=v1` 加载；不存在则走内置数据 |
+| `assets/layout_v2.json` | **新地图**（26×20，只用工坊体系建筑）。**游戏默认加载这张**（`--map=v1` 看旧镇） |
+| `scenes/editor/level_editor_v2.tscn` | 新地图的搭图场景：同一个 `level_editor.gd`，区别只是根节点 `[布局文件]` 指向 `layout_v2.json` |
+| `tools/_cropimg.gd` | 通用裁剪/放大（Godot 侧，能吃 jpg）：`--src= --out= --x= --y= --w= --h= --scale=`，看像素细节用 |
+| `tools/_bottom_profile.js` | 统计贴图每列最底部不透明像素 → 反推墙脚/柱脚在贴图里的真实位置（校 `mox/moy` 用） |
+| `tools/_red_quads.js` | 从游戏截图里抠出红色占格框，输出四角坐标与按格宽折算的边长（快速判断 footprint 是不是画大了） |
+| `tools/_annotate.js` | 在截图上画标注框（指认"哪座是哪座"） |
 | `tools/_make_v2_tscn.py` | 从 v1 场景生成 v2 场景骨架（不留地表二进制，只摆点位） |
 | `tools/_build_v2.gd` | 给 v2 铺地表（`set_cell`）→ `PackedScene.pack` 存回 tscn → 调 `do_export` 出 `layout_v2.json`。**地表二进制必须由引擎编码，不要手拼**。顶部 `HX/HY` 是工坊民居锚点格，房前院子按它相对铺（房子挪了改这两个数再跑） |
 | `assets/` | 素材；`raw/` 是 AI 原图，`manifest.json` 是导出文档 |
@@ -182,6 +189,7 @@ node tools/gen_tileset.js assets/tiles_ground.png --palette=A
 - **`.tscn` 里 `ext_resource` 的 `uid=` 要跟着换**：贴图改名后只改 `path` 不改 `uid`，Godot 会按旧 uid 找到旧文件（或报缺失）。换图时把 `uid="uid://..."` 整个删掉，让它按 path 重新解析
 - `--layout=res://assets/xxx.json` 以前会被拼成 `res://res://...` 然后**静默退回内置数据**（看起来"地图没变"）。已修（`_load_layout` 会剥掉多余前缀），但写参数时仍建议用 `--layout=assets/xxx.json`
 - **编辑器青色占用格 ≠ 导出占格（少减一个 HH）**：`iso_grid_overlay.footprint_cells()` 原来直接拿落点当格心算 `gx/gy`，而多格物件的落点是「格心 + HH」（南顶点），结果高亮整体偏 **(1,1) 格**（屏幕上 32px 偏南），看着像"占格算错了"，导出其实是准的。已改成直接调 `level_editor._prop_anchor()`——**高亮和导出必须同一个函数**。以后再看到青色错位，先打印 `[ED] cells=` 对比 layout 里的 x/y。
+- **"游戏里还是老房子"先查跑的是哪张图，别急着改坐标**：旧镇 layout.json 里有 `民居墙体/民居屋顶`（6×2 茅草土墙）和 `工坊民居`（6×4 灰瓦白墙）两座，同屏可见；新镇 layout_v2.json 里只有 `工坊民居`。以前默认加载旧镇，在 v2 编辑器里改完按 F5 看到的是旧镇那座，会误判"改了没用"。现在默认 v2，HUD 左上常显地图名；对账前先看 `[布局] 已加载 …（地图名 WxH）`。
 - **工坊 `--godot-prefab` 会顺手把贴图改写成「裁掉透明边」的版本**（`prefabStats.crop`，例：508×592 → 404×344），而 `mox/moy` 是按**完整画布**算的。把这张裁过的图当正式贴图用，精灵整体就偏 `(裁掉左边, 裁掉上边)`，例：房子偏 (49,57) px —— 编辑器里青色占用格整块跑到房子右下角的草地上，看着像"格子没修"，其实是图被裁了。正确做法：出正式贴图只给 `-o`，**不要加 `--godot-prefab`**；要读碰撞多边形就把预制体导到临时路径（`_chk.tscn` + `_chk.png`）读完即删。兜底：`node tools/_check_sprites.js`
 
 ## 9. 待办 / 未决

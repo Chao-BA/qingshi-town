@@ -1,13 +1,13 @@
-[gd_scene format=4]
+[gd_scene format=4 uid="uid://mp4ivp4naymi"]
 
-[ext_resource type="Script" path="res://scenes/editor/level_editor.gd" id="1_editor"]
-[ext_resource type="TileSet" path="res://assets/ground_tileset.tres" id="2_tileset"]
-[ext_resource type="Script" path="res://scenes/editor/iso_grid_overlay.gd" id="3_frw7m"]
-[ext_resource type="Texture2D" path="res://assets/rock2.png" id="5_iqgpm"]
-[ext_resource type="Texture2D" path="res://assets/tree.png" id="6_cw8ns"]
-[ext_resource type="Texture2D" path="res://assets/table.png" id="8_forrt"]
-[ext_resource type="Texture2D" path="res://assets/baozi.png" id="9_0g8ek"]
-[ext_resource type="Texture2D" path="res://assets/tb_house_6x4.png" id="11_tbh"]
+[ext_resource type="Script" uid="uid://dphpcls85buw1" path="res://scenes/editor/level_editor.gd" id="1_editor"]
+[ext_resource type="TileSet" uid="uid://bixhqym6rywlc" path="res://assets/ground_tileset.tres" id="2_tileset"]
+[ext_resource type="Script" uid="uid://dtcfur7r4awn8" path="res://scenes/editor/iso_grid_overlay.gd" id="3_frw7m"]
+[ext_resource type="Texture2D" uid="uid://cckyvl7sphc" path="res://assets/rock2.png" id="5_iqgpm"]
+[ext_resource type="Texture2D" uid="uid://btnxylb4xln7a" path="res://assets/tree.png" id="6_cw8ns"]
+[ext_resource type="Texture2D" uid="uid://dc66dcn48ruyl" path="res://assets/table.png" id="8_forrt"]
+[ext_resource type="Texture2D" uid="uid://dfredb2trlwxp" path="res://assets/baozi.png" id="9_0g8ek"]
+[ext_resource type="Texture2D" uid="uid://bt0286gm6pqmo" path="res://assets/tb_house_6x4.png" id="11_tbh"]
 
 [node name="LevelEditor" type="Node2D" unique_id=2022861538]
 script = ExtResource("1_editor")
@@ -25,7 +25,7 @@ script = ExtResource("3_frw7m")
 y_sort_enabled = true
 
 [node name="工坊民居" type="Node2D" parent="Props" unique_id=2100000001]
-position = Vector2(352, 432)
+position = Vector2(384, 448)
 metadata/proto_name = "工坊民居"
 metadata/proto_fw = 6
 metadata/proto_fh = 4
@@ -35,10 +35,10 @@ position = Vector2(-246, -352.49)
 texture = ExtResource("11_tbh")
 centered = false
 metadata/base_offset = Vector2(-246, -352.49)
-metadata/tip_offset = Vector2(246, 368.49)
+metadata/tip_offset = Vector2(246, 352.49)
 
 [node name="古树" type="Node2D" parent="Props" unique_id=2100000005]
-position = Vector2(-128, 288)
+position = Vector2(64, 288)
 metadata/proto_name = "古树"
 metadata/proto_fw = 1
 metadata/proto_fh = 1
@@ -52,7 +52,7 @@ metadata/base_offset = Vector2(43.000008, -152.00002)
 metadata/tip_offset = Vector2(52.975, 139.75)
 
 [node name="古树2" type="Node2D" parent="Props" unique_id=2100000009]
-position = Vector2(416, 400)
+position = Vector2(576, 416)
 metadata/proto_name = "古树"
 metadata/proto_fw = 1
 metadata/proto_fh = 1
@@ -66,7 +66,7 @@ metadata/base_offset = Vector2(43.000008, -152.00002)
 metadata/tip_offset = Vector2(52.975, 139.75)
 
 [node name="古树3" type="Node2D" parent="Props" unique_id=2100000013]
-position = Vector2(320, 480)
+position = Vector2(480, 400)
 metadata/proto_name = "古树"
 metadata/proto_fw = 1
 metadata/proto_fh = 1
@@ -80,7 +80,7 @@ metadata/base_offset = Vector2(43.000008, -152.00002)
 metadata/tip_offset = Vector2(52.975, 139.75)
 
 [node name="巨石" type="Node2D" parent="Props" unique_id=2100000017]
-position = Vector2(-160, 400)
+position = Vector2(288, 272)
 metadata/proto_name = "巨石"
 metadata/proto_fw = 2
 metadata/proto_fh = 2
@@ -94,7 +94,7 @@ metadata/base_offset = Vector2(-97, -146)
 metadata/tip_offset = Vector2(63.65644, 130.2848)
 
 [node name="桌子" type="Node2D" parent="Props" unique_id=2100000021]
-position = Vector2(0, 288)
+position = Vector2(160, 336)
 metadata/proto_name = "桌子"
 metadata/proto_fw = 1
 metadata/proto_fh = 1
@@ -107,7 +107,7 @@ metadata/base_offset = Vector2(-25, -18.000011)
 metadata/tip_offset = Vector2(26, 18.8)
 
 [node name="包子" type="Node2D" parent="Props" unique_id=2100000025]
-position = Vector2(0, 288)
+position = Vector2(160, 336)
 metadata/proto_name = "包子"
 metadata/proto_fw = 1
 metadata/proto_fh = 1

@@ -288,7 +288,8 @@ var overview := false     # false=启动即跟随角色（1:1 原始视角，就
 var show_footprints := false   # 调试：是否画物件的红色占格框（游戏里默认关闭）
 var show_grid := true          # 白色等距格线（--nogrid 可临时关掉，用来出对比图）
 var hud: Label
-var debug_grid: Node2D            # 常驻网格层（物件增删后需 queue_redraw）
+var debug_grid: Node2D            # 常驻网格层（白色瓦片格线，z=-10，被房子/角色遮住）
+var footprint_grid: Node2D        # 红色占格框层（调试用，z=1000 盖在最上面）
 var inventory: Inventory
 var inv_ui                      # inventory_ui 场景实例（CanvasLayer，动态调用）
 var interact_target: IsoProp = null   # 当前可交互目标（最近的 interact 物件）
@@ -298,6 +299,12 @@ const ABSORB_TIME := 0.26            # 拾取动画：飞向角色的时长（�
 const ABSORB_FADE := 0.12            # 拾取动画：到达后淡出的时长（秒）
 const CAM_ZOOM := 1.0                # 跟随视角的默认缩放（1.0=原始手感；全景只是临时预览）
 
+## 可切换的地图（--map=v1 / --map=v2）。新镇是默认，保证「编辑器里搭的」= 「F5 跑出来的」。
+const MAPS := {
+	"v1": {"layout": "res://assets/layout.json", "name": "青石镇·旧镇"},
+	"v2": {"layout": "res://assets/layout_v2.json", "name": "青石镇·新镇"},
+}
+var map_name := ""                   # 当前地图名（显示在 HUD 左上，防止"跑错地图"）
 var px: int = 9
 var py: int = 8
 var from_tile := Vector2i(9, 8)
@@ -314,10 +321,21 @@ var path: Array = []
 ## 预制体模式的 yOff 烘在 .tscn 里不生效 → 存成 layoutDX/layoutDY 增量，
 ##   由 IsoProp.setup 在预制体实例化后叠加，保证两种渲染模式位置一致。
 func _load_layout() -> void:
-	# 默认读 assets/layout.json；命令行 --layout=assets/layout_v2.json 可切换整套地图。
-	# 编辑器里每个搭图场景自己带 layout 路径（level_editor 的 [布局文件] 属性），
-	# 这样新旧地图各存各的文件，互不覆盖。
-	var path := "res://assets/layout.json"
+	# 地图有两套，各有自己的 layout 文件：
+	#   v1 = 旧镇（47×36，茅草民居那一批老资产）  assets/layout.json
+	#   v2 = 新镇（26×20，工坊资产，青石冷调配色）  assets/layout_v2.json  ← 默认
+	# 默认跑 v2：这样在编辑器里搭的是哪张图，按 F5 进游戏看到的就是哪张（所见即所得）。
+	# 想看旧镇：-- --map=v1；也可以用 --layout=xxx.json 直接指定任意布局文件。
+	var path: String = MAPS["v2"]["layout"]
+	map_name = String(MAPS["v2"]["name"])
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--map="):
+			var mk := a.substr(6).strip_edges()
+			if MAPS.has(mk):
+				path = String(MAPS[mk]["layout"])
+				map_name = String(MAPS[mk]["name"])
+			else:
+				print("[布局] 未知地图 --map=", mk, "（可选 v1 / v2），仍用 ", map_name)
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("--layout="):
 			var v := a.substr(9).lstrip("/")
@@ -325,7 +343,9 @@ func _load_layout() -> void:
 			if v.begins_with("res://"):
 				v = v.substr(6)
 			path = "res://" + v
+			map_name = path.get_file().get_basename()
 	if OS.get_cmdline_user_args().has("--no-layout"):
+		map_name = "内置数据"
 		return
 	if not FileAccess.file_exists(path):
 		return
@@ -426,7 +446,7 @@ func _load_layout() -> void:
 		from_tile = Vector2i(px, py)
 		to_tile = from_tile
 		print("[布局] 出生点 ", from_tile)
-	print("[布局] 已加载 ", path)
+	print("[布局] 已加载 ", path, "（", map_name, " ", MAPW, "x", MAPH, "）")
 
 
 func _ready() -> void:
@@ -482,32 +502,43 @@ func _ready() -> void:
 	# 网格线常驻显示：白色瓦片格线 + 房子占格红线（用户要求）
 	if "--nogrid" in OS.get_cmdline_user_args():
 		show_grid = false
+	# --footprints：叠加每个物件的红色占格框（排查"房子压到格子外"用）
+	if "--footprints" in OS.get_cmdline_user_args():
+		show_footprints = true
 	_build_debug_grid()
 	if "--manifest" in OS.get_cmdline_user_args():
 		_export_manifest()
 
 
 # ---------------- 网格线（常驻） ----------------
-## 叠画等距格线 + 每个物件的 footprint 菱形，用来核对"房子到底占了几格"
+## 白色瓦片格线：画在地表之上、物件之下（z=-10），看起来才像"地面上的格线"，
+## 而不是浮在屋顶和角色身上的白线。红色占格框另起一层（z=1000）盖在最上面做调试。
 func _build_debug_grid() -> void:
 	if not show_grid:
 		return
 	var g := Layer.new()
 	g.name = "DebugGrid"
 	g.host = self
-	g.method = "_draw_debug_grid"
-	g.z_index = 1000
+	g.method = "_draw_tile_grid"
+	g.z_index = -10
 	add_child(g)
 	debug_grid = g
+	var f := Layer.new()
+	f.name = "DebugFootprints"
+	f.host = self
+	f.method = "_draw_footprint_quads"
+	f.z_index = 1000
+	add_child(f)
+	footprint_grid = f
 
 
 ## 物件增删后重绘网格（否则拾取物消失后它的红线会留在画面上）
 func _refresh_grid() -> void:
-	if debug_grid != null and is_instance_valid(debug_grid):
-		debug_grid.queue_redraw()
+	if footprint_grid != null and is_instance_valid(footprint_grid):
+		footprint_grid.queue_redraw()
 
 
-func _draw_debug_grid(ci: CanvasItem) -> void:
+func _draw_tile_grid(ci: CanvasItem) -> void:
 	# 所有瓦片的菱形轮廓
 	for y in MAPH:
 		for x in MAPW:
@@ -517,6 +548,9 @@ func _draw_debug_grid(ci: CanvasItem) -> void:
 				c + Vector2(0, -HH)
 			])
 			ci.draw_polyline(pts, Color(1, 1, 1, 0.16), 1.0)
+
+
+func _draw_footprint_quads(ci: CanvasItem) -> void:
 	# 每个物件的 footprint 轮廓（红）——仅调试时显示，正常游玩画面里不出现
 	if not show_footprints:
 		return
@@ -1160,7 +1194,7 @@ func _build_hud() -> void:
 	cl.layer = 10
 	add_child(cl)
 	hud = Label.new()
-	hud.text = "WASD / ↑↓←→ 移动    左键点地寻路    B 行囊    F 拾取    Tab 全景/跟随    F11 全屏    走到房屋与树木背后会自动半透明"
+	hud.text = "WASD / ↑↓←→ 移动    左键点地寻路    B 行囊    F 拾取    Tab 全景/跟随    F11 全屏    走到房屋与树木背后会自动半透明   ｜ 地图：%s %d×%d" % [map_name, MAPW, MAPH]
 	hud.position = Vector2(6, 2)
 	hud.add_theme_font_size_override("font_size", 9)
 	hud.add_theme_color_override("font_color", Color("f2e6c8"))
