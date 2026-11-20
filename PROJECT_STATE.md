@@ -1,7 +1,7 @@
 # 青石镇 · 项目交接单
 
 > 给"新会话里的自己"看的一页纸。读完这份 + `git log --oneline -15`，就能接手。
-> 最后更新：2026-11-20 15:35
+> 最后更新：2026-11-20 15:58
 
 ## 0. 一句话现状
 
@@ -48,6 +48,12 @@ node tools/gen_tileset.js assets/tiles_ground.png --palette=A
 
 # 任意搭图场景的编辑器视角截图（对账/看效果）
 "$Godot" --path . --script res://tools/_shot_editor.gd -- --scene=res://scenes/editor/level_editor_v2.tscn --out=res://render/editor_v2.png
+# 和游戏同相机、去掉编辑器橙格线的对比图（--zoom 是相机 zoom，最终像素=zoom×2 整数缩放）
+"$Godot" --path . --script res://tools/_shot_editor.gd -- --scene=res://scenes/editor/level_editor_v2.tscn --out=res://render/ed_match.png --zoom=0.4174 --center=12.5,9.5 --nogrid
+
+# 证明「编辑器场景 == 游戏地图」：按场景重导一次，diff 为空即一致
+"$Godot" --headless --path . --script res://tools/_regen_layout.gd -- --scene=res://scenes/editor/level_editor_v2.tscn
+git diff --stat assets/layout_v2.json
 
 # 截图：必须开窗口！--headless 下 frame_post_draw 永不触发，会永久卡住
 "$Godot" --path . -- --at=11,4 --shot          # 输出固定为 render/game.png
@@ -113,7 +119,7 @@ node tools/gen_tileset.js assets/tiles_ground.png --palette=A
   - **廊深 `porchDepth` 是对齐整格的关键**：廊柱站在 `z = d/2 + porchDepth`，柱脚半宽 0.15 → 房屋落地深度 = `d + porchDepth + 0.15`。`d` 被 `clampf(p.depth,3,10)` 夹到最小 3，所以取 **`porchDepth=0.85`** → 落地 6×4 米，正好整数格，**不需要向上取整到 7×5**。
   - **无台基时的占格**：`plinth=0` 分支自己 `setFootprint(w, d+porchDepth+0.15, 0, (porchDepth+0.15)/2)`，`mox/moy` 仍按 `CollisionPolygon2D` 南顶点 + `prefabStats.origin` 读，不靠量图。当前 (246,368.49) = (16,87.99)+(230,280.5)。
   - **工坊加的这两个参数要登记白名单**：`cli/lib/spec.js` 的 `PARAM_SPEC`（`plinth` 布尔、`porchDepth` 0.3~3）。不登记时 CLI 直接报「未知建筑参数」，注意这个文件在工坊目录，不在本工程。
-  - **调试工具**：`tools/_shot_editor.gd` 把 `level_editor.tscn` 按真实节点位置渲成 `render/editor_view.png`（和游戏 `--shot` 做同数据双视角对比）；`tools/_regen_layout.gd` 不进编辑器直接重跑一次导出；`tools/_dump_editor.gd` + `main.gd --dump-props` + `tools/_check_align.js` 做坐标对账（见上条，目标 `fails=0`）。
+  - **调试工具**：`tools/_shot_editor.gd` 把搭图场景按真实节点位置渲成 png（`--scene= --out=`，可与游戏 `--shot` 做同数据双视角对比；`--zoom= --center=gx,gy` 可锁定与游戏相同的相机参数）；`tools/_regen_layout.gd --scene=…` 不进编辑器直接重跑一次导出（**可用来证明"编辑器场景 == layout"**：重导后 `diff` 为空即完全一致）；`tools/_dump_ground.gd --scene=…` 把地表逐格还原成字符行，和 layout 的 `rows` 逐行比对；`tools/_dump_editor.gd` + `main.gd --dump-props` + `tools/_check_align.js` 做坐标对账（见上条，目标 `fails=0`）。
 - 深度 = `gx+gy`；物件 footprint 从锚点 (x,y) 向西北展开（占位格 `x-fw+1..x`）
 - 素材映射：显示尺寸由 `msx/msy` 缩放，`mox/moy` 是**素材图内锚点像素坐标**
   → `sprite.position = (-mox*msx, HH - moy*msy)`（动态模式）
@@ -198,6 +204,8 @@ node tools/gen_tileset.js assets/tiles_ground.png --palette=A
 - `--layout=res://assets/xxx.json` 以前会被拼成 `res://res://...` 然后**静默退回内置数据**（看起来"地图没变"）。已修（`_load_layout` 会剥掉多余前缀），但写参数时仍建议用 `--layout=assets/xxx.json`
 - **编辑器青色占用格 ≠ 导出占格（少减一个 HH）**：`iso_grid_overlay.footprint_cells()` 原来直接拿落点当格心算 `gx/gy`，而多格物件的落点是「格心 + HH」（南顶点），结果高亮整体偏 **(1,1) 格**（屏幕上 32px 偏南），看着像"占格算错了"，导出其实是准的。已改成直接调 `level_editor._prop_anchor()`——**高亮和导出必须同一个函数**。以后再看到青色错位，先打印 `[ED] cells=` 对比 layout 里的 x/y。
 - **"游戏里还是老房子"先查跑的是哪张图，别急着改坐标**：旧镇 layout.json 里有 `民居墙体/民居屋顶`（6×2 茅草土墙）和 `工坊民居`（6×4 灰瓦白墙）两座，同屏可见；新镇 layout_v2.json 里只有 `工坊民居`。以前默认加载旧镇，在 v2 编辑器里改完按 F5 看到的是旧镇那座，会误判"改了没用"。现在默认 v2，HUD 左上常显地图名；对账前先看 `[布局] 已加载 …（地图名 WxH）`。
+- **编辑器↔游戏对比图必须用同一个相机口径，否则"看着像两张不同的地图"**：project.godot 是 `viewport 640×400 + stretch=canvas_items + 整数 2 倍`。`_shot_editor.gd` 原来用 `root.size`（=窗口 1280×800）算 zoom，相机再乘 2 倍 stretch → 画面比游戏大一倍、地图被裁掉半张，拿去和游戏全景一比就误判成"地图不一样"。现已改用 `display/window/size/viewport_width|height`（640×400）。要逐像素对比就两边锁同一相机：编辑器 `--zoom=<游戏zoom> --center=<格心>`，游戏全景 zoom=`min(640/外接框宽, 400/高)*0.96`、中心=外接框中心（含台地土层 `PLATEAU_DEEP`，所以比地图几何中心低约 36 屏幕像素）
+- **"编辑器地图 vs 游戏地图"先做数据对账，别靠肉眼**：`_regen_layout.gd --scene=res://scenes/editor/level_editor_v2.tscn` 会按编辑器场景重导一次 layout，重导后 `diff assets/layout_v2.json` **为空**即说明两边内容完全一致（地表逐格、7 个物件坐标、归一化原点全同）；再用 `_dump_ground.gd` 比地表字符行、`_check_align.js --v2` 比物件世界坐标（fails=0）。三项都过，剩下的差异只可能来自相机取景/缩放
 - **"有些地块走不动"= 幽灵阻挡（2026-11-20 修）**：`_build_entities()` 早已按"布局里有没有这个名字"决定画不画，但 `_build_blocked()` 仍然无脑遍历**整张内置 PROPS 表**加碰撞。于是旧镇的老 `民居墙体`(6×2)、`池塘`(3×3)、`巨石`、`桌子`、`古树` 在新镇里**不画出来却照样挡路**——一片空草地/石板路上莫名走不过去，玩家完全看不出原因（v2 实测被挡 20 格）。现在三处（实例化 / 碰撞 / 自检）共用 `_prop_exists(p)`：布局里没有的名字 = 不存在 = 不画也不挡。自检加了不变量「每个不可走格必须有 `blocked_src` 来源」，幽灵阻挡会直接报 FAIL。排查命令：`--dump-blocked`（ASCII + 来源统计）、`--shot=full --blocked`（整片染红）
 - **工坊 `--godot-prefab` 会顺手把贴图改写成「裁掉透明边」的版本**（`prefabStats.crop`，例：508×592 → 404×344），而 `mox/moy` 是按**完整画布**算的。把这张裁过的图当正式贴图用，精灵整体就偏 `(裁掉左边, 裁掉上边)`，例：房子偏 (49,57) px —— 编辑器里青色占用格整块跑到房子右下角的草地上，看着像"格子没修"，其实是图被裁了。正确做法：出正式贴图只给 `-o`，**不要加 `--godot-prefab`**；要读碰撞多边形就把预制体导到临时路径（`_chk.tscn` + `_chk.png`）读完即删。兜底：`node tools/_check_sprites.js`
 

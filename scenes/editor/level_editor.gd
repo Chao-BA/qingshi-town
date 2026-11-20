@@ -576,6 +576,24 @@ func _prop_anchor(node: Node2D) -> Vector2i:
 		int(round((fy / HH - lx / HW) / 2.0)))
 
 
+## atlas 坐标 → 地表字符。导出和"地表比对"工具共用这一处，
+## 免得两边各写一套映射、哪天加瓦片就悄悄不一致。
+func _char_for_atlas(atlas: Vector2i) -> String:
+	if atlas in ATLAS_STONE:
+		return "m"
+	if atlas in ATLAS_DIRT:
+		return "p"
+	if atlas in ATLAS_FIELD:
+		return "v"
+	if atlas in ATLAS_SAND:
+		return "s"
+	if atlas in ATLAS_SLAB:
+		return "l"
+	if atlas in ATLAS_TUFT:
+		return "w"
+	return "g"
+
+
 func do_export() -> void:
 	# 热重载/无编辑器上下文时 @onready 可能还没生效，兜底实时取节点
 	if _tiles == null:
@@ -632,15 +650,7 @@ func do_export() -> void:
 	for y in range(min_y, max_y + 1):
 		var line := ""
 		for x in range(min_x, max_x + 1):
-			var atlas: Vector2i = _tiles.get_cell_atlas_coords(Vector2i(x, y))
-			var ch := "g"
-			if atlas in ATLAS_STONE: ch = "m"
-			elif atlas in ATLAS_DIRT: ch = "p"
-			elif atlas in ATLAS_FIELD: ch = "v"
-			elif atlas in ATLAS_SAND: ch = "s"
-			elif atlas in ATLAS_SLAB: ch = "l"
-			elif atlas in ATLAS_TUFT: ch = "w"
-			line += ch
+			line += _char_for_atlas(_tiles.get_cell_atlas_coords(Vector2i(x, y)))
 		data["rows"].append(line)
 	# 物件：节点位置 → 格 + xOff；精灵 y → yOff。
 	# 名字用「原型名」而非节点名：用户 Ctrl+D 复制出的"古树2"等副本节点，

@@ -27,6 +27,12 @@ func _run() -> void:
 	var props: Node2D = n.get_node_or_null("Props")
 	if props != null:
 		props.y_sort_enabled = true
+	# --nogrid：藏掉编辑器自己的橙色格线，便于和游戏截图做无干扰对比
+	# 注意：`in` 是整元素相等，必须带 `--`，写 "nogrid" 永远为 false。
+	if "--nogrid" in OS.get_cmdline_user_args():
+		if grid != null:
+			grid.visible = false
+			grid.set_process(false)
 
 	var used := Rect2i(0, 0, 1, 1)
 	if tiles != null:
@@ -53,7 +59,13 @@ func _run() -> void:
 	cam.name = "DumpCam"
 	n.add_child(cam)
 	cam.make_current()
-	var vp := Vector2(root.size)
+	# ⚠️ 必须用**项目基准视口**（640×400），不能用 root.size（= 窗口 1280×800）。
+	# project.godot 里 stretch=canvas_items + 2 倍整数缩放，root.size 给的是窗口尺寸，
+	# 拿它算 zoom 会让画面比游戏里大一倍（相机 zoom 再乘 2 倍 stretch）——以前的对账图
+	# 因此总是"放太大、地图被裁掉半张"，看着像是两张不同的地图。
+	var vp := Vector2(
+		float(ProjectSettings.get_setting("display/window/size/viewport_width")),
+		float(ProjectSettings.get_setting("display/window/size/viewport_height")))
 	var z: float = minf(vp.x / (mx.x - mn.x), vp.y / (mx.y - mn.y))
 	cam.zoom = Vector2(z, z)
 	cam.position = (mn + mx) * 0.5
