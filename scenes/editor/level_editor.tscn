@@ -9,7 +9,7 @@
 [ext_resource type="Texture2D" uid="uid://btnxylb4xln7a" path="res://assets/tree.png" id="6_cw8ns"]
 [ext_resource type="Texture2D" uid="uid://dc66dcn48ruyl" path="res://assets/table.png" id="8_forrt"]
 [ext_resource type="Texture2D" uid="uid://dfredb2trlwxp" path="res://assets/baozi.png" id="9_0g8ek"]
-[ext_resource type="Texture2D" uid="uid://3ueky60biymf" path="res://assets/tb_house_6x3.png" id="11_tbh"]
+[ext_resource type="Texture2D" path="res://assets/tb_house_6x4.png" id="11_tbh"]
 
 [node name="LevelEditor" type="Node2D" unique_id=2022861538]
 script = ExtResource("1_editor")
@@ -129,14 +129,14 @@ metadata/base_offset = Vector2(-8, -16)
 metadata/tip_offset = Vector2(8, 11.5)
 
 [node name="工坊民居" type="Node2D" parent="Props" unique_id=1900000001]
-position = Vector2(-64, 384)
+position = Vector2(-96, 400)
 metadata/proto_name = "工坊民居"
 metadata/proto_fw = 6
-metadata/proto_fh = 3
+metadata/proto_fh = 4
 
 [node name="Sprite" type="Sprite2D" parent="Props/工坊民居" unique_id=1900000002]
-position = Vector2(-277.99, -355.83)
+position = Vector2(-265.2, -378.07)
 texture = ExtResource("11_tbh")
 centered = false
-metadata/base_offset = Vector2(-277.99, -355.83)
-metadata/tip_offset = Vector2(277.99, 355.83)
+metadata/base_offset = Vector2(-265.2, -378.07)
+metadata/tip_offset = Vector2(265.2, 378.07)

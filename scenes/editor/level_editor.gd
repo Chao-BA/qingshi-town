@@ -76,7 +76,7 @@ const DEFAULT_PROPS := [
 	{"name": "包子",     "x": 9,  "y": 10, "msx": 1.0,     "msy": 1.0,     "mox": 8.0,   "moy": 7.0,   "yOff": -4.5,  "multi": false, "fw": 1, "fh": 1, "src": "res://assets/baozi.png"},
 	# 工坊民居：Topdown 建筑工坊（正交 / 俯角30° / yaw45° / ppm45.25）出图，台基 6.24×3.24 米 → 6×3 格
 	#   mox/moy 由工坊 --godot-prefab 的 CollisionPolygon 顶点 (47.99,75.83) + origin(230,296) 得出
-	{"name": "工坊民居", "x": 18, "y": 14,  "msx": 1.0,     "msy": 1.0,     "mox": 277.99, "moy": 371.83, "yOff": 0.0, "multi": true,  "fw": 6, "fh": 3, "src": "res://assets/tb_house_6x3.png"},
+	{"name": "工坊民居", "x": 18, "y": 15,  "msx": 1.0,     "msy": 1.0,     "mox": 265.2,  "moy": 394.07, "yOff": 0.0, "multi": true,  "fw": 6, "fh": 4, "src": "res://assets/tb_house_6x4.png"},
 ]
 
 # Inspector 按钮（勾选即触发，随后自动复位）

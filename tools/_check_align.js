@@ -22,8 +22,12 @@ function grab(tag, out) {
   return JSON.parse(line.slice(line.indexOf(tag) + tag.length).trim());
 }
 
-const ed = grab('[ED]', run(['--script', 'res://tools/_dump_editor.gd']));
-const gm = grab('[GAME]', run(['--', '--dump-props', '--nogrid']));
+// --v2：对第二套地图（level_editor_v2 + layout_v2）做同一套对账
+const v2 = process.argv.includes('--v2');
+const scene = v2 ? 'res://scenes/editor/level_editor_v2.tscn' : 'res://scenes/editor/level_editor.tscn';
+const layout = v2 ? 'res://assets/layout_v2.json' : 'res://assets/layout.json';
+const ed = grab('[ED]', run(['--script', 'res://tools/_dump_editor.gd', '--', '--scene=' + scene, '--layout=' + layout]));
+const gm = grab('[GAME]', run(['--', '--dump-props', '--nogrid', '--layout=' + layout]));
 if (!ed || !gm) {
   console.error('取数失败：编辑器侧', !!ed, '游戏侧', !!gm);
   process.exit(2);

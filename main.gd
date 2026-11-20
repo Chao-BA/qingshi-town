@@ -113,15 +113,18 @@ var PROPS := [
 		"label": "包子", "prompt": "按 F 拾取", "glow": true,
 		"labelScale": 0.6, "labelLift": -10.0,
 		"interact": "pickup", "item": "baozi"},
-	# 工坊民居（Topdown 建筑工坊 v1.2 出图，6.24×3.24 米台基 → 6×3 格）
+	# 工坊民居（Topdown 建筑工坊 v1.2 出图，台基 6.48×4.63 米 → 占 6×4 格）
 	#   出图口径：正交 / 俯角 30° / yaw 45° / ppm 45.25 / 关抗锯齿 / 透明底
 	#   这套参数下 1 米 = 1 格（菱形水平分量 32px），所以 width/depth 填几米就是几格
-	#   锚点 (mox,moy)=(277.99,371.83) 是台基菱形南顶点，由工坊 --godot-prefab 的
-	#   CollisionPolygon2D 直接读出：(47.99,75.83) + origin(230,296)
-	#   msx = 288/303.32 = 0.94949：台基投影宽 303.32px 缩到 9 格宽（6+3）×32=288
-	{"name": "工坊民居", "src": "res://assets/tb_house_6x3.png", "x": 18, "y": 14,
-		"msx": 1.0, "msy": 1.0, "mox": 277.99, "moy": 371.83,
-		"fw": 6, "fh": 3, "block": true, "solid": true,
+	#   ★ 2026-11-20 改：工坊原本的廊柱站在台基外沿 1.15 米处（porch5 的 d/2+1.15），
+	#     台基没垫到柱脚，游戏里柱子就"长在草地上一格外的位置"。给 foundation 加了
+	#     「前檐额外外扩 front」参数，出图时 front=1.15、每边外扩 0.24：
+	#     台基 = 6.48×4.63 米，廊柱落在石台面上，占格随之从 6×3 变成 6×4。
+	#   锚点 (mox,moy)=(265.2,394.07) 是台基菱形南顶点，由 --godot-prefab 的
+	#   CollisionPolygon2D 读出：(11.2,98.07) + origin(254,296)
+	{"name": "工坊民居", "src": "res://assets/tb_house_6x4.png", "x": 18, "y": 15,
+		"msx": 1.0, "msy": 1.0, "mox": 265.2, "moy": 394.07,
+		"fw": 6, "fh": 4, "block": true, "solid": true,
 		"hole": true, "fade": true, "fadeAlpha": 0.3},
 ]
 
@@ -316,7 +319,11 @@ func _load_layout() -> void:
 	var path := "res://assets/layout.json"
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("--layout="):
-			path = "res://" + a.substr(9).lstrip("/")
+			var v := a.substr(9).lstrip("/")
+			# 容忍 --layout=res://assets/xxx.json 这种写法（多敲一层 res:// 会静默退回内置数据）
+			if v.begins_with("res://"):
+				v = v.substr(6)
+			path = "res://" + v
 	if OS.get_cmdline_user_args().has("--no-layout"):
 		return
 	if not FileAccess.file_exists(path):

@@ -7,7 +7,7 @@
 [ext_resource type="Texture2D" path="res://assets/tree.png" id="6_cw8ns"]
 [ext_resource type="Texture2D" path="res://assets/table.png" id="8_forrt"]
 [ext_resource type="Texture2D" path="res://assets/baozi.png" id="9_0g8ek"]
-[ext_resource type="Texture2D" path="res://assets/tb_house_6x3.png" id="11_tbh"]
+[ext_resource type="Texture2D" path="res://assets/tb_house_6x4.png" id="11_tbh"]
 
 [node name="LevelEditor" type="Node2D" unique_id=2022861538]
 script = ExtResource("1_editor")
@@ -25,20 +25,20 @@ script = ExtResource("3_frw7m")
 y_sort_enabled = true
 
 [node name="工坊民居" type="Node2D" parent="Props" unique_id=2100000001]
-position = Vector2(288, 368)
+position = Vector2(256, 384)
 metadata/proto_name = "工坊民居"
 metadata/proto_fw = 6
-metadata/proto_fh = 3
+metadata/proto_fh = 4
 
 [node name="Sprite" type="Sprite2D" parent="Props/工坊民居" unique_id=2100000003]
-position = Vector2(-277.99, -355.83)
+position = Vector2(-265.2, -378.07)
 texture = ExtResource("11_tbh")
 centered = false
-metadata/base_offset = Vector2(-277.99, -355.83)
-metadata/tip_offset = Vector2(277.99, 355.83)
+metadata/base_offset = Vector2(-265.2, -378.07)
+metadata/tip_offset = Vector2(265.2, 378.07)
 
 [node name="古树" type="Node2D" parent="Props" unique_id=2100000005]
-position = Vector2(-127.975, 284.25)
+position = Vector2(-128, 288)
 metadata/proto_name = "古树"
 metadata/proto_fw = 1
 metadata/proto_fh = 1
@@ -52,7 +52,7 @@ metadata/base_offset = Vector2(43.000008, -152.00002)
 metadata/tip_offset = Vector2(52.975, 139.75)
 
 [node name="古树2" type="Node2D" parent="Props" unique_id=2100000009]
-position = Vector2(416.025, 396.25)
+position = Vector2(416, 400)
 metadata/proto_name = "古树"
 metadata/proto_fw = 1
 metadata/proto_fh = 1
@@ -66,7 +66,7 @@ metadata/base_offset = Vector2(43.000008, -152.00002)
 metadata/tip_offset = Vector2(52.975, 139.75)
 
 [node name="古树3" type="Node2D" parent="Props" unique_id=2100000013]
-position = Vector2(256.025, 508.25)
+position = Vector2(320, 480)
 metadata/proto_name = "古树"
 metadata/proto_fw = 1
 metadata/proto_fh = 1
@@ -80,7 +80,7 @@ metadata/base_offset = Vector2(43.000008, -152.00002)
 metadata/tip_offset = Vector2(52.975, 139.75)
 
 [node name="巨石" type="Node2D" parent="Props" unique_id=2100000017]
-position = Vector2(-126.66, 383.72)
+position = Vector2(-160, 400)
 metadata/proto_name = "巨石"
 metadata/proto_fw = 2
 metadata/proto_fh = 2
@@ -94,7 +94,7 @@ metadata/base_offset = Vector2(-97, -146)
 metadata/tip_offset = Vector2(63.65644, 130.2848)
 
 [node name="桌子" type="Node2D" parent="Props" unique_id=2100000021]
-position = Vector2(127, 479.2)
+position = Vector2(0, 288)
 metadata/proto_name = "桌子"
 metadata/proto_fw = 1
 metadata/proto_fh = 1
@@ -107,7 +107,7 @@ metadata/base_offset = Vector2(-25, -18.000011)
 metadata/tip_offset = Vector2(26, 18.8)
 
 [node name="包子" type="Node2D" parent="Props" unique_id=2100000025]
-position = Vector2(128, 484.5)
+position = Vector2(0, 288)
 metadata/proto_name = "包子"
 metadata/proto_fw = 1
 metadata/proto_fh = 1

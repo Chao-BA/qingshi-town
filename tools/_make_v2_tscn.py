@@ -83,11 +83,11 @@ def node(name, gx, gy, proto, fw, fh, sprite_props, pos=None):
 
 node.uid = 2100000001
 
-HOUSE = ('position = Vector2(-277.99, -355.83)\n'
+HOUSE = ('position = Vector2(-265.2, -378.07)\n'
          'texture = ExtResource("11_tbh")\n'
          'centered = false\n'
-         'metadata/base_offset = Vector2(-277.99, -355.83)\n'
-         'metadata/tip_offset = Vector2(277.99, 355.83)\n')
+         'metadata/base_offset = Vector2(-265.2, -378.07)\n'
+         'metadata/tip_offset = Vector2(265.2, 378.07)\n')
 TREE = ('position = Vector2(43.000008, -152.00002)\n'
         'scale = Vector2(0.65, 0.65)\n'
         'texture = ExtResource("6_cw8ns")\n'
@@ -121,7 +121,7 @@ def stand(gx, gy, dx=95.975, dy=-12.25):
     cx, cy = cell(gx, gy)
     return (round(cx - dx, 3), round(cy - dy, 3))
 
-props += node('工坊民居', 16, 7, '工坊民居', 6, 3, HOUSE)
+props += node('工坊民居', 16, 8, '工坊民居', 6, 4, HOUSE)
 props += node('古树', 8, 9, '古树', 1, 1, TREE, stand(8, 9))
 props += node('古树2', 20, 4, '古树', 1, 1, TREE, stand(20, 4))
 props += node('古树3', 21, 10, '古树', 1, 1, TREE, stand(21, 10))

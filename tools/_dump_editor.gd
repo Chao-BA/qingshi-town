@@ -1,7 +1,7 @@
 extends SceneTree
 ## 把 level_editor.tscn 里每个物件的精灵世界坐标导成 JSON（含归一化平移），
 ## 供 tools/_check_align.js 与游戏侧 [GAME] 输出逐项对账。
-## 用法：Godot --path . --script res://tools/_dump_editor.gd
+## 用法：Godot --path . --script res://tools/_dump_editor.gd -- --scene=res://scenes/editor/level_editor_v2.tscn --layout=res://assets/layout_v2.json
 
 const HW := 32.0
 const HH := 16.0
@@ -11,8 +11,15 @@ func _initialize() -> void:
 	call_deferred("_run")
 
 
+func _arg(key: String, def: String) -> String:
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--" + key + "="):
+			return a.substr(key.length() + 3)
+	return def
+
+
 func _run() -> void:
-	var ps: PackedScene = load("res://scenes/editor/level_editor.tscn")
+	var ps: PackedScene = load(_arg("scene", "res://scenes/editor/level_editor.tscn"))
 	var n: Node2D = ps.instantiate()
 	root.add_child(n)
 	await process_frame
@@ -28,7 +35,7 @@ func _run() -> void:
 	# 归一化平移：与 do_export 一致（layout 里的 ox/oy）
 	var min_x := 0
 	var min_y := 0
-	var txt := FileAccess.get_file_as_string("res://assets/layout.json")
+	var txt := FileAccess.get_file_as_string(_arg("layout", "res://assets/layout.json"))
 	var d: Variant = JSON.parse_string(txt)
 	if d is Dictionary and d.has("ox"):
 		min_x = int(d["ox"])
