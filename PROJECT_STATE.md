@@ -1,7 +1,7 @@
 # 青石镇 · 项目交接单
 
 > 给"新会话里的自己"看的一页纸。读完这份 + `git log --oneline -15`，就能接手。
-> 最后更新：2026-11-20 16:05
+> 最后更新：2026-11-20 15:35
 
 ## 0. 一句话现状
 
@@ -12,6 +12,12 @@ Godot 4.7.2 等距像素小游戏，2D 预制体（`.tscn`）路线。已完成�
 `scenes/editor/level_editor_v2.tscn` + `assets/layout_v2.json`（26×20，只用工坊体系建筑，无老茅草屋）。
 两套地图各导各的 json。**默认跑 v2**（`--map=v1` 看旧镇，`--layout=` 可指定任意布局），
 HUD 左上角常显「地图：…」，避免"在编辑器里搭 v2、按 F5 却看到旧镇"的误会。旧地图 `layout.json` 一字未动。
+
+**维护范围（2026-11-20 定案）**：**旧镇 v1 冻结**——`assets/layout.json`、`scenes/editor/level_editor.tscn`
+从此只读，当作老版本对照 / 回归基准，不再改地表、不再加物件、不再换建筑。
+**以后所有新内容（地图、建筑、物件、玩法）只进新镇 v2**：`scenes/editor/level_editor_v2.tscn` +
+`assets/layout_v2.json` + `tools/_build_v2.gd`。要改地图一律开 v2 那个场景。
+`main.gd` 的 `v1` 条目保留（`--map=v1` 还能进旧镇看老版本），但不投入维护。
 
 ## 1. 环境与命令
 
@@ -64,15 +70,15 @@ node tools/gen_tileset.js assets/tiles_ground.png --palette=A
 | `scenes/props/baozi.tscn` | 包子预制体 |
 | `scenes/props/house_wall.tscn` | 旧样板，保留不用 |
 | `scenes/ui/inventory_ui.tscn` | 背包 UI（CanvasLayer + 5×4 格） |
-| `scenes/editor/level_editor.tscn` + `.gd` | **关卡搭图编辑器**（`@tool`，主用）：编辑器里刷地表+拖物件，一键导出 `assets/layout.json`，见第 6 节 |
+| `scenes/editor/level_editor.tscn` + `.gd` | **关卡搭图编辑器**（`@tool`）。`level_editor.tscn` 指向旧镇 `layout.json`（**已冻结，只读**）；日常搭图请用下面的 `level_editor_v2.tscn`。见第 6 节 |
 | `scenes/editor/baozi_positioner.tscn` + `.gd` | 早期单物件定位工具（`@tool`）：拖包子打印等效参数。已被 level_editor 覆盖，保留备用 |
 | `assets/ground_tileset.tres` | 真实 TileSet 资源（等距 DIAMOND_DOWN，图集 `tiles_ground.png` 8×3=512×96，20 个 tile、16 个有 brush_name），供 level_editor 画笔刷地 |
 | `assets/tiles_ground.png` + `tools/gen_tileset.js` | 程序化生成的地表图集（纯 Node，无依赖，8×3=512×96）。**三档配色**写在脚本顶部 `PALETTES` 里，`--palette=A\|base\|B` 切换，默认 A。地表永远不用 AI 生图（菱形必须像素级对齐） |
 | `assets/tb_house_6x4.png` | 工坊民居贴图（460×561，**无台基/无台阶**，落地 6×4 米 = 占 6×4 格）。`mox/moy=(246,368.49)` 是占地矩形南顶点（那点没有像素，位于两根廊柱之间） |
 | `tools/_compose_house.js` | 离线合成：把房屋按「锚点格南顶点 = mox/moy」贴到真实地表瓦片上并画出 footprint 轮廓，用来独立验证「精灵/占格/地表」三者对齐（不依赖编辑器场景状态） |
 | `tools/_check_sprites.js` | 落点体检：`mox/moy` 必须正好落在贴图**最底部不透明像素**上（±2px）。`node tools/_check_sprites.js` 全量跑，也可 `node tools/_check_sprites.js a.png mox moy` 单查 |
-| `assets/layout.json` | **旧地图**（47×36，含老茅草民居）。关卡布局（rows 地表字符 + props 物件 x/y/xOff/yOff/sx/sy/msx/msy/ndy + spawn）。`--map=v1` 加载；不存在则走内置数据 |
-| `assets/layout_v2.json` | **新地图**（26×20，只用工坊体系建筑）。**游戏默认加载这张**（`--map=v1` 看旧镇） |
+| `assets/layout.json` | **旧地图 · 已冻结（只读）**（47×36，含老茅草民居）。关卡布局（rows 地表字符 + props 物件 x/y/xOff/yOff/sx/sy/msx/msy/ndy + spawn）。`--map=v1` 加载；不存在则走内置数据。**不再修改**，只作老版本对照 |
+| `assets/layout_v2.json` | **新地图 · 唯一维护目标**（26×20，只用工坊体系建筑）。**游戏默认加载这张**（`--map=v1` 看旧镇） |
 | `scenes/editor/level_editor_v2.tscn` | 新地图的搭图场景：同一个 `level_editor.gd`，区别只是根节点 `[布局文件]` 指向 `layout_v2.json` |
 | `tools/_cropimg.gd` | 通用裁剪/放大（Godot 侧，能吃 jpg）：`--src= --out= --x= --y= --w= --h= --scale=`，看像素细节用 |
 | `tools/_bottom_profile.js` | 统计贴图每列最底部不透明像素 → 反推墙脚/柱脚在贴图里的真实位置（校 `mox/moy` 用） |
@@ -135,7 +141,7 @@ node tools/gen_tileset.js assets/tiles_ground.png --palette=A
 - 拾取：逻辑立即（入包 / 解锁占格 / 清交互 / `_refresh_grid()`）+ 表现异步（`_play_absorb`：0.26s 加速飞向 `player.position+(0,-5)`、缩到 0.55、0.12s 淡出、`queue_free`）
 - 空洞 shader 与 glow shader 互斥；遮挡用 `is_blocking_view` + `player_layer()`
 - 背包：B 开关、Esc 关闭；开包时冻结移动与点地寻路
-- **做地图 / 调物件位置 → 用关卡搭图编辑器，全程鼠标不碰代码**：在 Godot 编辑器左下文件系统双击 `scenes/editor/level_editor.tscn`（`@tool`）打开——**打开即显示完整等距地图**（`_ready` 检测地表全空时自动铺内置默认地图，用户刷地后 Ctrl+S 存进 tscn 就不再重铺）。注意：主场景 `main.tscn` 是空的（地图由代码运行时生成），别打开它找地图。像搭积木一样编辑：
+- **做地图 / 调物件位置 → 用关卡搭图编辑器，全程鼠标不碰代码**：在 Godot 编辑器左下文件系统双击 **`scenes/editor/level_editor_v2.tscn`**（`@tool`）打开——**打开即显示完整等距地图**（`_ready` 检测地表全空时自动铺内置默认地图，用户刷地后 Ctrl+S 存进 tscn 就不再重铺）。旧镇那个 `level_editor.tscn` 已冻结（只导出 `layout.json`），别再往里加东西。注意：主场景 `main.tscn` 是空的（地图由代码运行时生成），别打开它找地图。像搭积木一样编辑：
   - **刷地表**：选中 `GroundTiles` 图层，用画笔刷（TileSet 瓦片已按 brush_name 命名：草1-6 / 石1-2 / 土路1-2 / 菜畦1-2 / **沙土路1-2 / 石板路1-2 / 小草1-2**）。后三组是参考 AI 村落图/按需求新增的**浅米黄泥土路**（`#d8bf92` + 土斑/草绿碎点/浅踩踏痕）、**碎石板路**（`cobbleTile`：3×2 抖动网格 + 中央补块共 7 块不规则鹅卵石，极坐标扰动轮廓，泥缝 `#6e6353` 占 28%，石块 `#b3afa2` 带上缘高光/下缘阴影 + 缝间草绿碎点）、**带小草的草地（2026-11-19 按参考图重做）**：`grassTile` 改成**纯色平涂** `#689050`（色值直接取自参考图），6 个草地变体底色完全一致；`grassTuftTile` 用 7~9px 宽的字符模板小草丛（`TUFT_SHAPES` 共 4 种形态 + 随机水平翻转，簇心 `#3a5f24` / 主体 `#4d7730` / 叶尖 `#6a9445`），row0 六个变体簇数 0/1/1/2/2/2，`(4,1)(5,1)` 仍是密草点缀瓦片（4/7 簇 + 2/3 朵野花）。旧的「16 个 2×2 硬块噪点 `#5b7d46` + 立起来的亮黄绿大草」已废弃——那正是"干巴巴、脏"的来源；⚠️ **同一张图集里所有草地变体的底色必须完全一致**，给每块瓦片各加色斑会在铺开时露出菱形网格边界（已实测踩到，回退成纯色）；**深色圆点（2026-11-19，第 4 轮定稿）**：`scatterPale()` 的圆点由 `grassTile` 按 seed 哈希决定数量 **0 / 1 / 2 个**（6 个变体里 2 个不放、3 个放 1 个、1 个放 2 个，铺开后自然出现"有的格子有点、有的完全没有"），直径只 **4/5px** 两档（`DOT_SHAPES` 像素掩码，4px 占 72%），颜色两档 `#5f8f42` / `#547f39`（比草地主色只深半度到一度），彼此间距 ≥10px、圆心外圈 3px 必须在菱形内。⚠️ 两个反复踩到的坑：①**不要用椭圆公式画小圆**，`dx²+dy²/0.68≤r²` 在 r=1.5 时是「＋」字形，最小直径必须 4px 且写掩码；②**不要用 `rng(seed)` 的第一个值做"放几个点"的判定**——xorshift 在种子小时前几个输出都接近 0（11/22/33 首值 0.02/0.04/0.06），会把所有变体全判成 0 个点，必须用 `hash01()` 混合后再取。历史试错：1~2px 碎点×20 会变"撒盐"，3~6px 椭圆块读成"方形硬块"，浅色点发白抢眼；
   - **地表字符表**（`ROWS` / `layout.json` rows，编辑器导出与游戏加载共用）：`g` 草、`m` 旧石板、`p` 旧土路、`v` 菜畦、`s` 沙土路(新)、`l` 石板路(新)、`w` 带小草的草地(新)。`main.gd` 的 `GRASS/STONE/DIRT/FIELD/SAND/SLAB/TUFT_TILES` 与 `level_editor.gd` 的 `ATLAS_*` 一一对应；导出只记类别（同类别的 2 个变体由 `_pick_tile` 按格 hash 随机选），所以 layout 里 `s`/`l`/`w` 不区分变体是正常设计；小草瓦片放在图集 `row1` 空位 `(4,1)(5,1)`，**图集尺寸仍 512×96 不变**，不触发 "outside the texture" 缓存坑（但 PNG 内容变了仍要重导入，见下）；
   - **瓦片效果预览脚本**：`node tools/gen_tileset_preview.js [图集] [输出]` → `render/tileset_tuft_preview.png`（700×480：上半 8×6 等距铺地中央一片小草草地、下半两格 5 倍放大对照「普通草 vs 带小草草地」）。调完 `gen_tileset.js` 参数后先跑 `node tools/gen_tileset.js assets/tiles_ground.png` 再跑本脚本即可复现效果；另有两个通用小工具：`--script tools/preview_atlas.gd -- <图集> <输出> <宽格> <高格> [倍数] [索引csv]` 把任意瓦片按等距拼成一片（看重复感/接缝用），`--script tools/combine.gd -- <输出> <h|v> <缩放> <图...>` 把多张图拼成前后对比（都是 headless 可跑）；
@@ -147,7 +153,7 @@ node tools/gen_tileset.js assets/tiles_ground.png --palette=A
   - **选中高亮占格**：选中 `Props` 下任一物件（或它下面的 Sprite/Roof）时，`GridOverlay` 用青色半透明菱形+亮青描边高亮该物件的 footprint 占格。占格数据 `fw/fh` 存在节点的 `meta.proto_fw/proto_fh`（与 main.gd PROPS 一致：民居 6×2、巨石 2×2、池塘 3×3、其余 1×1），锚点为 footprint **最南格**，覆盖 `(x-fw+1..x, y-fh+1..y)`；`_ensure_props()` 会给旧场景节点补 meta，Ctrl+D 副本继承。检测走 `Engine.get_singleton("EditorInterface").get_selection()`，`_owner_prop()` 把选中的精灵向上追溯到 Props 下物件节点；**只读不写位置**，绝不影响拖拽/吸附。根节点 `[显示占用格]` 可关，GridOverlay 节点的 `[占用格填充色]/[占用格线色]/[占用格线宽]` 可调。无头验证：格公式与游戏一致（巨石@(5,7)→(4..5,6..7)、民居@(13,6)→(8..13,5..6)、池塘@(15,12)→(13..15,10..12)）；选中物件节点/其 Sprite 均能识别，清空选择即消失，绘制路径无脚本错误。**拖动跟随（两次踩坑后的最终方案）**：①只按节点位置算格 → 拖 Sprite 时高亮留原地；②改用"首次见到的精灵位置"当基准 → **已经拖过的物件会把偏移误当基准**，高亮仍留在旧格（用户截图实测）。最终方案：高亮锚点 = `节点位置 + 精灵位置 + tip_offset`，其中 `tip_offset = (mox,moy)*scale` 是贴图底尖（树根/桌腿落点）的局部偏移，纯几何量、不依赖任何"基准"记录；`_process` 除选中变化外还检测锚点变化才 `queue_redraw`，拖动全程实时跟随。`meta.tip_offset` 在建节点/兼容旧节点时写入，切换 `[显示占用格]` 也会补。**关键坑：热重载后 `@onready` 的 `_props` 是 null，`_ensure_props()` 开头若直接 `if _props == null: return` 会导致补数据整个跳过**，高亮因缺 tip_offset 算到树冠左上方（用户截图：格 (-3,8)）——已改为实时 `get_node_or_null("Props")`，并让网格层选中时检测缺 meta 主动调 `_ensure_props()`，双重保险。对照验证：缺 tip → 格(-3,8) 错位；切换开关/直接选中补回 tip=(52.975,139.75) → 格(2,11)，中心(-288,208) 贴树根(-288,212)。**multi 物件偏一格（第二个坑）**：multi 物件贴图底尖落在 footprint 南顶点（格心+HH），非 multi 带 yOff 的也会抬离格心，直接用底尖当格心反算会偏一格（池塘高亮整体偏下，截图实证）。tip_offset 改为「底尖到格心的回退量」= `(mox,moy)*scale - (0,(multi?HH:0)+yOff)`，仅减 y 分量，使锚点回到格心。公式升级后旧场景里残留的旧 tip 会过期，网格层改为**选中对象变化时无条件刷一次** `_ensure_props()`（幂等，覆盖缺失和过期两种情况）。全物件验证：民居 anchor_err≈0/12格、池塘 0/9格、桌子 1.3px/1格、包子 4.5px/1格（后两者 yOff 抬升属正常，格仍对）；巨石/古树因用户拖过精灵 anchor 偏移属正确视觉落点。过期值刷新验证：池塘旧 tip→格(14,11)，选中后新 tip=(96.4046,79.8956)→格(13,10) 贴池塘。无头验证：已拖过的古树（sprite.position=(43,-152) vs 理论基准(-53,-140)）高亮落在 (2,11)=树根落点(-288,212)；再拖 (+240,-30) 高亮跟到 (5,6)，与逆投影一致；吸附回归通过。
   - **按格吸附**：根节点 Inspector `[按格吸附]`（默认开）。**关键教训：绝不能在 `_process` 里每帧改正在被拖的节点位置——会和 Godot 编辑器拖拽打架导致瞬移飞走**。现方案：拖动中只记录位置、什么都不改；物件位置静止 `SNAP_SETTLE_SEC=0.2s` 后才一次性吸附到最近格心（逆投影 round 再正投影）。拖节点、拖其下 Sprite/Roof 都支持：松手稳定后把精灵相对基准的净位移转给父节点、精灵恢复基准偏移（包子桌面中心等格内微调不丢），整物件落到格心；占地多格大物件锚点在格心整块随动。净位移用「当前位置-基准」算，不能用逐帧差值累加（seen 每帧覆盖会得 0）。要像素级微调就关掉开关。开/关和 `[重置物件]` 会 `_clear_snap_cache()` 防跳变。无头验证：拖巨石 Sprite 8 帧中 node 不动、松手后吸到 (32,240) 且精灵偏移归零；直接拖包子节点/拖民居屋顶同样通过。
   - **复制物件（多棵树等）**：在场景树选中 `Props` 下物件（如 `古树`）`Ctrl+D` 复制 → 用移动工具拖到新格（会自动按格吸附）→ 根节点勾 `[导出布局]`。副本节点名会是"古树2/@古树@2"，但 `_proto_name()` 靠 `meta.proto_name`（Ctrl+D 会继承）或名字前缀认出原型"古树"，导出成**同名多条记录**。`main.gd` 的 `_load_layout()` 改为：同名第 1 条改内置 PROPS 原项，第 2 条起克隆原始模板追加到 PROPS（模板原始 xOff/yOff 先快照，避免被第 1 条覆盖污染），后续 `_build_blocked`/`_build_entities` 按 PROPS 遍历自动多实例化。双模式一致，默认布局（无副本）零回归。验证：复制古树导出得 2 条"古树"，双模式各生成 2 棵（位置 (1,13)/(15,10)），`--test` fails=0；原项目默认布局仍 1 棵。
-  - **导出**：根节点 Inspector 勾 `[导出布局]` → 写 `res://assets/layout.json`（勾选后自动复位）；另有 `[重置物件]`、`[填充默认地表]` 按钮。
+  - **导出**：根节点 Inspector 勾 `[导出布局]` → 写根节点 `[布局文件]` 指定的那份 json（v2 场景 = `res://assets/layout_v2.json`；旧镇场景 = `res://assets/layout.json`，已冻结不要导）（勾选后自动复位）；另有 `[重置物件]`、`[填充默认地表]` 按钮。
   - 游戏 `main.gd` 启动 `_load_layout()`：文件存在则用 rows 覆盖 ROWS、props 覆盖对应物件 x/y/xOff/yOff（同名多条 = 多个实例，见上）；**文件不存在 → 走内置数据，行为与改造前完全一致**。预制体模式 yOff 烘在 .tscn 里，布局增量存 `layoutDX/layoutDY`，由 `IsoProp.setup` 对预制体精灵叠加，双模式位置一致。
   - 换算（与游戏同一套）：物件节点 position=格心 `((x-y)*32,(x+y)*16)`；`格=round(逆等距投影)`（`gx=(px/HW+py/HH)/2, gy=(py/HH-px/HW)/2`）；`xOff=节点x-格心x`；`yOff=Sprite.y - 基准`，基准 `=(multi?HH:0) - moy*|scale.y|`。已验证导出默认布局精确还原（桌子 yOff=16、包子 yOff=-4.5 分毫不差）。
   - 验证过：默认布局和"包子移到(4,4)+改地表"两种布局，三件套双模式六项全 fails=0；截图确认改布局后地表/物件都真实变化。`--pick-test` 占格断言已改为动态判断（包子摆哪都能自检）。
@@ -196,7 +202,7 @@ node tools/gen_tileset.js assets/tiles_ground.png --palette=A
 
 - 左端檐角"悬出量"是否再截短一点（用户尚未拍板；现形态已与右端封檐板一致）
 - 进屋交互：已论证**不需要重做预制体**，只需门标记 + 交互 → 切场景 + 室内素材
-- 调整地图/物件位置：用第 6 节关卡搭图编辑器（level_editor.tscn）刷地拖物件并导出 layout.json，勿改代码坐标、勿截图猜坐标
+- 调整地图/物件位置：用第 6 节的关卡搭图编辑器 **`level_editor_v2.tscn`**（新镇，唯一维护目标）刷地拖物件并导出 `layout_v2.json`，勿改代码坐标、勿截图猜坐标。旧镇 `level_editor.tscn` / `layout.json` 已冻结，不要再动
 - 后续方向见 `output/srs-1116/stage3/青石镇等距像素游戏需求规格说明书.docx`（剧情冒险，43 条 FR）
 
 ## 10. 用户偏好（写代码前先记住）

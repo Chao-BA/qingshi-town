@@ -300,6 +300,7 @@ const ABSORB_FADE := 0.12            # 拾取动画：到达后淡出的时长�
 const CAM_ZOOM := 1.0                # 跟随视角的默认缩放（1.0=原始手感；全景只是临时预览）
 
 ## 可切换的地图（--map=v1 / --map=v2）。新镇是默认，保证「编辑器里搭的」= 「F5 跑出来的」。
+## v1 旧镇已于 2026-11-20 冻结：layout.json 只读，不再加内容，仅作老版本对照。
 const MAPS := {
 	"v1": {"layout": "res://assets/layout.json", "name": "青石镇·旧镇"},
 	"v2": {"layout": "res://assets/layout_v2.json", "name": "青石镇·新镇"},
