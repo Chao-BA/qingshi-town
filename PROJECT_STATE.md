@@ -55,6 +55,8 @@ node tools/gen_tileset.js assets/tiles_ground.png --palette=A
 "$Godot" --path . -- --shot-pick               # 拾取后状态
 "$Godot" --path . -- --bag                     # 开局打开背包
 "$Godot" --path . -- --manifest                # 重新生成 assets/manifest.json
+"$Godot" --path . -- --shot=full --blocked     # 把"不可走"的格子整套染红（排查走不动）
+"$Godot" --headless --path . -- --dump-blocked # 打印不可走网格 ASCII + 每格来源（可配 --map=v1）
 ```
 
 提交身份：`git -c user.name="Qingshi Dev" -c user.email="dev@local" commit -m "..."`
@@ -196,6 +198,7 @@ node tools/gen_tileset.js assets/tiles_ground.png --palette=A
 - `--layout=res://assets/xxx.json` 以前会被拼成 `res://res://...` 然后**静默退回内置数据**（看起来"地图没变"）。已修（`_load_layout` 会剥掉多余前缀），但写参数时仍建议用 `--layout=assets/xxx.json`
 - **编辑器青色占用格 ≠ 导出占格（少减一个 HH）**：`iso_grid_overlay.footprint_cells()` 原来直接拿落点当格心算 `gx/gy`，而多格物件的落点是「格心 + HH」（南顶点），结果高亮整体偏 **(1,1) 格**（屏幕上 32px 偏南），看着像"占格算错了"，导出其实是准的。已改成直接调 `level_editor._prop_anchor()`——**高亮和导出必须同一个函数**。以后再看到青色错位，先打印 `[ED] cells=` 对比 layout 里的 x/y。
 - **"游戏里还是老房子"先查跑的是哪张图，别急着改坐标**：旧镇 layout.json 里有 `民居墙体/民居屋顶`（6×2 茅草土墙）和 `工坊民居`（6×4 灰瓦白墙）两座，同屏可见；新镇 layout_v2.json 里只有 `工坊民居`。以前默认加载旧镇，在 v2 编辑器里改完按 F5 看到的是旧镇那座，会误判"改了没用"。现在默认 v2，HUD 左上常显地图名；对账前先看 `[布局] 已加载 …（地图名 WxH）`。
+- **"有些地块走不动"= 幽灵阻挡（2026-11-20 修）**：`_build_entities()` 早已按"布局里有没有这个名字"决定画不画，但 `_build_blocked()` 仍然无脑遍历**整张内置 PROPS 表**加碰撞。于是旧镇的老 `民居墙体`(6×2)、`池塘`(3×3)、`巨石`、`桌子`、`古树` 在新镇里**不画出来却照样挡路**——一片空草地/石板路上莫名走不过去，玩家完全看不出原因（v2 实测被挡 20 格）。现在三处（实例化 / 碰撞 / 自检）共用 `_prop_exists(p)`：布局里没有的名字 = 不存在 = 不画也不挡。自检加了不变量「每个不可走格必须有 `blocked_src` 来源」，幽灵阻挡会直接报 FAIL。排查命令：`--dump-blocked`（ASCII + 来源统计）、`--shot=full --blocked`（整片染红）
 - **工坊 `--godot-prefab` 会顺手把贴图改写成「裁掉透明边」的版本**（`prefabStats.crop`，例：508×592 → 404×344），而 `mox/moy` 是按**完整画布**算的。把这张裁过的图当正式贴图用，精灵整体就偏 `(裁掉左边, 裁掉上边)`，例：房子偏 (49,57) px —— 编辑器里青色占用格整块跑到房子右下角的草地上，看着像"格子没修"，其实是图被裁了。正确做法：出正式贴图只给 `-o`，**不要加 `--godot-prefab`**；要读碰撞多边形就把预制体导到临时路径（`_chk.tscn` + `_chk.png`）读完即删。兜底：`node tools/_check_sprites.js`
 
 ## 9. 待办 / 未决

@@ -280,12 +280,23 @@ var props: Array = []            # 所有 IsoProp 节点（供遮挡渐隐遍历
 # 名字没在布局里出现的项一律不实例化 —— 否则在编辑器里删掉的物件会在游戏里复活。
 var layout_prop_names := {}
 var layout_props_active := false
+
+
+## 内置 PROPS 表里的这条物件"在本局地图里到底存不存在"。
+## 加载过布局后，名字没出现在 layout 里的模板一律视为不存在：
+## 既不实例化、不画红框、也**不许挡路**。三处必须共用这一条判断。
+func _prop_exists(p: Dictionary) -> bool:
+	if not layout_props_active:
+		return true
+	return layout_prop_names.has(str(p.get("name", "")))
 var player: Node2D
 var player_sprite: Sprite2D
 var frames: Array = []
 var cam: Camera2D
 var overview := false     # false=启动即跟随角色（1:1 原始视角，就是改之前的手感）；Tab 可切全景
 var show_footprints := false   # 调试：是否画物件的红色占格框（游戏里默认关闭）
+var show_blocked := false      # 调试：是否把"不可走"的格子染红（--blocked，排查走不动）
+var blocked_src := {}          # {Vector2i: String} 每格是被谁挡住的（地表字符 / 物件名）
 var show_grid := true          # 白色等距格线（--nogrid 可临时关掉，用来出对比图）
 var hud: Label
 var debug_grid: Node2D            # 常驻网格层（白色瓦片格线，z=-10，被房子/角色遮住）
@@ -493,6 +504,12 @@ func _ready() -> void:
 		_capture_absorb()
 	if "--test" in OS.get_cmdline_user_args():
 		_self_test()
+	# 单点可达性：--canwalk=x,y 打印从出生点能否走到该格（附路径长度），排查"走不动"
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--canwalk="):
+			var v := a.substr(10).split(",")
+			if v.size() == 2:
+				_check_canwalk(Vector2i(int(v[0]), int(v[1])))
 	# 坐标对账：打印每个物件精灵的世界坐标，供 tools/_check_align.js 与编辑器侧逐项比对
 	if "--dump-props" in OS.get_cmdline_user_args():
 		call_deferred("_dump_props")
@@ -506,7 +523,13 @@ func _ready() -> void:
 	# --footprints：叠加每个物件的红色占格框（排查"房子压到格子外"用）
 	if "--footprints" in OS.get_cmdline_user_args():
 		show_footprints = true
+	# --blocked：把"不可走"的格子染红并打印来源（排查"某些地块走不动"用）
+	if "--blocked" in OS.get_cmdline_user_args():
+		show_blocked = true
+		show_footprints = true
 	_build_debug_grid()
+	if "--dump-blocked" in OS.get_cmdline_user_args():
+		_dump_blocked()
 	if "--manifest" in OS.get_cmdline_user_args():
 		_export_manifest()
 
@@ -515,22 +538,30 @@ func _ready() -> void:
 ## 白色瓦片格线：画在地表之上、物件之下（z=-10），看起来才像"地面上的格线"，
 ## 而不是浮在屋顶和角色身上的白线。红色占格框另起一层（z=1000）盖在最上面做调试。
 func _build_debug_grid() -> void:
-	if not show_grid:
+	if not show_grid and not show_blocked:
 		return
-	var g := Layer.new()
-	g.name = "DebugGrid"
-	g.host = self
-	g.method = "_draw_tile_grid"
-	g.z_index = -10
-	add_child(g)
-	debug_grid = g
-	var f := Layer.new()
-	f.name = "DebugFootprints"
-	f.host = self
-	f.method = "_draw_footprint_quads"
-	f.z_index = 1000
-	add_child(f)
-	footprint_grid = f
+	if show_grid:
+		var g := Layer.new()
+		g.name = "DebugGrid"
+		g.host = self
+		g.method = "_draw_tile_grid"
+		g.z_index = -10
+		add_child(g)
+		debug_grid = g
+		var f := Layer.new()
+		f.name = "DebugFootprints"
+		f.host = self
+		f.method = "_draw_footprint_quads"
+		f.z_index = 1000
+		add_child(f)
+		footprint_grid = f
+	if show_blocked:
+		var b := Layer.new()
+		b.name = "DebugBlocked"
+		b.host = self
+		b.method = "_draw_blocked_cells"
+		b.z_index = -8
+		add_child(b)
 
 
 ## 物件增删后重绘网格（否则拾取物消失后它的红线会留在画面上）
@@ -566,6 +597,57 @@ func _draw_footprint_quads(ci: CanvasItem) -> void:
 		var s := tile_center(ax, ay) + Vector2(0, HH)
 		var w := tile_center(ax - fw + 1, ay) + Vector2(-HW, 0)
 		ci.draw_polyline(PackedVector2Array([n, e, s, w, n]), Color(1, 0.3, 0.25, 0.95), 2.0)
+
+
+## 把不可走的格子整套染红（半透明填充 + 描边），用来肉眼核对"走不动"的位置到底在哪。
+func _draw_blocked_cells(ci: CanvasItem) -> void:
+	for y in MAPH:
+		for x in MAPW:
+			if not blocked[y][x]:
+				continue
+			var c := tile_center(x, y)
+			var pts := PackedVector2Array([
+				c + Vector2(0, -HH + 1), c + Vector2(HW - 1, 0),
+				c + Vector2(0, HH - 1), c + Vector2(-HW + 1, 0),
+			])
+			ci.draw_colored_polygon(pts, Color(1, 0.15, 0.1, 0.28))
+			ci.draw_polyline(PackedVector2Array([pts[0], pts[1], pts[2], pts[3], pts[0]]),
+				Color(1, 0.25, 0.15, 0.75), 1.0)
+
+
+## --dump-blocked：把 blocked 网格打成 ASCII（#=不可走，.=可走），并列出每格的来源。
+func _dump_blocked() -> void:
+	print("[blocked] 地图 ", MAPW, "x", MAPH)
+	var header := "     "
+	for x in MAPW:
+		header += str(x % 10)
+	print(header)
+	for y in MAPH:
+		var line := "%3d  " % y
+		for x in MAPW:
+			line += "#" if blocked[y][x] else "."
+		print(line)
+	# 按来源分组：一眼看出哪些格子是被哪个物件/地表挡的
+	var by_src := {}
+	for v in blocked_src.values():
+		var k := String(v)
+		by_src[k] = int(by_src.get(k, 0)) + 1
+	var keys := by_src.keys()
+	keys.sort()
+	print("[blocked] 来源统计：")
+	for k in keys:
+		print("    ", k, " → ", by_src[k], " 格")
+	# 每个物件的实际阻挡矩形（排查"挡住的范围比贴图大"）
+	for p in PROPS:
+		if not p.get("block", true):
+			continue
+		var fw: int = int(p.get("fw", 1))
+		var fh: int = int(p.get("fh", 1))
+		var ax := int(p["x"])
+		var ay := int(p["y"])
+		var tag := "" if _prop_exists(p) else "  ← 本图不存在（不挡路）"
+		print("[blocked] ", p.get("name", "?"), " 锚点(", ax, ",", ay, ") 占 ",
+			fw, "x", fh, " → x[", ax - fw + 1, "..", ax, "] y[", ay - fh + 1, "..", ay, "]", tag)
 
 
 # ---------------- 素材清单导出 ----------------
@@ -686,8 +768,27 @@ func _dump_props() -> void:
 	get_tree().quit()
 
 
+## --canwalk=x,y：从出生点找一条路，打印是否可达 + 步数 + 路上穿过的阻挡来源。
+func _check_canwalk(t: Vector2i) -> void:
+	var start := Vector2i(px, py)
+	var ok := walkable(t.x, t.y)
+	var p := _find_path(start, t)
+	var src := String(blocked_src.get(t, "可走"))
+	print("[canwalk] ", start, " → ", t, " 该格", "可走" if ok else "不可走(" + src + ")",
+		"；路径 ", p.size(), " 步", "" if not p.is_empty() else "（不可达）")
+	get_tree().quit(0 if (ok and not p.is_empty()) else 1)
+
+
 func _self_test() -> void:
 	var fails := 0
+	# 0) 每个不可走格都必须有明确来源（地表/场景/本局存在的物件）。
+	#    这条专治"看不见的墙"：布局里没有的物件若混进 blocked，就会在空地上挡路，
+	#    而且玩家完全看不出为什么走不过去（v2 里旧镇的老民居/池塘曾挡掉 20 格）。
+	for y in MAPH:
+		for x in MAPW:
+			if blocked[y][x] and not blocked_src.has(Vector2i(x, y)):
+				print("FAIL 不可走格无来源（疑似幽灵阻挡） ", x, ",", y)
+				fails += 1
 	# 1) 房屋 footprint 全部不可走
 	for s in SCENES:
 		if s["kind"] != "depth":
@@ -697,9 +798,9 @@ func _self_test() -> void:
 				if walkable(int(s["x"]) + xx, int(s["y"]) + yy):
 					print("FAIL 房屋内可走 ", int(s["x"]) + xx, ",", int(s["y"]) + yy)
 					fails += 1
-	# 2) 物件 footprint 全部不可走
+	# 2) 本局存在的物件 footprint 全部不可走（布局里没有的模板不参与，否则会误报）
 	for p in PROPS:
-		if not p.get("block", true):
+		if not p.get("block", true) or not _prop_exists(p):
 			continue
 		var fw: int = p.get("fw", 1)
 		var fh: int = p.get("fh", 1)
@@ -724,10 +825,9 @@ func _self_test() -> void:
 				print("FAIL 路径穿障碍 ", c, " -> ", step)
 				fails += 1
 			c = step
-	# 4) 障碍格寻路必须失败
 	# 4) 障碍格寻路必须失败（从数据表动态取点，场景怎么改都自动适配）
 	for p in PROPS:
-		if not p.get("block", false):
+		if not p.get("block", false) or not _prop_exists(p):
 			continue
 		var t := Vector2i(int(p["x"]), int(p["y"]))
 		if not _find_path(Vector2i(px, py), t).is_empty():
@@ -757,12 +857,20 @@ func screen_to_tile(p: Vector2) -> Vector2i:
 
 
 # ---------------- 碰撞 ----------------
+## 不可走格 = 地表字符(t/r/v) ∪ 场景 SCENES ∪ 物件 footprint。
+## 同时把"这格被谁挡住"记进 blocked_src（--dump-blocked / --blocked 用）。
 func _build_blocked() -> void:
+	blocked.clear()
+	blocked_src.clear()
 	for y in MAPH:
 		var row: Array = []
 		var line: String = ROWS[y]
 		for x in MAPW:
-			row.append("trv".contains(line.substr(x, 1)))
+			var ch := line.substr(x, 1)
+			var solid := "trv".contains(ch)
+			row.append(solid)
+			if solid:
+				blocked_src[Vector2i(x, y)] = "地表'" + ch + "'"
 		blocked.append(row)
 	for s in SCENES:
 		var sx: int = s["x"]
@@ -771,6 +879,7 @@ func _build_blocked() -> void:
 			for yy in s["h"]:
 				for xx in s["w"]:
 					blocked[sy + yy][sx + xx] = true
+					blocked_src[Vector2i(sx + xx, sy + yy)] = "场景depth"
 		else:
 			var spec: String = s["blocked"]
 			if spec == "":
@@ -789,9 +898,15 @@ func _build_blocked() -> void:
 						var ty := sy + by + yy2
 						if tx >= 0 and ty >= 0 and tx < MAPW and ty < MAPH:
 							blocked[ty][tx] = true
+							blocked_src[Vector2i(tx, ty)] = "场景" + str(s.get("name", s["kind"]))
 	# 独立物件占格（footprint = 锚点格向北/西扩展 fw×fh）
 	for p in PROPS:
 		if not p.get("block", true):
+			continue
+		# ★ 与 _build_entities 用同一条"存在性"规则：布局里没出现的名字 = 不存在，
+		#   既不画出来，也不能挡路。否则会留下一堆"看不见的墙"（v2 里旧镇的老民居/池塘
+		#   就是这样在空地上挡出了 9~11 格不可走）。
+		if not _prop_exists(p):
 			continue
 		var fw: int = p.get("fw", 1)
 		var fh: int = p.get("fh", 1)
@@ -801,6 +916,7 @@ func _build_blocked() -> void:
 				var pty: int = int(p["y"]) - fh + 1 + yy
 				if ptx >= 0 and pty >= 0 and ptx < MAPW and pty < MAPH:
 					blocked[pty][ptx] = true
+					blocked_src[Vector2i(ptx, pty)] = "物件" + str(p.get("name", "?"))
 
 
 func walkable(tx: int, ty: int) -> bool:
@@ -1015,7 +1131,7 @@ func _build_entities() -> void:
 	for p in PROPS:
 		# 已加载 layout 时，只实例化布局里出现过的名字。
 		# 这样在编辑器里删掉的物件（名字从 layout 消失）不会因为内置表里还有模板而复活。
-		if layout_props_active and not layout_prop_names.has(str(p.get("name", ""))):
+		if not _prop_exists(p):
 			continue
 		# 合体预制体模式下，已并入其它物件的部件（如民居屋顶）不再单独实例化
 		if use_prefabs and p.get("merged", false):
