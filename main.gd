@@ -11,7 +11,17 @@ const HH := 16.0
 var MAPW := 24
 var MAPH := 24
 const STEP := 0.20          # 每走一格耗时（秒）
-const SPRITE_SCALE := 3.0   # 角色像素放大倍数
+
+# 主角贴图：武侠修仙免费包第 5 号角色（384×832 = 6 列 × 13 行，单帧 64×64）
+# 只用 0 基的第 7/8/9 行（素材说明里的第 8/9/10 行）= 正面 / 侧面 / 背面的 6 帧行走循环；
+# 侧面那一行画的是「朝右」，向左走靠 flip_h 镜像。
+const PLAYER_SHEET := "res://assets/player_wuxia05.png"
+const PLAYER_FRAME := 64                              # 单帧边长（px）
+const PLAYER_ROWS := {"down": 7, "left": 8, "up": 9}  # 0 基行号
+const PLAYER_FRAMES := 6                              # 每行 6 帧
+const PLAYER_SCALE := 2.0                             # 帧里小人约 24×38px，×2 后身高 ~76px（≈旧版 25px×3）
+const PLAYER_FEET_Y := 63.0                           # 帧内脚底线的下沿（正面/背面最底不透明像素在 y=62，占 62..63）
+
 
 # 地图：g草地 p土路 m石板 v菜畦 t树 r石
 var ROWS := [
@@ -142,124 +152,9 @@ var use_prefabs := true
 # 行囊界面（B 键开关）：独立场景，挂在 CanvasLayer 上
 const INV_UI_SCENE := preload("res://scenes/ui/inventory_ui.tscn")
 
-# 角色像素图（20×25，四帧：站立 A/B、迈步 A/B）
-# 银白长发 + 蓝裙的小人（照用户给的 chibi 立绘重画，去掉手里的武器）
-const SPRITE_PAL := {
-	"H": Color("f9f6ee"), "h": Color("e8e1d3"), "g": Color("c4bcae"),
-	"s": Color("f6ddd0"), "d": Color("deb5a8"), "k": Color("e89e94"),
-	"e": Color("38313e"), "w": Color("ffffff"), "m": Color("c68580"),
-	"r": Color("88a0c8"), "R": Color("63779e"), "l": Color("a6badd"),
-	"c": Color("f0f2f7"), "t": Color("f1eae0"), "b": Color("48404e"),
-	"o": Color("2a2530")
-}
-const FRAME_A := [
-	"......oooooooo......",
-	".....ohhhhhhhho.....",
-	"....ohHHHHHHHHho....",
-	"...oHHHHHHHHHHHHo...",
-	"..ohhhHHHHHHHHhhho..",
-	"..ohhHHHHHHHHHHhgo..",
-	"..ohhhhhhhhhhhhhgo..",
-	"..ohhhhhhhhhhhhhgo..",
-	"..ohhgshsHshshghgo..",
-	"..ohhhsssssssshhgo..",
-	"..ohhhswessweshhgo..",
-	"...ohhkeesseekhho...",
-	"..ohhhhssmssshhhho..",
-	".oghhhhhsssshhhghgo.",
-	".oghohhhcddchhhohgo.",
-	".oghohRcrccrcRhohgo.",
-	".oghooRrrllrrRoohgo.",
-	".oghooRRRRRRRRoohgo.",
-	"..ogoorrrrrrrroogo..",
-	"...oorrRrrrrRrroo...",
-	"....ollRllllRllo....",
-	"....oRRRRRRRRRRo....",
-	".....ooottottoo.....",
-	"......obbbobbbo.....",
-	"......obbbobbbo.....",
-]
-const FRAME_B := [
-	"....................",
-	"......oooooooo......",
-	".....ohhhhhhhho.....",
-	"....ohHHHHHHHHho....",
-	"...oHHHHHHHHHHHHo...",
-	"..ohhhHHHHHHHHhhho..",
-	"..ohhHHHHHHHHHHhgo..",
-	"..ohhhhhhhhhhhhhgo..",
-	"..ohhhhhhhhhhhhhgo..",
-	"..ohhgshsHshshghgo..",
-	"..ohhhsssssssshhgo..",
-	"..ohhhswessweshhgo..",
-	"...ohhkeesseekhho...",
-	"..ohhhhssmssshhhho..",
-	".oghhhhhsssshhhghgo.",
-	".oghohhhcddchhhohgo.",
-	".oghohRcrccrcRhohgo.",
-	".oghooRrrllrrRoohgo.",
-	".oghooRRRRRRRRoohgo.",
-	"..ogoorrrrrrrroogo..",
-	"...oorrRrrrrRrroo...",
-	"....ollRllllRllo....",
-	"....oRRRRRRRRRRo....",
-	".....oobbbobbbo.....",
-	"......obbbobbbo.....",
-]
-const FRAME_C := [
-	"......oooooooo......",
-	".....ohhhhhhhho.....",
-	"....ohHHHHHHHHho....",
-	"...oHHHHHHHHHHHHo...",
-	"..ohhhHHHHHHHHhhho..",
-	"..ohhHHHHHHHHHHhgo..",
-	"..ohhhhhhhhhhhhhgo..",
-	"..ohhhhhhhhhhhhhgo..",
-	"..ohhgshsHshshghgo..",
-	"..ohhhsssssssshhgo..",
-	"..ohhhswessweshhgo..",
-	"...ohhkeesseekhho...",
-	"..ohhhhssmssshhhho..",
-	".oghhhhhsssshhhghgo.",
-	".oghohhhcddchhhohgo.",
-	".oghohRcrccrcRhohgo.",
-	".oghooRrrllrrRoohgo.",
-	".oghooRRRRRRRRoohgo.",
-	"..ogoorrrrrrrroogo..",
-	"...oorrRrrrrRrroo...",
-	"....ollRllllRllo....",
-	"....oRRRRRRRRRRo....",
-	".....ooottobbbo.....",
-	"......obbbobbbo.....",
-	"......obbboooo......",
-]
-const FRAME_D := [
-	"......oooooooo......",
-	".....ohhhhhhhho.....",
-	"....ohHHHHHHHHho....",
-	"...oHHHHHHHHHHHHo...",
-	"..ohhhHHHHHHHHhhho..",
-	"..ohhHHHHHHHHHHhgo..",
-	"..ohhhhhhhhhhhhhgo..",
-	"..ohhhhhhhhhhhhhgo..",
-	"..ohhgshsHshshghgo..",
-	"..ohhhsssssssshhgo..",
-	"..ohhhswessweshhgo..",
-	"...ohhkeesseekhho...",
-	"..ohhhhssmssshhhho..",
-	".oghhhhhsssshhhghgo.",
-	".oghohhhcddchhhohgo.",
-	".oghohRcrccrcRhohgo.",
-	".oghooRrrllrrRoohgo.",
-	".oghooRRRRRRRRoohgo.",
-	"..ogoorrrrrrrroogo..",
-	"...oorrRrrrrRrroo...",
-	"....ollRllllRllo....",
-	"....oRRRRRRRRRRo....",
-	".....oobbbottoo.....",
-	"......obbbobbbo.....",
-	".......oooobbbo.....",
-]
+# 旧版主角用的是程序化 20×25 ASCII 小人（SPRITE_PAL / FRAME_A..D），已停用。
+# 现在换成 assets/player_wuxia05.png 的 64×64 动作表，规格见文件顶部 PLAYER_* 常量。
+# 要回退旧小人：git revert 这次提交即可，ASCII 美术在历史里。
 
 
 # ---------------- 通用绘制层 ----------------
@@ -291,7 +186,9 @@ func _prop_exists(p: Dictionary) -> bool:
 	return layout_prop_names.has(str(p.get("name", "")))
 var player: Node2D
 var player_sprite: Sprite2D
-var frames: Array = []
+var player_frames := {}       # {"down"/"left"/"up": [AtlasTexture ×6]}，来自 64×64 动作表
+var player_facing := "down"   # 当前朝向；等距 8 向只落三套：正面 / 侧面（左右靠 flip）/ 背面
+var player_flip := false      # 侧面向右走时要镜像（素材侧面画的是朝右）
 var cam: Camera2D
 var overview := false     # false=启动即跟随角色（1:1 原始视角，就是改之前的手感）；Tab 可切全景
 var show_footprints := false   # 调试：是否画物件的红色占格框（游戏里默认关闭）
@@ -1192,19 +1089,69 @@ func _ellipse(c: Vector2, rx: float, ry: float) -> PackedVector2Array:
 
 
 # ---------------- 角色 ----------------
+## 把 384×832 的动作表按行切成 AtlasTexture。整张表只当一张贴图加载一次，
+## 每帧只是换 region，不产生新的纹理数据。
+func _slice_player_frames() -> void:
+	var sheet: Texture2D = load(PLAYER_SHEET)
+	if sheet == null:
+		push_error("主角动作表读不到：" + PLAYER_SHEET)
+		return
+	for dir_name in PLAYER_ROWS:
+		var arr: Array = []
+		for i in PLAYER_FRAMES:
+			var at := AtlasTexture.new()
+			at.atlas = sheet
+			at.region = Rect2(
+				i * PLAYER_FRAME,
+				int(PLAYER_ROWS[dir_name]) * PLAYER_FRAME,
+				PLAYER_FRAME, PLAYER_FRAME
+			)
+			arr.append(at)
+		player_frames[dir_name] = arr
+
+
+## 换帧（只改 region，不换节点）
+func _set_player_frame(idx: int) -> void:
+	var arr: Array = player_frames.get(player_facing, [])
+	if arr.is_empty():
+		return
+	player_sprite.texture = arr[clampi(idx, 0, arr.size() - 1)]
+	player_sprite.flip_h = player_flip
+
+
+## 从这一格的移动方向定朝向。素材只有三套（正面 / 侧面 / 背面），所以按「格坐标的
+## y 轴当上下、x 轴当左右」来分配：W(0,-1) 看到背面、S(0,1) 看到正面、
+## D(1,0) 看到右侧、A(-1,0) 看到左侧。斜向不会出现（键盘和点地寻路都只走四向），
+## 万一出现就按分量大的那根轴取。
+func _face_from_step(d: Vector2i) -> void:
+	if absi(d.x) > absi(d.y):
+		player_facing = "left"          # 侧面那一行（素材画的是朝右）
+		player_flip = d.x < 0           # 向左走才镜像
+	elif d.y < 0:
+		player_facing = "up"
+		player_flip = false
+	else:
+		player_facing = "down"
+		player_flip = false
+
+
 func _build_player() -> void:
-	frames = [_make_tex(FRAME_A), _make_tex(FRAME_B), _make_tex(FRAME_C), _make_tex(FRAME_D)]
+	_slice_player_frames()
 	player = Node2D.new()
 	player.name = "Player"
 	player.position = tile_center(px, py)
 	player_sprite = Sprite2D.new()
-	player_sprite.texture = frames[0]
 	player_sprite.centered = false
-	var w: float = 20.0 * SPRITE_SCALE
-	var h: float = 25.0 * SPRITE_SCALE
-	player_sprite.scale = Vector2(SPRITE_SCALE, SPRITE_SCALE)
-	player_sprite.position = Vector2(-w * 0.5, -h)
+	player_sprite.scale = Vector2(PLAYER_SCALE, PLAYER_SCALE)
+	# 锚点：帧内脚底 (32, 62) 落到角色原点（原点=所站格的格心），和旧小人同一套约定
+	player_sprite.position = Vector2(
+		-PLAYER_FRAME * 0.5 * PLAYER_SCALE,
+		-PLAYER_FEET_Y * PLAYER_SCALE
+	)
 	player.add_child(player_sprite)
+	player_facing = "down"
+	player_flip = false
+	_set_player_frame(0)
 	# 影子
 	var shadow := Layer.new()
 	shadow.host = self
@@ -1216,27 +1163,6 @@ func _build_player() -> void:
 
 func _draw_shadow(ci: CanvasItem) -> void:
 	ci.draw_colored_polygon(_ellipse(Vector2(0, 0), 8.0, 3.4), Color(0, 0, 0, 0.22))
-
-
-func _make_tex(art: Array) -> ImageTexture:
-	var w: int = (art[0] as String).length()
-	var h: int = art.size()
-	var data := PackedByteArray()
-	data.resize(w * h * 4)
-	for y in h:
-		var line: String = art[y]
-		for x in w:
-			var k := line.substr(x, 1)
-			if not SPRITE_PAL.has(k):
-				continue
-			var c: Color = SPRITE_PAL[k]
-			var i := (y * w + x) * 4
-			data[i] = int(c.r8)
-			data[i + 1] = int(c.g8)
-			data[i + 2] = int(c.b8)
-			data[i + 3] = 255
-	var img := Image.create_from_data(w, h, false, Image.FORMAT_RGBA8, data)
-	return ImageTexture.create_from_image(img)
 
 
 # ---------------- 相机与界面 ----------------
@@ -1468,6 +1394,7 @@ func _try_step(d: Vector2i) -> void:
 		return
 	from_tile = Vector2i(px, py)
 	to_tile = Vector2i(nx, ny)
+	_face_from_step(d)
 	moving = true
 	mt = 0.0
 
@@ -1482,10 +1409,11 @@ func _process(delta: float) -> void:
 			py = to_tile.y
 			from_tile = to_tile
 			_update_player_pos(0.0)
-			player_sprite.texture = frames[0]
+			_set_player_frame(0)
 		else:
 			_update_player_pos(mt)
-			player_sprite.texture = frames[2 + int(mt * 4.0) % 2]
+			# 一格走完 = 一轮 6 帧行走循环，脚落地正好对上格子，不会滑步
+			_set_player_frame(int(mt * float(PLAYER_FRAMES)))
 	else:
 		# 行囊打开时冻结移动输入（正在走的那一步会走完，不会卡在半格）
 		if inv_ui != null and inv_ui.is_open():
