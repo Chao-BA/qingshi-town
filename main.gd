@@ -310,7 +310,15 @@ var path: Array = []
 ## 预制体模式的 yOff 烘在 .tscn 里不生效 → 存成 layoutDX/layoutDY 增量，
 ##   由 IsoProp.setup 在预制体实例化后叠加，保证两种渲染模式位置一致。
 func _load_layout() -> void:
+	# 默认读 assets/layout.json；命令行 --layout=assets/layout_v2.json 可切换整套地图。
+	# 编辑器里每个搭图场景自己带 layout 路径（level_editor 的 [布局文件] 属性），
+	# 这样新旧地图各存各的文件，互不覆盖。
 	var path := "res://assets/layout.json"
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--layout="):
+			path = "res://" + a.substr(9).lstrip("/")
+	if OS.get_cmdline_user_args().has("--no-layout"):
+		return
 	if not FileAccess.file_exists(path):
 		return
 	var f := FileAccess.open(path, FileAccess.READ)
@@ -335,7 +343,7 @@ func _load_layout() -> void:
 				ROWS = rebuilt
 				MAPH = rebuilt.size()
 				MAPW = w
-				print("[布局] 地图尺寸 ", MAPW, "x", MAPH, "（来自 layout.json）")
+				print("[布局] 地图尺寸 ", MAPW, "x", MAPH, "（来自 ", path.get_file(), "）")
 	# 物件位置。同名条目可出现多次：第一条改原模板，第二条起克隆一份新实例追加到 PROPS。
 	# 这样在搭图场景里 Ctrl+D 复制的物件（导出为同名多条）会在游戏里生成多个。
 	if d.has("props") and d["props"] is Array:

@@ -28,7 +28,9 @@ const HW := 32.0
 const HH := 16.0
 const MAPW := 48
 const MAPH := 48
-const LAYOUT_PATH := "res://assets/layout.json"
+## [布局文件]：每个搭图场景导到自己的文件。旧地图 layout.json、新地图 layout_v2.json，
+## 互不覆盖；游戏用 `-- --layout=res://assets/layout_v2.json` 加载对应的那一套。
+@export_file("*.json") var layout_path := "res://assets/layout.json"
 
 # 民居屋顶层：游戏里墙体+屋顶两层精灵叠出完整民居，搭图场景也必须显示屋顶。
 # 参数与 main.gd PROPS「民居屋顶」及 house_6x2.tscn 的 Roof 节点一致。
@@ -710,13 +712,13 @@ func do_export() -> void:
 			sy = int(item["y"]) + 2
 			break
 	data["spawn"] = {"x": sx, "y": sy}
-	var f := FileAccess.open(LAYOUT_PATH, FileAccess.WRITE)
+	var f := FileAccess.open(layout_path, FileAccess.WRITE)
 	if f == null:
-		push_error("无法写入 " + LAYOUT_PATH)
+		push_error("无法写入 " + layout_path)
 		return
 	f.store_string(JSON.stringify(data, "  "))
 	f.close()
-	print("[关卡] 布局已导出 → ", LAYOUT_PATH, "（", w, "×", h, " 地图，", data["props"].size(),
+	print("[关卡] 布局已导出 → ", layout_path, "（", w, "×", h, " 地图，", data["props"].size(),
 		" 个物件；归一化偏移 ", Vector2i(min_x, min_y), "）")
 
 

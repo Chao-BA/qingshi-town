@@ -1,12 +1,16 @@
 # 青石镇 · 项目交接单
 
 > 给"新会话里的自己"看的一页纸。读完这份 + `git log --oneline -15`，就能接手。
-> 最后更新：2026-11-18 11:05
+> 最后更新：2026-11-20 14:10
 
 ## 0. 一句话现状
 
 Godot 4.7.2 等距像素小游戏，2D 预制体（`.tscn`）路线。已完成：地形/碰撞/深度遮挡/渐隐、背包、拾取交互、桌上摆件（桌子+桌上包子）。
-分支 `prefab-props`（`master` 是迁移前的旧版本，别动）。当前 HEAD 干净，无未提交改动。
+分支 `prefab-props`（`master` 是迁移前的旧版本，别动）。
+
+**2026-11-20 本轮**：地表图集换成「配色 A 青石冷调」（`gen_tileset.js --palette=A`），并新增**第二套地图**
+`scenes/editor/level_editor_v2.tscn` + `assets/layout_v2.json`（26×20，只用工坊体系建筑，无老茅草屋）。
+两套地图各导各的 json，游戏用 `--layout=` 选。旧地图 `layout.json` 一字未动。
 
 ## 1. 环境与命令
 
@@ -23,6 +27,19 @@ Godot = D:/像素小游戏/2026-11-11-10-44-33/tools/godot/Godot_v4.7.2-stable_w
 "$Godot" --headless --path . -- --test
 "$Godot" --headless --path . -- --fade-test
 "$Godot" --headless --path . -- --pick-test
+
+# 地表图集配色：A=青石冷调（默认，配灰瓦民居）/ base=旧亮黄绿 / B=暖夯土
+node tools/gen_tileset.js assets/tiles_ground.png --palette=A
+# 改完图集要重新导入（尺寸没变也要，否则 .ctex 还是旧像素）
+
+# 新地图 v2：铺地表 → 存回 tscn → 导 layout_v2.json，一条命令走完
+"$Godot" --headless --path . --script res://tools/_build_v2.gd
+
+# 游戏加载指定地图（不加 --layout 就还是旧的 layout.json）
+"$Godot" --path . -- --layout=assets/layout_v2.json --shot=full --nogrid
+
+# 任意搭图场景的编辑器视角截图（对账/看效果）
+"$Godot" --path . --script res://tools/_shot_editor.gd -- --scene=res://scenes/editor/level_editor_v2.tscn --out=res://render/editor_v2.png
 
 # 截图：必须开窗口！--headless 下 frame_post_draw 永不触发，会永久卡住
 "$Godot" --path . -- --at=11,4 --shot          # 输出固定为 render/game.png
@@ -48,8 +65,11 @@ Godot = D:/像素小游戏/2026-11-11-10-44-33/tools/godot/Godot_v4.7.2-stable_w
 | `scenes/editor/level_editor.tscn` + `.gd` | **关卡搭图编辑器**（`@tool`，主用）：编辑器里刷地表+拖物件，一键导出 `assets/layout.json`，见第 6 节 |
 | `scenes/editor/baozi_positioner.tscn` + `.gd` | 早期单物件定位工具（`@tool`）：拖包子打印等效参数。已被 level_editor 覆盖，保留备用 |
 | `assets/ground_tileset.tres` | 真实 TileSet 资源（等距 DIAMOND_DOWN，图集 `tiles_ground.png` 8×3=512×96，20 个 tile、16 个有 brush_name），供 level_editor 画笔刷地 |
-| `assets/tiles_ground.png` + `tools/gen_tileset.js` | 程序化生成的地表图集（纯 Node，无依赖）；改瓦片改脚本后 `node tools/gen_tileset.js assets/tiles_ground.png` |
-| `assets/layout.json` | 关卡布局（rows 地表字符 + props 物件 x/y/xOff/yOff/sx/sy/msx/msy/ndy + spawn）。main.gd 启动可选加载；不存在则走内置数据 |
+| `assets/tiles_ground.png` + `tools/gen_tileset.js` | 程序化生成的地表图集（纯 Node，无依赖，8×3=512×96）。**三档配色**写在脚本顶部 `PALETTES` 里，`--palette=A\|base\|B` 切换，默认 A。地表永远不用 AI 生图（菱形必须像素级对齐） |
+| `assets/layout.json` | **旧地图**（47×36，含老茅草民居）。关卡布局（rows 地表字符 + props 物件 x/y/xOff/yOff/sx/sy/msx/msy/ndy + spawn）。main.gd 启动默认加载；不存在则走内置数据 |
+| `scenes/editor/level_editor_v2.tscn` + `assets/layout_v2.json` | **新地图**（26×20，只用工坊体系建筑）。同一个 `level_editor.gd`，区别只是根节点 `[布局文件]` 指向 `layout_v2.json` |
+| `tools/_make_v2_tscn.py` | 从 v1 场景生成 v2 场景骨架（不留地表二进制，只摆点位） |
+| `tools/_build_v2.gd` | 给 v2 铺地表（`set_cell`）→ `PackedScene.pack` 存回 tscn → 调 `do_export` 出 `layout_v2.json`。**地表二进制必须由引擎编码，不要手拼** |
 | `assets/` | 素材；`raw/` 是 AI 原图，`manifest.json` 是导出文档 |
 | `tools/` | 28 个 Node/GDScript 工具：生成、测量、修复、比对、截图裁剪 |
 
@@ -57,7 +77,7 @@ Godot = D:/像素小游戏/2026-11-11-10-44-33/tools/godot/Godot_v4.7.2-stable_w
 
 - `HW=32, HH=16, TH=32`；**地图尺寸不再写死**：`main.gd` 的 `MAPW/MAPH` 是 `var`（默认 24，无 layout 时的回退），`_load_layout()` 按 `assets/layout.json` 的 `rows` 实际行列数重建 `ROWS` 并覆盖 `MAPW/MAPH` → **你搭多大，游戏场景就多大**。屏幕坐标 `sx=(gx-gy)*HW`，`sy=(gx+gy)*HH`。
   - **编辑器侧**：`do_export()` 按「已刷地表 ∪ 物件占格」的外接框决定导出尺寸，并写 `w/h` 字段；不再输出固定 48×48（避免搭 24 格却导出一整片空草地）。`_fill_missing_ground()` 只在外接框内补空洞（含物件格，防止物件脚下悬空），不向外扩边。`iso_grid_overlay.gd` 的网格范围由 `level_editor` 每 0.4s 按外接框同步（`map_ox/map_oy` + `map_w/map_h`）。
-    - ⚠️ **网格必须带原点（2026-11-20 修）**：旧版 `_sync_grid_size()` 里 `mx/my` 从 0 起算、隐含"左上角是原点"，而 `_draw()` 又从 `(-1,-1)` 画到 `(map_w,map_h)`。一旦在原点西北方向也刷过地（本图地表是 `(-13,-8) → (33,27)`），网格只会画右下角 34×28 那一块，地图左上一大片没有格线 → 编辑器里"地图边界"和真实地表对不上，看起来像地图大小变了。现在 `_sync_grid_size()` 取完整 min/max（含物件 footprint），写 `map_ox/map_oy`，`_draw()` 从 `map_ox-1/map_oy-1` 起画。校验：`tools/_check_grid.gd` 打印地表外接框 vs 网格范围，须 `覆盖一致: OK`。
+	- ⚠️ **网格必须带原点（2026-11-20 修）**：旧版 `_sync_grid_size()` 里 `mx/my` 从 0 起算、隐含"左上角是原点"，而 `_draw()` 又从 `(-1,-1)` 画到 `(map_w,map_h)`。一旦在原点西北方向也刷过地（本图地表是 `(-13,-8) → (33,27)`），网格只会画右下角 34×28 那一块，地图左上一大片没有格线 → 编辑器里"地图边界"和真实地表对不上，看起来像地图大小变了。现在 `_sync_grid_size()` 取完整 min/max（含物件 footprint），写 `map_ox/map_oy`，`_draw()` 从 `map_ox-1/map_oy-1` 起画。校验：`tools/_check_grid.gd` 打印地表外接框 vs 网格范围，须 `覆盖一致: OK`。
   - ⚠️ **地表图层位置必须恒为 `Vector2(-HW, -HH)` = `(-32,-16)`**（游戏里 `ground_layer.position` 同值）。`_ensure_tileset()` 和 `_ready()` 都会强制归位；若被误拖整层（曾出现 `(64,448)`，等于把地表整体偏移 (16,13) 格），编辑器画面里的地表会与导出的格数据错开——表现为「编辑器里房子贴着路、游戏里房子站在草地中间」。归位时会打印 `[关卡] 地表图层位置异常(...) → 已归位`。
   - **相机**：**启动 = 跟随角色、`zoom=1.0`（原始 1:1 视角，改造成全景之前的同款手感）**，`overview` 默认 `false`，`CAM_ZOOM=1.0`。**Tab** 临时切全景（`_fit_overview()`），WASD/点地寻路/再按 Tab 都自动切回并**复原 zoom**（`_leave_overview()` 里必须写 `cam.zoom = Vector2(CAM_ZOOM, CAM_ZOOM)`——只改 `overview` 不复原 zoom，会一直停在 0.3~0.6 的"小图"状态，就是 `zoom=1.0` 那次"视角怎么调都没放大"的真因）。全景外接框由 `_ground_world_rect()` 取地表真正铺过的格子（`get_used_rect()` 四角 ± 半格）+ 台地土层 `PLATEAU_DEEP=86`；zoom = min(vp/外接框)*0.96，位置 = 外接框中心。⚠️ `_process()` 末尾**不能**无条件写 `cam.position = player.position`，否则跟随模式下每帧覆盖全景 → 现为 `if overview: _fit_overview() else: cam.position = player.position`。`--shot=full` 会先置 `overview=true` 再 fit（否则等待期间被 `_process` 拉回角色）。物件的红色占格框改为 `show_footprints`（默认 false，只在调试时画）。白色等距格线由 `show_grid`（默认 true）控制，命令行加 `--nogrid` 可临时关掉出对比图（如 `-- --shot --nogrid`），不影响默认行为。
   - **窗口/拉伸**：`project.godot` 除 `canvas_items + integer` 外**必须**有 `window/stretch/aspect="expand"`。缺它时窗口大于 1280×800（或高 DPI 缩放到 1756×967）引擎会按 2 倍整数缩放只在中间画 1280×800、四周留黑边，导致"地图没变小但看着很小、黑边很多"；expand 后视口按窗口比例扩展，`_fit_overview()` 读到的新 `get_viewport_rect()` 自动重算，地图稳定占宽 96% 且四周黑边对称（实测 1280×800 → 1229px 宽 / 1374×800 → 1320px 宽）。
@@ -148,6 +168,9 @@ Godot = D:/像素小游戏/2026-11-11-10-44-33/tools/godot/Godot_v4.7.2-stable_w
 - **单格物件默认锚点落格心，立体家具会浮空半格**：`IsoProp._build_sprite` 只有 `multi=fw*fh>1` 才 `+HH(16px)` 把底边落到 footprint 南顶点；单格物件底边停在格心（菱形中心），比红色占格线底部高 16px。桌子这种铺满一格的立体家具必须加 `yOff +16` 让桌腿落到南顶点。地面平坦的贴片（池塘）或树尖端落格心是正常，不要一律 +16
 - **桌上摆件的高度以截图量菱形中心为准，别信脚本的满宽带中点**：`gen_table.js` 的 `yOffForTopItem`（-18.4）用"逐行不透明宽度≥90%的带中点"估顶面中心，但桌沿/侧面宽度≈顶面宽度，把带向下拉长，估值偏低约 2px。包子最初按 18.4−16=−2.4 摆，视觉上明显偏前/偏下；截图量得顶面菱形上顶点 y≈364、下顶点≈411、中心≈387.5（红格心≈399.5），包子中心要到 ≈390 → `yOff≈-4.5`（预制体 tscn Sprite.y −7−4.5=−11.5）。改桌上摆件高度务必开窗口截图核对，不要只按脚本数字算
 - `--shot-pick` 单独用只拾取不截图（窗口不退出会被超时杀掉）；要出图需配 `--shot`
+- **`tile_map_data` 的 PackedByteArray 不要手拼**：格式不是干净的 12 字节/格（有头部），手写会报 `Corrupted tile map data: tiles might be missing`，地表静默丢格、导出尺寸变小。正确做法：`set_cell` 铺好 → `PackedScene.pack()` → `ResourceSaver.save()`，让引擎编码（见 `tools/_build_v2.gd`）
+- **换了图集配色（像素变了、尺寸没变）也必须重新导入**：删 `.godot/imported/tiles_ground.png-*` → `--headless --import`。只改像素不删缓存时，Godot 偶尔仍拿旧 ctex，编辑器里看到的还是旧配色
+- **单格物件的 node 位置 ≠ 格心**：精灵自带 `mox/moy` 偏移，导出时 `_prop_anchor()` 按"落点"反推格号。摆树/石/桌时要按 `落点 = 格心` 反算 node 坐标，否则导出的格号会整体偏 1~2 格（`tools/_make_v2_tscn.py` 里的 `stand()` 就是干这个的）
 
 ## 9. 待办 / 未决
 

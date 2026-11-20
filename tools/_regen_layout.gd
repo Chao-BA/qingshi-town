@@ -4,12 +4,24 @@ extends SceneTree
 func _initialize() -> void:
 	call_deferred("_run")
 
+func _scene_path() -> String:
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--scene="):
+			return a.substr(8)
+	return "res://scenes/editor/level_editor.tscn"
+
 func _run() -> void:
-	var ps: PackedScene = load("res://scenes/editor/level_editor.tscn")
+	var path := _scene_path()
+	var ps: PackedScene = load(path)
+	if ps == null:
+		push_error("无法加载场景 " + path)
+		quit(1)
+		return
 	var n: Node2D = ps.instantiate()
 	root.add_child(n)
 	await process_frame
 	await process_frame
+	print("[regen] 场景 ", path, " → layout_path=", n.get("layout_path"))
 	n.call("do_export")
 	await process_frame
 	quit()

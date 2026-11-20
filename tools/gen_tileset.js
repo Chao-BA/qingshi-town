@@ -121,19 +121,58 @@ function blotch(cx, cy, lx, ly, color) {
       plotTile(cx, cy, lx + dx, ly + dy, color);
 }
 
+// ---------- 调色板 ----------
+// 同一套几何、同一套画法，只换颜色。A = 青石冷调（配工坊灰瓦民居，当前默认）
+// base = 旧版亮黄绿（对照/回退），B = 暖夯土（配茅草老屋）
+const PALETTES = {
+  A: {
+    grass: '5e7a4c', grass_l: '6a8455', grass_d: '546e44',
+    dot_0: '526b3e', dot_1: '47603a',
+    stone: '8a908a', dirt: '7f6d55',
+    field: '4e3b2c', leaf: '456b31',
+    sand: 'c9b894', sand_dark: 'b2a07e', sand_grass: '6d8a48',
+    grout: '5f5c52', cobble: 'a7aaa1', hilite: 'c8cbc2', shade: '7e8179', cobble_grass: '6d8a48',
+    tuft_root: '33512a', tuft_mid: '44602f', tuft_light: '5c7f42', tuft_flower: 'b3bd90',
+  },
+  base: {
+    grass: '689050', grass_l: '739a58', grass_d: '5f8547',
+    dot_0: '5f8f42', dot_1: '547f39',
+    stone: '8b8b82', dirt: '8b714f',
+    field: '58412e', leaf: '4e7a33',
+    sand: 'd8bf92', sand_dark: 'c2a878', sand_grass: '7c9a4e',
+    grout: '6e6353', cobble: 'b3afa2', hilite: 'd6d2c4', shade: '8a857a', cobble_grass: '7c9a4e',
+    tuft_root: '3a5f24', tuft_mid: '4d7730', tuft_light: '6a9445', tuft_flower: 'b9c78e',
+  },
+  B: {
+    grass: '6f8a48', grass_l: '7d9a53', grass_d: '637d40',
+    dot_0: '67853f', dot_1: '5a763a',
+    stone: '8e8a7e', dirt: '8f7550',
+    field: '5c4330', leaf: '527f36',
+    sand: 'ddc08d', sand_dark: 'c6a877', sand_grass: '84993f',
+    grout: '6d604d', cobble: 'b5ada0', hilite: 'd9d0be', shade: '8b8271', cobble_grass: '84993f',
+    tuft_root: '3f5e22', tuft_mid: '54762e', tuft_light: '739545', tuft_flower: 'c3c890',
+  },
+};
+const PALETTE_NAME = (() => {
+  const a = process.argv.find((v) => v.startsWith('--palette='));
+  return a ? a.split('=')[1] : 'A';
+})();
+const PALETTE = PALETTES[PALETTE_NAME];
+if (!PALETTE) { console.error('未知配色:', PALETTE_NAME, '可选', Object.keys(PALETTES).join('/')); process.exit(1); }
+
 // ---------- 各类瓦片 ----------
 // 草地配色与画法参考用户给的截图（Mushreb 那套）：亮黄绿**平涂**，
 // 不做密集噪点，也不要整块瓦片各自为政的色斑（那会在铺开时露出菱形网格），
 // 只靠零星的深绿小草丛制造细节。之前的 16 个 2×2 硬块噪点就是"干巴巴/脏"的来源。
-const GRASS   = hex('689050');   // 主色（取自参考图 #689050）
-const GRASS_L = hex('739a58');   // 受光（给小草叶尖用）
-const GRASS_D = hex('5f8547');   // 背光
+const GRASS = hex(PALETTE.grass);   // 主色（取自参考图 #689050）
+const GRASS_L = hex(PALETTE.grass_l);   // 受光（给小草叶尖用）
+const GRASS_D = hex(PALETTE.grass_d);   // 背光
 
 // 圆点：比草地主色略深的**圆形**小点（草团背光面/苔点），尺寸 4/5px 两档、极稀疏摆放。
 // 为什么是圆点而不是块：在 64×32 的等距格里，方形/条状色块会读成"硬块噪点"（旧版被嫌弃的观感），
 // 圆点无论多小都读作"一撮草"，这是最不容易做脏的形状。
 // 只留两档颜色（深半度 / 深一度），都要贴近底色，远看只是"地面不是死平的"。
-const PALE_DOTS = [hex('5f8f42'), hex('547f39')];
+const PALE_DOTS = [hex(PALETTE.dot_0), hex(PALETTE.dot_1)];
 
 // 像素圆掩码。最小只到 4px：3px 无论怎么写都是「＋」字形（放大看是十字，不是圆点）。
 // 4px / 5px 两档，4px 占多数——需求是"调小"，所以把原来的 6px 大块去掉了。
@@ -191,7 +230,7 @@ function grassTile(cx, cy, seed) {
   if (n > 0) scatterPale(cx, cy, rng(seed * 31 + 7), n);
 }
 
-const STONE = hex('8b8b82');
+const STONE = hex(PALETTE.stone);
 
 function stoneTile(cx, cy, seed) {
   fillTile(cx, cy, STONE);
@@ -209,7 +248,7 @@ function stoneTile(cx, cy, seed) {
   }
 }
 
-const DIRT = hex('8b714f');
+const DIRT = hex(PALETTE.dirt);
 function dirtTile(cx, cy, seed) {
   fillTile(cx, cy, DIRT);
   const r = rng(seed);
@@ -225,8 +264,8 @@ function dirtTile(cx, cy, seed) {
   }
 }
 
-const FIELD = hex('58412e');
-const LEAF = hex('4e7a33');
+const FIELD = hex(PALETTE.field);
+const LEAF = hex(PALETTE.leaf);
 function fieldTile(cx, cy, seed) {
   fillTile(cx, cy, FIELD);
   const r = rng(seed);
@@ -245,9 +284,9 @@ function fieldTile(cx, cy, seed) {
 
 // ---------- 新瓦片（参考豆包 AI 村落图） ----------
 // 沙土路：浅米黄沙土，深浅土斑 + 少量草绿碎点（路边草籽飘落的观感）
-const SAND = hex('d8bf92');
-const SAND_DARK = hex('c2a878');
-const SAND_GRASS = hex('7c9a4e');
+const SAND = hex(PALETTE.sand);
+const SAND_DARK = hex(PALETTE.sand_dark);
+const SAND_GRASS = hex(PALETTE.sand_grass);
 function sandTile(cx, cy, seed) {
   fillTile(cx, cy, SAND);
   const r = rng(seed);
@@ -278,11 +317,11 @@ function sandTile(cx, cy, seed) {
 
 // 碎石板路（参考用户截图）：灰白不规则鹅卵石块嵌在深色泥缝里，
 // 石块带顶部高光/底部阴影，缝隙间偶有草绿碎点。相邻瓦片同风格拼成整条路。
-const COBBLE_GROUT = hex('6e6353');   // 石块间泥缝（暖深灰褐）
-const COBBLE_STONE = hex('b3afa2');   // 石块基色（浅暖灰）
-const COBBLE_HILITE = hex('d6d2c4');  // 受光顶缘
-const COBBLE_SHADE = hex('8a857a');   // 背光底缘
-const COBBLE_GRASS = hex('7c9a4e');
+const COBBLE_GROUT = hex(PALETTE.grout);   // 石块间泥缝（暖深灰褐）
+const COBBLE_STONE = hex(PALETTE.cobble);   // 石块基色（浅暖灰）
+const COBBLE_HILITE = hex(PALETTE.hilite);  // 受光顶缘
+const COBBLE_SHADE = hex(PALETTE.shade);   // 背光底缘
+const COBBLE_GRASS = hex(PALETTE.cobble_grass);
 function cobbleTile(cx, cy, seed) {
   // 1) 整格填泥缝底
   fillTile(cx, cy, COBBLE_GROUT);
@@ -351,10 +390,10 @@ function cobbleTile(cx, cy, seed) {
 // ---------- 带小草的草地（独立瓦片，供画笔选用） ----------
 // 底色是纯色平涂（与普通草地完全一致），上面叠**俯视小草丛**：
 // 参考图里一丛约 7~11px 宽、3~4px 高，深绿打底、叶尖只亮一档，远看是地表上的一小撮暗斑。
-const TUFT_ROOT  = hex('3a5f24');   // 簇心（最深）
-const TUFT_MID   = hex('4d7730');   // 叶片主体
-const TUFT_LIGHT = hex('6a9445');   // 少量叶尖
-const TUFT_FLOWER = hex('b9c78e');  // 野花（只给专用瓦片，基础草地不放）
+const TUFT_ROOT = hex(PALETTE.tuft_root);   // 簇心（最深）
+const TUFT_MID = hex(PALETTE.tuft_mid);   // 叶片主体
+const TUFT_LIGHT = hex(PALETTE.tuft_light);   // 少量叶尖
+const TUFT_FLOWER = hex(PALETTE.tuft_flower);  // 野花（只给专用瓦片，基础草地不放）
 // 用字符模板画小草丛：'.'=空 'd'=簇心 'm'=主体 'l'=叶尖
 // 每丛 7~9px 宽、4px 高，底行贴在 (bx, by) 上；随机水平翻转增加变化。
 const TUFT_SHAPES = [
@@ -448,9 +487,9 @@ const out = process.argv[2] || 'assets/tiles_ground.png';
 fs.writeFileSync(out, encodePNG(W, H, buf));
 
 // 输出索引表，方便代码里映射
-console.log('已生成', out, `${W}x${H}`);
+console.log('已生成', out, `${W}x${H}`, 'palette=' + PALETTE_NAME);
 console.log(JSON.stringify({
-  tile_size: [TW, TH], atlas: [COLS, ROWS],
+  tile_size: [TW, TH], atlas: [COLS, ROWS], palette: PALETTE_NAME,
   tiles: {
     grass: [[0, 0], [1, 0], [2, 0], [3, 0], [4, 0], [5, 0]],
     stone: [[6, 0], [7, 0]],

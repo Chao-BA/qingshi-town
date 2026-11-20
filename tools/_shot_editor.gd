@@ -7,8 +7,16 @@ func _initialize() -> void:
 	call_deferred("_run")
 
 
+func _arg(key: String, dflt: String) -> String:
+	var pre := "--" + key + "="
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with(pre):
+			return a.substr(pre.length())
+	return dflt
+
+
 func _run() -> void:
-	var ps: PackedScene = load("res://scenes/editor/level_editor.tscn")
+	var ps: PackedScene = load(_arg("scene", "res://scenes/editor/level_editor.tscn"))
 	var n: Node2D = ps.instantiate()
 	root.add_child(n)
 	await process_frame
@@ -72,6 +80,7 @@ func _run() -> void:
 	await RenderingServer.frame_post_draw
 	var img := root.get_texture().get_image()
 	DirAccess.make_dir_recursive_absolute("res://render")
-	var err := img.save_png("res://render/editor_view.png")
-	print("EDITOR SHOT err=", err, " size=", img.get_width(), "x", img.get_height())
+	var out_path := _arg("out", "res://render/editor_view.png")
+	var err := img.save_png(out_path)
+	print("EDITOR SHOT ", out_path, " err=", err, " size=", img.get_width(), "x", img.get_height())
 	quit()
