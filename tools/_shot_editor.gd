@@ -1,0 +1,77 @@
+extends SceneTree
+## 把 level_editor.tscn 按真实节点位置渲染成一张图（= 编辑器里的画面），
+## 用于和游戏 --shot 的截图做像素对比，定位"导出后位置不一样"。
+## 用法：Godot --path . --script res://tools/_shot_editor.gd
+
+func _initialize() -> void:
+	call_deferred("_run")
+
+
+func _run() -> void:
+	var ps: PackedScene = load("res://scenes/editor/level_editor.tscn")
+	var n: Node2D = ps.instantiate()
+	root.add_child(n)
+	await process_frame
+	await process_frame
+
+	var tiles: TileMapLayer = n.get_node_or_null("GroundTiles")
+	var grid: Node2D = n.get_node_or_null("GridOverlay")
+	var props: Node2D = n.get_node_or_null("Props")
+	if props != null:
+		props.y_sort_enabled = true
+
+	var used := Rect2i(0, 0, 1, 1)
+	if tiles != null:
+		used = tiles.get_used_rect()
+	var x0 := used.position.x
+	var y0 := used.position.y
+	var x1 := used.position.x + used.size.x - 1
+	var y1 := used.position.y + used.size.y - 1
+	var corners := [
+		Vector2((x0 - y0) * 32.0, (x0 + y0) * 16.0),
+		Vector2((x1 - y0) * 32.0, (x1 + y0) * 16.0),
+		Vector2((x0 - y1) * 32.0, (x0 + y1) * 16.0),
+		Vector2((x1 - y1) * 32.0, (x1 + y1) * 16.0),
+	]
+	var mn: Vector2 = corners[0]
+	var mx: Vector2 = corners[0]
+	for c in corners:
+		mn = Vector2(minf(mn.x, c.x), minf(mn.y, c.y))
+		mx = Vector2(maxf(mx.x, c.x), maxf(mx.y, c.y))
+	mn -= Vector2(64, 200)
+	mx += Vector2(64, 64)
+
+	var cam := Camera2D.new()
+	cam.name = "DumpCam"
+	n.add_child(cam)
+	cam.make_current()
+	var vp := Vector2(root.size)
+	var z: float = minf(vp.x / (mx.x - mn.x), vp.y / (mx.y - mn.y))
+	cam.zoom = Vector2(z, z)
+	cam.position = (mn + mx) * 0.5
+	cam.position_smoothing_enabled = false
+
+	# 打印每个物件的世界坐标，便于和游戏侧数值直接对
+	var lines: Array[String] = []
+	if props != null:
+		for c in props.get_children():
+			if not (c is Node2D):
+				continue
+			var names: Array[String] = []
+			for ch in c.get_children():
+				if ch is Sprite2D:
+					var s2 := ch as Sprite2D
+					names.append("%s@%s scale=%s" % [ch.name, str(s2.global_position), str(s2.scale)])
+			lines.append("%s pos=%s sprite=%s" % [c.name, str((c as Node2D).global_position), " | ".join(names)])
+	for l in lines:
+		print("[ED]", l)
+	print("[ED] used_rect=", used, " tiles_pos=", (tiles.position if tiles != null else Vector2.ZERO),
+		" grid_pos=", (grid.position if grid != null else Vector2.ZERO))
+
+	await process_frame
+	await RenderingServer.frame_post_draw
+	var img := root.get_texture().get_image()
+	DirAccess.make_dir_recursive_absolute("res://render")
+	var err := img.save_png("res://render/editor_view.png")
+	print("EDITOR SHOT err=", err, " size=", img.get_width(), "x", img.get_height())
+	quit()

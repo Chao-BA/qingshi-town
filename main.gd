@@ -8,29 +8,37 @@ const TW := 64
 const TH := 32
 const HW := 32.0
 const HH := 16.0
-const MAPW := 16
-const MAPH := 16
+var MAPW := 24
+var MAPH := 24
 const STEP := 0.20          # 每走一格耗时（秒）
 const SPRITE_SCALE := 3.0   # 角色像素放大倍数
 
 # 地图：g草地 p土路 m石板 v菜畦 t树 r石
 var ROWS := [
-	"gggggggggggggggg",
-	"gggggggggggggggg",
-	"gggggggggggggggg",
-	"gggggggggggggggg",
-	"gggggggggggggggg",
-	"gggggggggggggggg",
-	"gggggggggggggggg",
-	"gggggggggggggggg",
-	"pppppppppppppppp",
-	"gggggggggggggggg",
-	"gggggggggggggggg",
-	"gggggggggggggggg",
-	"gggggggggggggggg",
-	"gggggggggggggggg",
-	"gggggggggggggggg",
-	"gggggggggggggggg"
+	"gggggggggggggggggggggggg",
+	"gggggggggggggggggggggggg",
+	"gggggggggggggggggggggggg",
+	"gggggggggggggggggggggggg",
+	"gggggggggggggggggggggggg",
+	"gggggggggggggggggggggggg",
+	"gggggggggggggggggggggggg",
+	"gggggggggggggggggggggggg",
+	"pppppppppppppppppppppppp",
+	"gggggggggggggggggggggggg",
+	"gggggggggggggggggggggggg",
+	"gggggggggggggggggggggggg",
+	"gggggggggggggggggggggggg",
+	"gggggggggggggggggggggggg",
+	"gggggggggggggggggggggggg",
+	"gggggggggggggggggggggggg",
+	"gggggggggggggggggggggggg",
+	"gggggggggggggggggggggggg",
+	"gggggggggggggggggggggggg",
+	"gggggggggggggggggggggggg",
+	"gggggggggggggggggggggggg",
+	"gggggggggggggggggggggggg",
+	"gggggggggggggggggggggggg",
+	"gggggggggggggggggggggggg"
 ]
 
 # AI 像素素材地块（已清空：平台回归干净地表，等待新素材逐个加入）
@@ -105,6 +113,16 @@ var PROPS := [
 		"label": "包子", "prompt": "按 F 拾取", "glow": true,
 		"labelScale": 0.6, "labelLift": -10.0,
 		"interact": "pickup", "item": "baozi"},
+	# 工坊民居（Topdown 建筑工坊 v1.2 出图，6.24×3.24 米台基 → 6×3 格）
+	#   出图口径：正交 / 俯角 30° / yaw 45° / ppm 45.25 / 关抗锯齿 / 透明底
+	#   这套参数下 1 米 = 1 格（菱形水平分量 32px），所以 width/depth 填几米就是几格
+	#   锚点 (mox,moy)=(277.99,371.83) 是台基菱形南顶点，由工坊 --godot-prefab 的
+	#   CollisionPolygon2D 直接读出：(47.99,75.83) + origin(230,296)
+	#   msx = 288/303.32 = 0.94949：台基投影宽 303.32px 缩到 9 格宽（6+3）×32=288
+	{"name": "工坊民居", "src": "res://assets/tb_house_6x3.png", "x": 18, "y": 14,
+		"msx": 1.0, "msy": 1.0, "mox": 277.99, "moy": 371.83,
+		"fw": 6, "fh": 3, "block": true, "solid": true,
+		"hole": true, "fade": true, "fadeAlpha": 0.3},
 ]
 
 # 预制体映射：物件名 → 场景（默认启用；--no-prefab 回退到运行时构建）
@@ -120,51 +138,123 @@ var use_prefabs := true
 # 行囊界面（B 键开关）：独立场景，挂在 CanvasLayer 上
 const INV_UI_SCENE := preload("res://scenes/ui/inventory_ui.tscn")
 
-# 角色像素图（12×18，两帧走路）
+# 角色像素图（20×25，四帧：站立 A/B、迈步 A/B）
+# 银白长发 + 蓝裙的小人（照用户给的 chibi 立绘重画，去掉手里的武器）
 const SPRITE_PAL := {
-	"h": Color("2b2320"), "s": Color("e8c39a"), "e": Color("1a1410"),
-	"r": Color("4a6f9e"), "R": Color("2f4d73"), "b": Color("8a5a2b"),
-	"f": Color("3a2f26")
+	"H": Color("f9f6ee"), "h": Color("e8e1d3"), "g": Color("c4bcae"),
+	"s": Color("f6ddd0"), "d": Color("deb5a8"), "k": Color("e89e94"),
+	"e": Color("38313e"), "w": Color("ffffff"), "m": Color("c68580"),
+	"r": Color("88a0c8"), "R": Color("63779e"), "l": Color("a6badd"),
+	"c": Color("f0f2f7"), "t": Color("f1eae0"), "b": Color("48404e"),
+	"o": Color("2a2530")
 }
 const FRAME_A := [
-	"...hhhhhh...",
-	"..hhhhhhhh..",
-	"..hssssssh..",
-	"..hsessesh..",
-	"..hssssssh..",
-	"...ssssss...",
-	"...rrrrrr...",
-	"..rrrrrrrr..",
-	".srrrrrrrrs.",
-	".srrRRRRrrs.",
-	".srrRRRRrrs.",
-	"..rrRRRRrr..",
-	"..rbrrrrbr..",
-	"..bbbbbbbb..",
-	"..rrr..rrr..",
-	"..rrr..rrr..",
-	"..fff..fff..",
-	"...f....f..."
+	"......oooooooo......",
+	".....ohhhhhhhho.....",
+	"....ohHHHHHHHHho....",
+	"...oHHHHHHHHHHHHo...",
+	"..ohhhHHHHHHHHhhho..",
+	"..ohhHHHHHHHHHHhgo..",
+	"..ohhhhhhhhhhhhhgo..",
+	"..ohhhhhhhhhhhhhgo..",
+	"..ohhgshsHshshghgo..",
+	"..ohhhsssssssshhgo..",
+	"..ohhhswessweshhgo..",
+	"...ohhkeesseekhho...",
+	"..ohhhhssmssshhhho..",
+	".oghhhhhsssshhhghgo.",
+	".oghohhhcddchhhohgo.",
+	".oghohRcrccrcRhohgo.",
+	".oghooRrrllrrRoohgo.",
+	".oghooRRRRRRRRoohgo.",
+	"..ogoorrrrrrrroogo..",
+	"...oorrRrrrrRrroo...",
+	"....ollRllllRllo....",
+	"....oRRRRRRRRRRo....",
+	".....ooottottoo.....",
+	"......obbbobbbo.....",
+	"......obbbobbbo.....",
 ]
 const FRAME_B := [
-	"...hhhhhh...",
-	"..hhhhhhhh..",
-	"..hssssssh..",
-	"..hsessesh..",
-	"..hssssssh..",
-	"...ssssss...",
-	"...rrrrrr...",
-	"..rrrrrrrr..",
-	".srrrrrrrrs.",
-	".srrRRRRrrs.",
-	".srrRRRRrrs.",
-	"..rrRRRRrr..",
-	"..rbrrrrbr..",
-	"..bbbbbbbb..",
-	"..rrrr.rrr..",
-	"..rr....rr..",
-	".ff......ff.",
-	"............"
+	"....................",
+	"......oooooooo......",
+	".....ohhhhhhhho.....",
+	"....ohHHHHHHHHho....",
+	"...oHHHHHHHHHHHHo...",
+	"..ohhhHHHHHHHHhhho..",
+	"..ohhHHHHHHHHHHhgo..",
+	"..ohhhhhhhhhhhhhgo..",
+	"..ohhhhhhhhhhhhhgo..",
+	"..ohhgshsHshshghgo..",
+	"..ohhhsssssssshhgo..",
+	"..ohhhswessweshhgo..",
+	"...ohhkeesseekhho...",
+	"..ohhhhssmssshhhho..",
+	".oghhhhhsssshhhghgo.",
+	".oghohhhcddchhhohgo.",
+	".oghohRcrccrcRhohgo.",
+	".oghooRrrllrrRoohgo.",
+	".oghooRRRRRRRRoohgo.",
+	"..ogoorrrrrrrroogo..",
+	"...oorrRrrrrRrroo...",
+	"....ollRllllRllo....",
+	"....oRRRRRRRRRRo....",
+	".....oobbbobbbo.....",
+	"......obbbobbbo.....",
+]
+const FRAME_C := [
+	"......oooooooo......",
+	".....ohhhhhhhho.....",
+	"....ohHHHHHHHHho....",
+	"...oHHHHHHHHHHHHo...",
+	"..ohhhHHHHHHHHhhho..",
+	"..ohhHHHHHHHHHHhgo..",
+	"..ohhhhhhhhhhhhhgo..",
+	"..ohhhhhhhhhhhhhgo..",
+	"..ohhgshsHshshghgo..",
+	"..ohhhsssssssshhgo..",
+	"..ohhhswessweshhgo..",
+	"...ohhkeesseekhho...",
+	"..ohhhhssmssshhhho..",
+	".oghhhhhsssshhhghgo.",
+	".oghohhhcddchhhohgo.",
+	".oghohRcrccrcRhohgo.",
+	".oghooRrrllrrRoohgo.",
+	".oghooRRRRRRRRoohgo.",
+	"..ogoorrrrrrrroogo..",
+	"...oorrRrrrrRrroo...",
+	"....ollRllllRllo....",
+	"....oRRRRRRRRRRo....",
+	".....ooottobbbo.....",
+	"......obbbobbbo.....",
+	"......obbboooo......",
+]
+const FRAME_D := [
+	"......oooooooo......",
+	".....ohhhhhhhho.....",
+	"....ohHHHHHHHHho....",
+	"...oHHHHHHHHHHHHo...",
+	"..ohhhHHHHHHHHhhho..",
+	"..ohhHHHHHHHHHHhgo..",
+	"..ohhhhhhhhhhhhhgo..",
+	"..ohhhhhhhhhhhhhgo..",
+	"..ohhgshsHshshghgo..",
+	"..ohhhsssssssshhgo..",
+	"..ohhhswessweshhgo..",
+	"...ohhkeesseekhho...",
+	"..ohhhhssmssshhhho..",
+	".oghhhhhsssshhhghgo.",
+	".oghohhhcddchhhohgo.",
+	".oghohRcrccrcRhohgo.",
+	".oghooRrrllrrRoohgo.",
+	".oghooRRRRRRRRoohgo.",
+	"..ogoorrrrrrrroogo..",
+	"...oorrRrrrrRrroo...",
+	"....ollRllllRllo....",
+	"....oRRRRRRRRRRo....",
+	".....oobbbottoo.....",
+	"......obbbobbbo.....",
+	".......oooobbbo.....",
 ]
 
 
@@ -182,10 +272,17 @@ var ground_layer: TileMapLayer
 var plateau_layer: Layer
 var entity_layer: Node2D
 var props: Array = []            # 所有 IsoProp 节点（供遮挡渐隐遍历）
+# layout.json 里实际出现过的物件名。一旦加载成功，PROPS 就只当"参数模板库"用：
+# 名字没在布局里出现的项一律不实例化 —— 否则在编辑器里删掉的物件会在游戏里复活。
+var layout_prop_names := {}
+var layout_props_active := false
 var player: Node2D
 var player_sprite: Sprite2D
 var frames: Array = []
 var cam: Camera2D
+var overview := false     # false=启动即跟随角色（1:1 原始视角，就是改之前的手感）；Tab 可切全景
+var show_footprints := false   # 调试：是否画物件的红色占格框（游戏里默认关闭）
+var show_grid := true          # 白色等距格线（--nogrid 可临时关掉，用来出对比图）
 var hud: Label
 var debug_grid: Node2D            # 常驻网格层（物件增删后需 queue_redraw）
 var inventory: Inventory
@@ -195,11 +292,13 @@ const INTERACT_RANGE := 46.0         # 交互触发距离（约 1.4 格）
 const NAME_REVEAL_TILES := 3         # 物件名显示范围（格）：角色走到 3 格内才显示
 const ABSORB_TIME := 0.26            # 拾取动画：飞向角色的时长（秒）
 const ABSORB_FADE := 0.12            # 拾取动画：到达后淡出的时长（秒）
+const CAM_ZOOM := 1.0                # 跟随视角的默认缩放（1.0=原始手感；全景只是临时预览）
 
 var px: int = 9
 var py: int = 8
 var from_tile := Vector2i(9, 8)
 var to_tile := Vector2i(9, 8)
+var spawn_from_cli := false
 var moving := false
 var mt := 0.0
 var path: Array = []
@@ -222,41 +321,102 @@ func _load_layout() -> void:
 	if data == null or not data is Dictionary:
 		return
 	var d: Dictionary = data
-	# 地表字符行
+	# 地表字符行：地图尺寸完全跟着布局走——你搭多大，游戏场景就多大
 	if d.has("rows") and d["rows"] is Array:
 		var rows: Array = d["rows"]
-		if rows.size() == MAPH:
-			for y in MAPH:
-				var line := String(rows[y])
-				if line.length() == MAPW:
-					ROWS[y] = line
-	# 物件位置
+		if rows.size() >= 2:
+			var w := 0
+			for r in rows:
+				w = maxi(w, String(r).length())
+			if w >= 2:
+				var rebuilt: Array = []
+				for i in rows.size():
+					rebuilt.append(String(rows[i]).rpad(w, "g"))
+				ROWS = rebuilt
+				MAPH = rebuilt.size()
+				MAPW = w
+				print("[布局] 地图尺寸 ", MAPW, "x", MAPH, "（来自 layout.json）")
+	# 物件位置。同名条目可出现多次：第一条改原模板，第二条起克隆一份新实例追加到 PROPS。
+	# 这样在搭图场景里 Ctrl+D 复制的物件（导出为同名多条）会在游戏里生成多个。
 	if d.has("props") and d["props"] is Array:
+		# 先记下布局里出现过哪些名字：下面 PROPS 只实例化这些名字。
+		# 这一步是"删掉的物件不再复活"的关键——内置 PROPS 表从此只提供参数，不提供存在性。
+		layout_prop_names.clear()
+		for item in d["props"]:
+			if item is Dictionary:
+				layout_prop_names[String(item.get("name", ""))] = true
+		layout_props_active = true
+		# 先按名字记录每个模板的原始 xOff/yOff（克隆源要保留原值，不能被第一条的覆盖污染）
+		var templates: Dictionary = {}
+		for tpl in PROPS:
+			var tname := String(tpl.get("name", ""))
+			if not templates.has(tname):
+				templates[tname] = tpl.duplicate(true)
+		# 每种名字已处理条数：0=改原项，>=1=克隆追加
+		var used: Dictionary = {}
 		for item in d["props"]:
 			if not item is Dictionary:
 				continue
 			var name := String(item.get("name", ""))
-			for p in PROPS:
-				if String(p.get("name", "")) != name:
-					continue
-				var nx := int(item.get("x", p["x"]))
-				var ny := int(item.get("y", p["y"]))
-				var nxoff := float(item.get("xOff", 0.0))
-				var nyoff := float(item.get("yOff", 0.0))
-				if use_prefabs:
-					# 预制体精灵已烘入原 xOff/yOff；只叠加"新值 - 原值"的增量
-					p["layoutDX"] = nxoff - float(p.get("xOff", 0.0))
-					p["layoutDY"] = nyoff - float(p.get("yOff", 0.0))
-				else:
-					p["xOff"] = nxoff
-					p["yOff"] = nyoff
-				p["x"] = nx
-				p["y"] = ny
-				break
+			if not templates.has(name):
+				continue
+			var n: int = int(used.get(name, 0))
+			used[name] = n + 1
+			var p: Dictionary
+			var base: Dictionary = templates[name]
+			var found := false
+			if n == 0:
+				# 第一条：直接改内置 PROPS 里的同名项
+				for tpl in PROPS:
+					if String(tpl.get("name", "")) == name:
+						p = tpl
+						found = true
+						break
+			else:
+				# 第二条起：克隆原始模板并追加（占位用原型名，_spawn_prop 会加坐标后缀）
+				p = base.duplicate(true)
+				PROPS.append(p)
+				found = true
+			if not found:
+				continue
+			var nx := int(item.get("x", int(base.get("x", 0))))
+			var ny := int(item.get("y", int(base.get("y", 0))))
+			var nxoff := float(item.get("xOff", 0.0))
+			var nyoff := float(item.get("yOff", 0.0))
+			# 精灵快照：布局里带了编辑器精灵的真实位置/缩放，就原样照搬，
+			# 不再用 mox/msy 重推（重推会抹掉编辑器里的像素级微调，
+			# 例如某棵树在节点内偏了 1.5 格 —— 那棵树在游戏里就会被拉回标准位）。
+			if item.has("sx") and item.has("sy"):
+				p["sprite_x"] = float(item["sx"]) + nxoff
+				p["sprite_y"] = float(item["sy"]) + float(item.get("ndy", 0.0))
+				if item.has("msx"):
+					p["sprite_msx"] = float(item["msx"])
+					p["sprite_msy"] = float(item.get("msy", item["msx"]))
+			if use_prefabs:
+				# 预制体精灵已烘入原 xOff/yOff；只叠加"新值 - 模板原值"的增量
+				p["layoutDX"] = nxoff - float(base.get("xOff", 0.0))
+				p["layoutDY"] = nyoff - float(base.get("yOff", 0.0))
+			else:
+				p["xOff"] = nxoff
+				p["yOff"] = nyoff
+			p["x"] = nx
+			p["y"] = ny
+	# 出生点：编辑器导出时给的（房子南侧两格）。地图归一化后原点是搬过的，
+	# 写死 9,8 会站到地图角落，所以以布局里这份为准；--at=x,y 优先级最高。
+	if not spawn_from_cli and d.has("spawn") and d["spawn"] is Dictionary:
+		var sp: Dictionary = d["spawn"]
+		px = int(sp.get("x", px))
+		py = int(sp.get("y", py))
+		from_tile = Vector2i(px, py)
+		to_tile = from_tile
+		print("[布局] 出生点 ", from_tile)
 	print("[布局] 已加载 ", path)
 
 
 func _ready() -> void:
+	# --fullscreen：启动即全屏（进游戏后也可以随时按 F11 切换）
+	if "--fullscreen" in OS.get_cmdline_user_args():
+		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN)
 	# 调试参数：--at=x,y 指定出生格（用于验证遮挡渐隐）
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("--at="):
@@ -266,6 +426,7 @@ func _ready() -> void:
 				py = int(v[1])
 				from_tile = Vector2i(px, py)
 				to_tile = from_tile
+				spawn_from_cli = true
 		if a == "--prefab":
 			use_prefabs = true
 		if a == "--no-prefab":
@@ -295,11 +456,16 @@ func _ready() -> void:
 		_capture_absorb()
 	if "--test" in OS.get_cmdline_user_args():
 		_self_test()
+	# 坐标对账：打印每个物件精灵的世界坐标，供 tools/_check_align.js 与编辑器侧逐项比对
+	if "--dump-props" in OS.get_cmdline_user_args():
+		call_deferred("_dump_props")
 	if "--fade-test" in OS.get_cmdline_user_args():
 		_fade_test()
 	if "--pick-test" in OS.get_cmdline_user_args():
 		_pick_test()
 	# 网格线常驻显示：白色瓦片格线 + 房子占格红线（用户要求）
+	if "--nogrid" in OS.get_cmdline_user_args():
+		show_grid = false
 	_build_debug_grid()
 	if "--manifest" in OS.get_cmdline_user_args():
 		_export_manifest()
@@ -308,6 +474,8 @@ func _ready() -> void:
 # ---------------- 网格线（常驻） ----------------
 ## 叠画等距格线 + 每个物件的 footprint 菱形，用来核对"房子到底占了几格"
 func _build_debug_grid() -> void:
+	if not show_grid:
+		return
 	var g := Layer.new()
 	g.name = "DebugGrid"
 	g.host = self
@@ -333,7 +501,9 @@ func _draw_debug_grid(ci: CanvasItem) -> void:
 				c + Vector2(0, -HH)
 			])
 			ci.draw_polyline(pts, Color(1, 1, 1, 0.16), 1.0)
-	# 每个物件的 footprint 轮廓（红）
+	# 每个物件的 footprint 轮廓（红）——仅调试时显示，正常游玩画面里不出现
+	if not show_footprints:
+		return
 	for p in props:
 		var d: Dictionary = p.data
 		var fw := int(d.get("fw", 1))
@@ -447,6 +617,24 @@ func _fade_test() -> void:
 
 
 # ---------------- 自检 ----------------
+## --dump-props：把每个物件的节点/精灵世界坐标打成一行，供对账脚本消费
+func _dump_props() -> void:
+	var out: Array = []
+	for p in props:
+		var sp: Sprite2D = p.get_node_or_null("Sprite")
+		if sp == null:
+			continue
+		out.append({
+			"name": String(p.data.get("name", "")),
+			"grid": [int(p.data.get("x", 0)), int(p.data.get("y", 0))],
+			"node": [p.position.x, p.position.y],
+			"sprite": [sp.global_position.x, sp.global_position.y],
+			"scale": [sp.scale.x, sp.scale.y],
+		})
+	print("[GAME] ", JSON.stringify(out))
+	get_tree().quit()
+
+
 func _self_test() -> void:
 	var fails := 0
 	# 1) 房屋 footprint 全部不可走
@@ -571,11 +759,18 @@ func walkable(tx: int, ty: int) -> bool:
 
 
 # ---------------- 地表 ----------------
-# 地面瓦片图集（assets/tiles_ground.png，由 tools/gen_tileset.js 生成）
+# 地面瓦片图集（assets/tiles_ground.png，由 tools/gen_tileset.js 生成，8 列 × 3 行）
+#   row0 草×6 / 旧石板×2 · row1 旧土路×2 / 菜畦×2 · row2 沙土路×2 / 石板路×2
+# 字符：g 草 · m 旧石板 · p 旧土路 · v 菜畦 · s 沙土路(新) · l 石板路(新)
 const GRASS_TILES := [Vector2i(0, 0), Vector2i(1, 0), Vector2i(2, 0), Vector2i(3, 0), Vector2i(4, 0), Vector2i(5, 0)]
 const STONE_TILES := [Vector2i(6, 0), Vector2i(7, 0)]
 const DIRT_TILES := [Vector2i(0, 1), Vector2i(1, 1)]
 const FIELD_TILES := [Vector2i(2, 1), Vector2i(3, 1)]
+# 新增（参考 AI 村落参考图）：浅米黄泥土路 / 浅灰大石板路
+const SAND_TILES := [Vector2i(0, 2), Vector2i(1, 2)]
+const SLAB_TILES := [Vector2i(2, 2), Vector2i(3, 2)]
+# 带小草的草地：复用普通草地底色，叠加像素小草丛（稀疏/茂密两变体，位于 row1 空位）
+const TUFT_TILES := [Vector2i(4, 1), Vector2i(5, 1)]
 
 
 func _build_ground() -> void:
@@ -595,7 +790,7 @@ func _build_ground() -> void:
 	var src := TileSetAtlasSource.new()
 	src.texture = load("res://assets/tiles_ground.png")
 	src.texture_region_size = Vector2i(TW, TH)
-	for t in GRASS_TILES + STONE_TILES + DIRT_TILES + FIELD_TILES:
+	for t in GRASS_TILES + STONE_TILES + DIRT_TILES + FIELD_TILES + SAND_TILES + SLAB_TILES + TUFT_TILES:
 		src.create_tile(t)
 	ts.add_source(src, 0)
 
@@ -625,6 +820,15 @@ func _fill_ground_tiles() -> void:
 					atlas = _pick_tile(DIRT_TILES, x, y, 5)
 				"v":
 					atlas = _pick_tile(FIELD_TILES, x, y, 9)
+				"s":
+					# 新增：沙土路（浅米黄泥土路）
+					atlas = _pick_tile(SAND_TILES, x, y, 13)
+				"l":
+					# 新增：石板路（浅灰大石板）
+					atlas = _pick_tile(SLAB_TILES, x, y, 17)
+				"w":
+					# 新增：带小草的草地
+					atlas = _pick_tile(TUFT_TILES, x, y, 21)
 				_:
 					# 草地（含树 t / 石 r 的格子：树下仍是草皮）
 					atlas = _pick_tile(GRASS_TILES, x, y, 7)
@@ -637,8 +841,11 @@ func _draw_ground(ci: CanvasItem) -> void:
 
 
 ## 台地侧面（地图悬浮感）
+const PLATEAU_DEEP := 86.0   # 台地土层侧面深度（取景与绘制共用）
+
+
 func _draw_plateau(ci: CanvasItem) -> void:
-	var deep := 86.0
+	var deep := PLATEAU_DEEP
 	# 边界取地图菱形的真实角点：西角西顶点 / 南角南底尖(+HH 才与瓦片外轮廓重合) / 东角东顶点
 	var a := Vector2(iso_x(0, MAPH - 1) - HW, iso_y(0, MAPH - 1))
 	var b := Vector2(iso_x(MAPW - 1, MAPH - 1), iso_y(MAPW - 1, MAPH - 1) + HH)
@@ -671,6 +878,15 @@ func _tile_color(ch: String, x: int, y: int) -> Color:
 			return Color(0.545 + n, 0.445 + n, 0.310 + n)
 		"v":
 			return Color(0.345 + n, 0.255 + n, 0.180 + n)
+		"s":
+			# 沙土路：浅米黄（对应图集 #d8bf92）
+			return Color(0.847 + n, 0.749 + n, 0.573 + n)
+		"l":
+			# 石板路：浅灰（对应图集 #b0aca0）
+			return Color(0.690 + n, 0.675 + n, 0.627 + n)
+		"w":
+			# 带小草的草地：底色同普通草，略提亮一点表草叶（程序化回退路径用）
+			return Color(0.400 + n, 0.530 + n, 0.300 + n)
 		_:
 			return Color(0.360 + n, 0.490 + n, 0.275 + n)
 
@@ -746,6 +962,10 @@ func _build_entities() -> void:
 
 	# 独立物件：底边对齐基准线，按锚点格（footprint 最南格）做深度排序
 	for p in PROPS:
+		# 已加载 layout 时，只实例化布局里出现过的名字。
+		# 这样在编辑器里删掉的物件（名字从 layout 消失）不会因为内置表里还有模板而复活。
+		if layout_props_active and not layout_prop_names.has(str(p.get("name", ""))):
+			continue
 		# 合体预制体模式下，已并入其它物件的部件（如民居屋顶）不再单独实例化
 		if use_prefabs and p.get("merged", false):
 			continue
@@ -806,15 +1026,15 @@ func _ellipse(c: Vector2, rx: float, ry: float) -> PackedVector2Array:
 
 # ---------------- 角色 ----------------
 func _build_player() -> void:
-	frames = [_make_tex(FRAME_A), _make_tex(FRAME_B)]
+	frames = [_make_tex(FRAME_A), _make_tex(FRAME_B), _make_tex(FRAME_C), _make_tex(FRAME_D)]
 	player = Node2D.new()
 	player.name = "Player"
 	player.position = tile_center(px, py)
 	player_sprite = Sprite2D.new()
 	player_sprite.texture = frames[0]
 	player_sprite.centered = false
-	var w: float = 12.0 * SPRITE_SCALE
-	var h: float = 18.0 * SPRITE_SCALE
+	var w: float = 20.0 * SPRITE_SCALE
+	var h: float = 25.0 * SPRITE_SCALE
 	player_sprite.scale = Vector2(SPRITE_SCALE, SPRITE_SCALE)
 	player_sprite.position = Vector2(-w * 0.5, -h)
 	player.add_child(player_sprite)
@@ -859,6 +1079,63 @@ func _build_camera() -> void:
 	cam.position_smoothing_speed = 9.0
 	add_child(cam)
 	cam.make_current()
+	cam.zoom = Vector2(CAM_ZOOM, CAM_ZOOM)
+	if overview:
+		_fit_overview()
+	elif player != null:
+		cam.position = player.position
+
+
+## 全景：把整张地图（= 你搭出来的范围）铺满窗口并居中。
+## 启动默认就是这个视角，所以"游戏一打开看到的"就是你编辑器里搭的那块场景。
+## 全景：把"你实际搭出来的那块地图"整块框进窗口并居中——和编辑器里看到的一模一样。
+## 外接框直接取地表图层真正铺过的格子（不是 MAPW/MAPH），所以导出多大就是多大。
+func _fit_overview() -> void:
+	var rect := _ground_world_rect()
+	var vp := Vector2(get_viewport_rect().size)
+	var z: float = minf(vp.x / maxf(rect.size.x, 1.0), vp.y / maxf(rect.size.y, 1.0)) * 0.96
+	if z <= 0.0:
+		z = 1.0
+	cam.zoom = Vector2(z, z)
+	cam.position_smoothing_enabled = false
+	cam.position = rect.position + rect.size * 0.5
+
+
+## 地表（含台地土层侧面）在世界坐标里的外接框。
+## 取 TileMapLayer 的 used_rect：四个角格换算成等距坐标，再各向外扩半格。
+func _ground_world_rect() -> Rect2:
+	var x0 := 0
+	var y0 := 0
+	var x1: int = maxi(MAPW - 1, 0)
+	var y1: int = maxi(MAPH - 1, 0)
+	if ground_layer != null:
+		var used := ground_layer.get_used_rect()
+		if used.size.x > 0 and used.size.y > 0:
+			x0 = used.position.x
+			y0 = used.position.y
+			x1 = used.position.x + used.size.x - 1
+			y1 = used.position.y + used.size.y - 1
+	var p0 := Vector2(iso_x(x0, y0), iso_y(x0, y0))
+	var p1 := Vector2(iso_x(x1, y1), iso_y(x1, y1))
+	var p2 := Vector2(iso_x(x0, y1), iso_y(x0, y1))
+	var p3 := Vector2(iso_x(x1, y0), iso_y(x1, y0))
+	var minx := minf(minf(p0.x, p1.x), minf(p2.x, p3.x)) - HW
+	var maxx := maxf(maxf(p0.x, p1.x), maxf(p2.x, p3.x)) + HW
+	var miny := minf(minf(p0.y, p1.y), minf(p2.y, p3.y)) - HH
+	var maxy := maxf(maxf(p0.y, p1.y), maxf(p2.y, p3.y)) + HH
+	# 台地土层侧面从南缘往下挂 PLATEAU_DEEP，算进来才不会被切掉
+	maxy += PLATEAU_DEEP
+	return Rect2(minx, miny, maxx - minx, maxy - miny)
+
+
+## 切回跟随视角（一走动/点击寻路就自动切）
+func _leave_overview() -> void:
+	if not overview:
+		return
+	overview = false
+	# 全景把 zoom 拉到 0.3~0.6，回来必须复原成原始 1:1，否则一直是"拉远的小图"
+	cam.zoom = Vector2(CAM_ZOOM, CAM_ZOOM)
+	cam.position_smoothing_enabled = true
 	cam.position = player.position
 
 
@@ -867,7 +1144,7 @@ func _build_hud() -> void:
 	cl.layer = 10
 	add_child(cl)
 	hud = Label.new()
-	hud.text = "WASD / ↑↓←→ 移动    左键点地寻路    B 行囊    F 拾取    走到房屋与树木背后会自动半透明"
+	hud.text = "WASD / ↑↓←→ 移动    左键点地寻路    B 行囊    F 拾取    Tab 全景/跟随    F11 全屏    走到房屋与树木背后会自动半透明"
 	hud.position = Vector2(6, 2)
 	hud.add_theme_font_size_override("font_size", 9)
 	hud.add_theme_color_override("font_color", Color("f2e6c8"))
@@ -928,8 +1205,29 @@ func _unhandled_input(event: InputEvent) -> void:
 				path.clear()
 				get_viewport().set_input_as_handled()
 			return
+		# F11：全屏 / 窗口来回切（Tab 是全景，不要混）
+		if event.keycode == KEY_F11:
+			_toggle_fullscreen()
+			get_viewport().set_input_as_handled()
+			return
+		# Tab：全景（整张地图）与跟随视角切换
+		if event.keycode == KEY_TAB:
+			overview = not overview
+			if overview:
+				_fit_overview()
+			else:
+				cam.zoom = Vector2(CAM_ZOOM, CAM_ZOOM)
+				cam.position_smoothing_enabled = true
+				cam.position = player.position
+			get_viewport().set_input_as_handled()
+			return
 		if event.keycode == KEY_ESCAPE and inv_ui != null and inv_ui.is_open():
 			inv_ui.set_open(false)
+			get_viewport().set_input_as_handled()
+			return
+		# 全屏时 Esc 回到窗口模式
+		if event.keycode == KEY_ESCAPE and _is_fullscreen():
+			DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED)
 			get_viewport().set_input_as_handled()
 			return
 		# F：拾取当前交互目标
@@ -940,8 +1238,31 @@ func _unhandled_input(event: InputEvent) -> void:
 	if inv_ui != null and inv_ui.is_open():
 		return
 	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+		_leave_overview()
 		var t := screen_to_tile(get_global_mouse_position())
 		path = _find_path(Vector2i(px, py), t)
+
+
+func _is_fullscreen() -> bool:
+	var m := DisplayServer.window_get_mode()
+	return m == DisplayServer.WINDOW_MODE_FULLSCREEN or m == DisplayServer.WINDOW_MODE_EXCLUSIVE_FULLSCREEN
+
+
+## F11：全屏 / 窗口切换。
+## 拉伸用的是 project.godot 里的 stretch/mode=canvas_items + aspect=expand，
+## 全屏后画面按整数倍放大铺满屏幕，不会出现左右黑边（视野会多露一点地图）。
+func _toggle_fullscreen() -> void:
+	if _is_fullscreen():
+		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED)
+	else:
+		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN)
+	# 等一帧让窗口尺寸真正生效，再校正全景缩放
+	await get_tree().process_frame
+	await get_tree().process_frame
+	if overview:
+		_fit_overview()
+	elif cam != null and player != null:
+		cam.position = player.position
 
 
 func _find_path(from: Vector2i, to: Vector2i) -> Array:
@@ -997,7 +1318,7 @@ func _process(delta: float) -> void:
 			player_sprite.texture = frames[0]
 		else:
 			_update_player_pos(mt)
-			player_sprite.texture = frames[1] if int(mt * 4.0) % 2 == 1 else frames[0]
+			player_sprite.texture = frames[2 + int(mt * 4.0) % 2]
 	else:
 		# 行囊打开时冻结移动输入（正在走的那一步会走完，不会卡在半格）
 		if inv_ui != null and inv_ui.is_open():
@@ -1006,6 +1327,7 @@ func _process(delta: float) -> void:
 			var d := _dir_from_keys()
 			if d != Vector2i.ZERO:
 				path.clear()
+				_leave_overview()
 				_try_step(d)
 			elif not path.is_empty():
 				var nxt: Vector2i = path.pop_front()
@@ -1013,7 +1335,11 @@ func _process(delta: float) -> void:
 	_update_occlusion()
 	_update_interact()
 	_update_name_labels()
-	cam.position = player.position
+	# 全景模式下相机由 _fit_overview() 决定，这里不能再拉回角色（否则永远看不到整块地图）
+	if overview:
+		_fit_overview()
+	elif cam != null:
+		cam.position = player.position
 
 
 ## 交互目标：距角色最近、在触发距离内的 interact 物件；切换时更新泛光与提示显隐
@@ -1231,9 +1557,8 @@ func _capture() -> void:
 	# --shot=full：拉远相机俯瞰整张地图（验证物件落位用）；默认跟角色视角
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("--shot=full"):
-			cam.zoom = Vector2(0.42, 0.42)
-			cam.position_smoothing_enabled = false
-			cam.position = Vector2(0, (MAPW + MAPH) * HH * 0.5)
+			overview = true
+			_fit_overview()
 	await get_tree().create_timer(1.2).timeout
 	await RenderingServer.frame_post_draw
 	var img := get_viewport().get_texture().get_image()

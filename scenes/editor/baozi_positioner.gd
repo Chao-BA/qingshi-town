@@ -20,8 +20,8 @@ extends Node2D
 
 const HW := 32.0
 const HH := 16.0
-const MAPW := 16
-const MAPH := 16
+const MAPW := 48
+const MAPH := 48
 const MOX := 8.0   # 包子锚点（贴图 16×14 的中心）
 const MOY := 7.0
 

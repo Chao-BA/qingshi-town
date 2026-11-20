@@ -1,12 +1,13 @@
 // 生成 2:1 等距菱形地面瓦片图集（纯 Node，无第三方依赖）
 // 用法：node tools/gen_tileset.js [out.png]
-// 图集：8 列 × 2 行，每格 64×32（对应游戏 TW=64, TH=32）
-//   row0: 草地×6, 石板×2
-//   row1: 土路×2, 菜畦×2
+// 图集：8 列 × 3 行，每格 64×32（对应游戏 TW=64, TH=32）
+//   row0: 草地×6, 石板(旧)×2
+//   row1: 土路(旧)×2, 菜畦×2
+//   row2: 沙土路×2, 石板路×2   ← 参考豆包 AI 村落图（浅米黄沙路 + 浅灰大石板路）
 const fs = require('fs');
 const zlib = require('zlib');
 
-const TW = 64, TH = 32, COLS = 8, ROWS = 2;
+const TW = 64, TH = 32, COLS = 8, ROWS = 3;
 const W = TW * COLS, H = TH * ROWS;
 const buf = Buffer.alloc(W * H * 4, 0);
 
@@ -73,6 +74,24 @@ function rng(seed) {
   };
 }
 
+// 稳定哈希到 0~1：用来做"每块瓦片固定多少个圆点"这种需要可复现的决定。
+// 不能直接用 rng(seed) 的第一个值——xorshift 在种子很小时前几个输出都接近 0
+// （11/22/33 的首值分别是 0.02/0.04/0.06），会让所有变体都判成"不放圆点"。
+function hash01(n) {
+  n = (n ^ 0x9e3779b9) >>> 0;
+  n = Math.imul(n, 0x85ebca6b) >>> 0;
+  n = (n ^ (n >>> 13)) >>> 0;
+  n = Math.imul(n, 0xc2b2ae35) >>> 0;
+  n = (n ^ (n >>> 16)) >>> 0;
+  return n / 4294967296;
+}
+
+// 两色线性插值（t 会先夹到 0~1）
+function mix(a, b, t) {
+  const k = Math.max(0, Math.min(1, t));
+  return [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k];
+}
+
 // 在某个瓦片坐标内判断是否落在 2:1 菱形内
 function inDiamond(lx, ly) {
   const dx = lx + 0.5 - TW / 2;
@@ -103,28 +122,77 @@ function blotch(cx, cy, lx, ly, color) {
 }
 
 // ---------- 各类瓦片 ----------
-const GRASS = hex('5b7d46');
-const GRASS_TUFT = hex('4a6b36');
+// 草地配色与画法参考用户给的截图（Mushreb 那套）：亮黄绿**平涂**，
+// 不做密集噪点，也不要整块瓦片各自为政的色斑（那会在铺开时露出菱形网格），
+// 只靠零星的深绿小草丛制造细节。之前的 16 个 2×2 硬块噪点就是"干巴巴/脏"的来源。
+const GRASS   = hex('689050');   // 主色（取自参考图 #689050）
+const GRASS_L = hex('739a58');   // 受光（给小草叶尖用）
+const GRASS_D = hex('5f8547');   // 背光
 
-function grassTile(cx, cy, seed, withTufts) {
-  fillTile(cx, cy, GRASS);
-  const r = rng(seed);
-  for (let i = 0; i < 16; i++) {
-    const lx = Math.floor(r() * TW), ly = Math.floor(r() * TH);
-    const k = r() < 0.5 ? 0.10 : -0.10;
-    blotch(cx, cy, lx, ly, shade(GRASS, k));
-  }
-  if (withTufts) {
-    for (let i = 0; i < 3; i++) {
-      const lx = 12 + Math.floor(r() * 40), ly = 8 + Math.floor(r() * 16);
-      plotTile(cx, cy, lx, ly, GRASS_TUFT);
-      plotTile(cx, cy, lx, ly + 1, GRASS_TUFT);
-      plotTile(cx, cy, lx + 1, ly + 1, GRASS_TUFT);
+// 圆点：比草地主色略深的**圆形**小点（草团背光面/苔点），尺寸 4/5px 两档、极稀疏摆放。
+// 为什么是圆点而不是块：在 64×32 的等距格里，方形/条状色块会读成"硬块噪点"（旧版被嫌弃的观感），
+// 圆点无论多小都读作"一撮草"，这是最不容易做脏的形状。
+// 只留两档颜色（深半度 / 深一度），都要贴近底色，远看只是"地面不是死平的"。
+const PALE_DOTS = [hex('5f8f42'), hex('547f39')];
+
+// 像素圆掩码。最小只到 4px：3px 无论怎么写都是「＋」字形（放大看是十字，不是圆点）。
+// 4px / 5px 两档，4px 占多数——需求是"调小"，所以把原来的 6px 大块去掉了。
+const DOT_SHAPES = [
+  ['.xx.',
+   'xxxx',
+   'xxxx',
+   '.xx.'],
+  ['.xxx.',
+   'xxxxx',
+   'xxxxx',
+   'xxxxx',
+   '.xxx.'],
+];
+function plotDot(cx, cy, ax, ay, shape, c) {
+  const w = shape[0].length, h = shape.length;
+  const ox = ax - (w >> 1), oy = ay - (h >> 1);
+  for (let y = 0; y < h; y++)
+    for (let x = 0; x < w; x++)
+      if (shape[y][x] === 'x') plotTile(cx, cy, ox + x, oy + y, c);
+}
+
+// 稀疏摆点：每格 0~2 个，彼此至少隔 10px，直径 4/5px（4 占多数）
+function scatterPale(cx, cy, r, count) {
+  const placed = [];
+  let guard = 0;
+  while (placed.length < count && guard++ < 400) {
+    const ax = 6 + Math.floor(r() * (TW - 12));
+    const ay = 8 + Math.floor(r() * (TH - 16));
+    // 圆心连同外圈（±3px）都要在菱形内，否则铺开后会看到被裁掉的"半截点"
+    if (!inDiamond(ax, ay) || !inDiamond(ax - 3, ay) || !inDiamond(ax + 3, ay) ||
+        !inDiamond(ax, ay - 3) || !inDiamond(ax, ay + 3)) continue;
+    let tooClose = false;
+    for (let i = 0; i < placed.length; i++) {
+      const dx = ax - placed[i][0], dy = (ay - placed[i][1]) * 2;
+      if (dx * dx + dy * dy < 100) { tooClose = true; break; }
     }
+    if (tooClose) continue;
+    const q = r();
+    const shape = DOT_SHAPES[q < 0.72 ? 0 : 1];
+    const c = PALE_DOTS[r() < 0.62 ? 0 : 1];
+    plotDot(cx, cy, ax, ay, shape, c);
+    placed.push([ax, ay]);
   }
 }
 
+function grassTile(cx, cy, seed) {
+  // 平涂底色：同一张图里 6 个变体的底色完全一致，
+  // 所以任意拼接都不会出现色差/菱形边界，这也是参考图"干净"的来源。
+  fillTile(cx, cy, GRASS);
+  // 极稀疏的深色圆点：0/1/2 个由 seed 哈希决定（6 个变体里 2 个不放、3 个放 1 个、1 个放 2 个），
+  // 铺开后就有"有的格子有点、有的完全没有"的自然分布，而不是每格都长一样。
+  const q = hash01(seed * 31 + 7);
+  const n = q < 0.28 ? 0 : (q < 0.96 ? 1 : 2);
+  if (n > 0) scatterPale(cx, cy, rng(seed * 31 + 7), n);
+}
+
 const STONE = hex('8b8b82');
+
 function stoneTile(cx, cy, seed) {
   fillTile(cx, cy, STONE);
   const r = rng(seed);
@@ -175,19 +243,206 @@ function fieldTile(cx, cy, seed) {
   }
 }
 
+// ---------- 新瓦片（参考豆包 AI 村落图） ----------
+// 沙土路：浅米黄沙土，深浅土斑 + 少量草绿碎点（路边草籽飘落的观感）
+const SAND = hex('d8bf92');
+const SAND_DARK = hex('c2a878');
+const SAND_GRASS = hex('7c9a4e');
+function sandTile(cx, cy, seed) {
+  fillTile(cx, cy, SAND);
+  const r = rng(seed);
+  for (let i = 0; i < 18; i++) {
+    const lx = Math.floor(r() * TW), ly = Math.floor(r() * TH);
+    blotch(cx, cy, lx, ly, shade(SAND, r() < 0.5 ? 0.07 : -0.09));
+  }
+  // 踩踏出的浅色横带（沿 2:1 方向，很淡）
+  for (let t = 6; t < 58; t++) {
+    const lx = t, ly = Math.round(TH / 2 + (t - 32) / 5);
+    plotTile(cx, cy, lx, ly, shade(SAND, 0.06));
+    plotTile(cx, cy, lx, ly + 1, shade(SAND, 0.06));
+  }
+  // 草绿碎点：靠近菱形上下尖角（= 路两侧的草）更密
+  for (let i = 0; i < 10; i++) {
+    const lx = 4 + Math.floor(r() * (TW - 8));
+    const edge = r() < 0.5 ? 2 + Math.floor(r() * 5) : TH - 7 + Math.floor(r() * 5);
+    const ly = Math.min(TH - 2, Math.max(1, edge + Math.floor((r() - 0.5) * 3)));
+    plotTile(cx, cy, lx, ly, shade(SAND_GRASS, r() * 0.2 - 0.1));
+    if (r() < 0.6) plotTile(cx, cy, lx + 1, ly, shade(SAND_GRASS, r() * 0.2 - 0.1));
+  }
+  // 深色沙砾
+  for (let i = 0; i < 6; i++) {
+    const lx = Math.floor(r() * TW), ly = Math.floor(r() * TH);
+    plotTile(cx, cy, lx, ly, SAND_DARK);
+  }
+}
+
+// 碎石板路（参考用户截图）：灰白不规则鹅卵石块嵌在深色泥缝里，
+// 石块带顶部高光/底部阴影，缝隙间偶有草绿碎点。相邻瓦片同风格拼成整条路。
+const COBBLE_GROUT = hex('6e6353');   // 石块间泥缝（暖深灰褐）
+const COBBLE_STONE = hex('b3afa2');   // 石块基色（浅暖灰）
+const COBBLE_HILITE = hex('d6d2c4');  // 受光顶缘
+const COBBLE_SHADE = hex('8a857a');   // 背光底缘
+const COBBLE_GRASS = hex('7c9a4e');
+function cobbleTile(cx, cy, seed) {
+  // 1) 整格填泥缝底
+  fillTile(cx, cy, COBBLE_GROUT);
+  const r = rng(seed);
+  // 2) 石块：3 列 × 2 行抖动网格 + 中央补 1 块，每块是带极坐标扰动的 2:1 椭圆
+  //    （贴合等距透视）。石块允许轻微重叠挤压，缝隙保持在 2~3px，接近参考图密铺感。
+  //    极坐标扰动 R(θ)=a·(1+A1·sin(3θ+φ1)+A2·sin(5θ+φ2)) → 不规则鹅卵石轮廓
+  const stones = [];
+  for (let row = 0; row < 2; row++) {
+    for (let col = 0; col < 3; col++) {
+      stones.push({
+        ox: 11 + col * 21 + (r() - 0.5) * 9,
+        oy: 8 + row * 16 + (r() - 0.5) * 7,
+        a: 10.5 + r() * 2,
+        p1: r() * Math.PI * 2, p2: r() * Math.PI * 2,
+        amp1: 0.16 + r() * 0.14, amp2: 0.07 + r() * 0.09,
+        tone: (r() - 0.5) * 0.18,
+      });
+    }
+  }
+  stones.push({  // 中央补块：填住网格交点的缝
+    ox: 32 + (r() - 0.5) * 8, oy: 16 + (r() - 0.5) * 5,
+    a: 7 + r() * 1.5,
+    p1: r() * Math.PI * 2, p2: r() * Math.PI * 2,
+    amp1: 0.16 + r() * 0.14, amp2: 0.07 + r() * 0.09,
+    tone: (r() - 0.5) * 0.18,
+  });
+  // 记录每个像素属于哪块石头（-1 缝/透明，其余为石头下标），供边缘光影判定
+  const mask = new Int16Array(TW * TH).fill(-1);
+  const inside = (s, x, y) => {
+    const dx = x - s.ox, dy = (y - s.oy) * 2;   // 2:1 压扁空间里判圆
+    const d = Math.sqrt(dx * dx + dy * dy);
+    if (d < 0.01) return true;
+    const th = Math.atan2(dy, dx);
+    return d <= s.a * (1 + s.amp1 * Math.sin(3 * th + s.p1) + s.amp2 * Math.sin(5 * th + s.p2));
+  };
+  for (let si = 0; si < stones.length; si++) {
+    const s = stones[si];
+    const face = shade(COBBLE_STONE, s.tone);
+    for (let y = Math.max(0, Math.floor(s.oy - s.a * 0.85)); y <= Math.min(TH - 1, Math.ceil(s.oy + s.a * 0.85)); y++)
+      for (let x = Math.max(0, Math.floor(s.ox - s.a * 1.7)); x <= Math.min(TW - 1, Math.ceil(s.ox + s.a * 1.7)); x++)
+        if (inDiamond(x, y) && inside(s, x, y)) {
+          plotTile(cx, cy, x, y, face);
+          mask[y * TW + x] = si;
+        }
+  }
+  // 3) 石块光影：上邻是缝 → 受光提亮；下邻是缝 → 背光压暗（石头厚度感）
+  for (let y = 0; y < TH; y++)
+    for (let x = 0; x < TW; x++) {
+      const m = mask[y * TW + x];
+      if (m < 0) continue;
+      const face = shade(COBBLE_STONE, stones[m].tone);
+      if (y > 0 && mask[(y - 1) * TW + x] !== m)
+        plotTile(cx, cy, x, y, shade(face, 0.28));
+      else if (y < TH - 1 && mask[(y + 1) * TW + x] !== m)
+        plotTile(cx, cy, x, y, shade(face, -0.26));
+    }
+  // 4) 泥缝里的草绿碎点（路边草籽，参考图缝隙间的绿）
+  for (let i = 0; i < 8; i++) {
+    const lx = Math.floor(r() * TW), ly = Math.floor(r() * TH);
+    if (mask[ly * TW + lx] < 0 && inDiamond(lx, ly))
+      plotTile(cx, cy, lx, ly, shade(COBBLE_GRASS, r() * 0.2 - 0.1));
+  }
+}
+
+// ---------- 带小草的草地（独立瓦片，供画笔选用） ----------
+// 底色是纯色平涂（与普通草地完全一致），上面叠**俯视小草丛**：
+// 参考图里一丛约 7~11px 宽、3~4px 高，深绿打底、叶尖只亮一档，远看是地表上的一小撮暗斑。
+const TUFT_ROOT  = hex('3a5f24');   // 簇心（最深）
+const TUFT_MID   = hex('4d7730');   // 叶片主体
+const TUFT_LIGHT = hex('6a9445');   // 少量叶尖
+const TUFT_FLOWER = hex('b9c78e');  // 野花（只给专用瓦片，基础草地不放）
+// 用字符模板画小草丛：'.'=空 'd'=簇心 'm'=主体 'l'=叶尖
+// 每丛 7~9px 宽、4px 高，底行贴在 (bx, by) 上；随机水平翻转增加变化。
+const TUFT_SHAPES = [
+  [ // V 形小丛
+    '.l...l.',
+    '.m.m.m.',
+    'm..d..m',
+    '..ddd..',
+  ],
+  [ // 竖丛：中间偏右一片高叶
+    '..l....',
+    '.lm....',
+    '.mdm.mm',
+    '..ddd..',
+  ],
+  [ // 矮撮：贴地一小团
+    '.......',
+    '...l...',
+    '..mdm..',
+    '.mdddm.',
+  ],
+  [ // 横散：被踩过、向两侧摊开
+    '.....m.',
+    '..l....',
+    '.mm..mm',
+    'd..d..d',
+  ],
+];
+
+function drawTuft(cx, cy, bx, by, r) {
+  const shape = TUFT_SHAPES[Math.floor(r() * TUFT_SHAPES.length)];
+  const flip = r() < 0.5;
+  const sw = shape[0].length;
+  const sh = shape.length;
+  for (let row = 0; row < sh; row++) {
+    const line = shape[row];
+    for (let col = 0; col < sw; col++) {
+      const ch = line[flip ? sw - 1 - col : col];
+      if (ch === '.' || ch === undefined) continue;
+      const c = ch === 'd' ? TUFT_ROOT : ch === 'l' ? TUFT_LIGHT : TUFT_MID;
+      plotTile(cx, cy, bx + col, by - (sh - 1 - row), c);
+    }
+  }
+}
+
+function grassTuftTile(cx, cy, seed, count, flowers = 0) {
+  grassTile(cx, cy, seed);   // 底色与普通草地完全一致，拼接无接缝
+  const r = rng(seed * 7 + 13);
+  let placed = 0, guard = 0;
+  while (placed < count && guard++ < 400) {
+    const lx = 10 + Math.floor(r() * (TW - 22));
+    const ly = 11 + Math.floor(r() * (TH - 20));
+    // 整丛的外接框（9px 宽 × 3px 高）都要在菱形内，否则会被瓦片边界削平
+    if (!inDiamond(lx, ly) || !inDiamond(lx + 9, ly) ||
+        !inDiamond(lx, ly - 3) || !inDiamond(lx + 9, ly - 3)) continue;
+    drawTuft(cx, cy, lx, ly, r);
+    placed++;
+  }
+  // 野花只给"专用点缀瓦片"用；基础草地撒白点会像下雪，比原来更脏。
+  for (let i = 0; i < flowers; i++) {
+    const lx = 14 + Math.floor(r() * (TW - 28));
+    const ly = 12 + Math.floor(r() * (TH - 22));
+    plotTile(cx, cy, lx, ly, TUFT_FLOWER);
+  }
+}
+
 // ---------- 排布 ----------
-grassTile(0, 0, 11, false);
-grassTile(1, 0, 22, true);
-grassTile(2, 0, 33, false);
-grassTile(3, 0, 44, true);
-grassTile(4, 0, 55, false);
-grassTile(5, 0, 66, true);
+// row0 六个草地变体：0/1/0/1/2/1 簇草，平均每格约 0.8 簇，接近参考图的稀疏度
+grassTuftTile(0, 0, 11, 0);
+grassTuftTile(1, 0, 22, 1);
+grassTuftTile(2, 0, 33, 1);
+grassTuftTile(3, 0, 44, 1);
+grassTuftTile(4, 0, 55, 2);
+grassTuftTile(5, 0, 66, 2);
 stoneTile(6, 0, 77);
 stoneTile(7, 0, 88);
 dirtTile(0, 1, 99);
 dirtTile(1, 1, 111);
 fieldTile(2, 1, 122);
 fieldTile(3, 1, 133);
+// row1 空位：带小草的草地 ×2（稀疏 / 茂密，供画笔选用）
+grassTuftTile(4, 1, 311, 4, 2);
+grassTuftTile(5, 1, 322, 7, 3);
+// row2：新增沙土路 ×2、石板路 ×2（参考豆包 AI 村落图）
+sandTile(0, 2, 211);
+sandTile(1, 2, 222);
+cobbleTile(2, 2, 233);
+cobbleTile(3, 2, 244);
 
 const out = process.argv[2] || 'assets/tiles_ground.png';
 fs.writeFileSync(out, encodePNG(W, H, buf));
@@ -201,5 +456,8 @@ console.log(JSON.stringify({
     stone: [[6, 0], [7, 0]],
     dirt: [[0, 1], [1, 1]],
     field: [[2, 1], [3, 1]],
+    tuft: [[4, 1], [5, 1]],
+    sand: [[0, 2], [1, 2]],
+    slab: [[2, 2], [3, 2]],
   },
 }));

@@ -1,6 +1,6 @@
-[gd_resource type="TileSet" format=3]
+[gd_resource type="TileSet" format=3 uid="uid://bixhqym6rywlc"]
 
-[ext_resource type="Texture2D" path="res://assets/tiles_ground.png" id="1_qmpr8"]
+[ext_resource type="Texture2D" uid="uid://c1y3l4e31an1v" path="res://assets/tiles_ground.png" id="1_qmpr8"]
 
 [sub_resource type="TileSetAtlasSource" id="TileSetAtlasSource_7b8ni"]
 texture = ExtResource("1_qmpr8")
@@ -30,9 +30,17 @@ texture_region_size = Vector2i(64, 32)
 3:1/0 = 0
 3:1/0/metadata/brush_name = "菜畦2"
 4:1/0 = 0
+4:1/0/metadata/brush_name = "小草1"
 5:1/0 = 0
-6:1/0 = 0
-7:1/0 = 0
+5:1/0/metadata/brush_name = "小草2"
+0:2/0 = 0
+0:2/0/metadata/brush_name = "沙土路1"
+1:2/0 = 0
+1:2/0/metadata/brush_name = "沙土路2"
+2:2/0 = 0
+2:2/0/metadata/brush_name = "石板路1"
+3:2/0 = 0
+3:2/0/metadata/brush_name = "石板路2"
 
 [resource]
 tile_shape = 1

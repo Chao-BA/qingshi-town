@@ -75,7 +75,16 @@ func setup(d: Dictionary, anchor: Vector2i) -> void:
 	#   数据驱动模式：直接叠加 xOff/yOff
 	#   预制体模式：偏移已烘进场景精灵，只叠加关卡布局带来的增量 layoutDX/layoutDY
 	if not from_prefab:
-		sprite.position += Vector2(float(d.get("xOff", 0.0)), float(d.get("yOff", 0.0)))
+		if d.has("sprite_x"):
+			# 布局快照优先：编辑器里精灵长什么样，这里就长什么样（像素级一致）。
+			# sx/sy 已包含节点内偏移 + 关卡微调，xOff 是节点相对格心的横向残差。
+			sprite.position = Vector2(float(d["sprite_x"]), float(d["sprite_y"]))
+			if d.has("sprite_msx"):
+				sprite.scale = Vector2(float(d["sprite_msx"]), float(d["sprite_msy"]))
+			disp_w = float(sprite.texture.get_width()) * absf(sprite.scale.x)
+			disp_h = float(sprite.texture.get_height()) * absf(sprite.scale.y)
+		else:
+			sprite.position += Vector2(float(d.get("xOff", 0.0)), float(d.get("yOff", 0.0)))
 	else:
 		var ldx := float(d.get("layoutDX", 0.0))
 		var ldy := float(d.get("layoutDY", 0.0))
