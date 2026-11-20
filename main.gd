@@ -14,7 +14,7 @@ const STEP := 0.20          # 每走一格耗时（秒）
 
 # 主角贴图：武侠修仙免费包第 5 号角色（384×832 = 6 列 × 13 行，单帧 64×64）
 # 只用 0 基的第 7/8/9 行（素材说明里的第 8/9/10 行）= 正面 / 侧面 / 背面的 6 帧行走循环；
-# 侧面那一行画的是「朝右」，向左走靠 flip_h 镜像。
+# 侧面那一行画的是「朝左」（马尾甩向右、脸与脚尖朝左），向右走才靠 flip_h 镜像。
 const PLAYER_SHEET := "res://assets/player_wuxia05.png"
 const PLAYER_FRAME := 64                              # 单帧边长（px）
 const PLAYER_ROWS := {"down": 7, "left": 8, "up": 9}  # 0 基行号
@@ -188,7 +188,7 @@ var player: Node2D
 var player_sprite: Sprite2D
 var player_frames := {}       # {"down"/"left"/"up": [AtlasTexture ×6]}，来自 64×64 动作表
 var player_facing := "down"   # 当前朝向；等距 8 向只落三套：正面 / 侧面（左右靠 flip）/ 背面
-var player_flip := false      # 侧面向右走时要镜像（素材侧面画的是朝右）
+var player_flip := false      # 侧面向右走时要镜像（素材侧面画的是朝左）
 var cam: Camera2D
 var overview := false     # false=启动即跟随角色（1:1 原始视角，就是改之前的手感）；Tab 可切全景
 var show_footprints := false   # 调试：是否画物件的红色占格框（游戏里默认关闭）
@@ -1123,10 +1123,12 @@ func _set_player_frame(idx: int) -> void:
 ## y 轴当上下、x 轴当左右」来分配：W(0,-1) 看到背面、S(0,1) 看到正面、
 ## D(1,0) 看到右侧、A(-1,0) 看到左侧。斜向不会出现（键盘和点地寻路都只走四向），
 ## 万一出现就按分量大的那根轴取。
+## 注意：侧面那一行素材本身是「朝左」的（f0 放大 10 倍看：脸/鼻尖/前脚尖朝左，马尾甩向右），
+## 所以镜像条件是 d.x > 0（向右走才翻），写反就会变成「面朝右、往左倒退」。
 func _face_from_step(d: Vector2i) -> void:
 	if absi(d.x) > absi(d.y):
-		player_facing = "left"          # 侧面那一行（素材画的是朝右）
-		player_flip = d.x < 0           # 向左走才镜像
+		player_facing = "left"          # 侧面那一行（素材画的是朝左）
+		player_flip = d.x > 0           # 向右走才镜像
 	elif d.y < 0:
 		player_facing = "up"
 		player_flip = false

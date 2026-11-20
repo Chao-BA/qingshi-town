@@ -90,7 +90,7 @@ git diff --stat assets/layout_v2.json
 | `scenes/editor/baozi_positioner.tscn` + `.gd` | 早期单物件定位工具（`@tool`）：拖包子打印等效参数。已被 level_editor 覆盖，保留备用 |
 | `assets/ground_tileset.tres` | 真实 TileSet 资源（等距 DIAMOND_DOWN，图集 `tiles_ground.png` 8×3=512×96，20 个 tile、16 个有 brush_name），供 level_editor 画笔刷地 |
 | `assets/tiles_ground.png` + `tools/gen_tileset.js` | 程序化生成的地表图集（纯 Node，无依赖，8×3=512×96）。**三档配色**写在脚本顶部 `PALETTES` 里，`--palette=A\|base\|B` 切换，默认 A。地表永远不用 AI 生图（菱形必须像素级对齐） |
-| `assets/player_wuxia05.png` | **主角贴图**（武侠修仙免费包第 5 号角色，384×832 = 6 列 × 13 行，单帧 64×64）。只用 0 基第 7/8/9 行 = 正面/侧面/背面 的 6 帧行走循环；侧面那一行画的是**朝右**，向左走靠 `flip_h` |
+| `assets/player_wuxia05.png` | **主角贴图**（武侠修仙免费包第 5 号角色，384×832 = 6 列 × 13 行，单帧 64×64）。只用 0 基第 7/8/9 行 = 正面/侧面/背面 的 6 帧行走循环；侧面那一行画的是**朝左**，向右走才靠 `flip_h` |
 | `assets/tb_house_6x4.png` | 工坊民居贴图（460×561，**无台基/无台阶**，落地 6×4 米 = 占 6×4 格）。`mox/moy=(246,368.49)` 是占地矩形南顶点（那点没有像素，位于两根廊柱之间） |
 | `tools/_compose_house.js` | 离线合成：把房屋按「锚点格南顶点 = mox/moy」贴到真实地表瓦片上并画出 footprint 轮廓，用来独立验证「精灵/占格/地表」三者对齐（不依赖编辑器场景状态） |
 | `tools/_check_sprites.js` | 落点体检：`mox/moy` 必须正好落在贴图**最底部不透明像素**上（±2px）。`node tools/_check_sprites.js` 全量跑，也可 `node tools/_check_sprites.js a.png mox moy` 单查 |
@@ -131,7 +131,7 @@ git diff --stat assets/layout_v2.json
   - **工坊加的这两个参数要登记白名单**：`cli/lib/spec.js` 的 `PARAM_SPEC`（`plinth` 布尔、`porchDepth` 0.3~3）。不登记时 CLI 直接报「未知建筑参数」，注意这个文件在工坊目录，不在本工程。
   - **调试工具**：`tools/_shot_editor.gd` 把搭图场景按真实节点位置渲成 png（`--scene= --out=`，可与游戏 `--shot` 做同数据双视角对比；`--zoom= --center=gx,gy` 可锁定与游戏相同的相机参数）；`tools/_regen_layout.gd --scene=…` 不进编辑器直接重跑一次导出（**可用来证明"编辑器场景 == layout"**：重导后 `diff` 为空即完全一致）；`tools/_dump_ground.gd --scene=…` 把地表逐格还原成字符行，和 layout 的 `rows` 逐行比对；`tools/_dump_editor.gd` + `main.gd --dump-props` + `tools/_check_align.js` 做坐标对账（见上条，目标 `fails=0`）。
 - 深度 = `gx+gy`；物件 footprint 从锚点 (x,y) 向西北展开（占位格 `x-fw+1..x`）
-- **主角（2026-11-20 换成动作表）**：`assets/player_wuxia05.png`，6 列 × 13 行、单帧 64×64，只用 R7/R8/R9 = 正面/侧面/背面。四向映射按**格坐标**给：`W(0,-1)`=背面、`S(0,1)`=正面、`D(1,0)`=右侧、`A(-1,0)`=左侧（素材侧面画的是朝右，向左靠 `flip_h`）。**锚点 `(32,63)`**：`player_sprite.position = (-32*2, -63*2)`、`scale=2`（帧里小人约 24×38px，×2 后 76px ≈ 旧程序化小人的 25px×3）。**一格 = 一轮 6 帧**（`int(mt*6)`），脚落地正好对上格子、不会滑步；站立时固定第 0 帧。表里有几行只有 3 帧（R4/R6）或语义混杂（R0~R3、R5、R10~R12），**别拿来当动画**。
+- **主角（2026-11-20 换成动作表）**：`assets/player_wuxia05.png`，6 列 × 13 行、单帧 64×64，只用 R7/R8/R9 = 正面/侧面/背面。四向映射按**格坐标**给：`W(0,-1)`=背面、`S(0,1)`=正面、`D(1,0)`=右侧、`A(-1,0)`=左侧（素材侧面**朝左**，向右走靠 `flip_h`；⚠️ 曾经写反成 `d.x < 0` 才翻，表现为"按左键时面朝右往后倒着走"，判据是 f0 放大 10 倍看马尾甩向右、鼻尖与前脚尖朝左）。**锚点 `(32,63)`**：`player_sprite.position = (-32*2, -63*2)`、`scale=2`（帧里小人约 24×38px，×2 后 76px ≈ 旧程序化小人的 25px×3）。**一格 = 一轮 6 帧**（`int(mt*6)`），脚落地正好对上格子、不会滑步；站立时固定第 0 帧。表里有几行只有 3 帧（R4/R6）或语义混杂（R0~R3、R5、R10~R12），**别拿来当动画**。
 - 素材映射：显示尺寸由 `msx/msy` 缩放，`mox/moy` 是**素材图内锚点像素坐标**
   → `sprite.position = (-mox*msx, HH - moy*msy)`（动态模式）
 - 逐像素对齐时，把物件投影回"墙空间"（`X_wall = X_screen - OFFX` 等）再逐列比 `gap`
