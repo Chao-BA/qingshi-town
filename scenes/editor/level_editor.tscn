@@ -135,8 +135,8 @@ metadata/proto_fw = 6
 metadata/proto_fh = 4
 
 [node name="Sprite" type="Sprite2D" parent="Props/工坊民居" unique_id=1900000002]
-position = Vector2(-265.2, -378.07)
+position = Vector2(-246, -352.49)
 texture = ExtResource("11_tbh")
 centered = false
-metadata/base_offset = Vector2(-265.2, -378.07)
-metadata/tip_offset = Vector2(265.2, 378.07)
+metadata/base_offset = Vector2(-246, -352.49)
+metadata/tip_offset = Vector2(246, 368.49)

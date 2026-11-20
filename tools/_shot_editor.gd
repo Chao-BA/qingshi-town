@@ -79,6 +79,8 @@ func _run() -> void:
 		if target is Node2D:
 			grid.set("_sel_node", target)
 			grid.queue_redraw()
+			var cells: Array = grid.call("footprint_cells", target)
+			print("[ED] cells=", cells.size(), " first=", cells[0] if cells.size() > 0 else "?", " last=", cells[cells.size() - 1] if cells.size() > 0 else "?")
 			print("[ED] select=", sel, " anchor=", (target as Node2D).position)
 
 	# 打印每个物件的世界坐标，便于和游戏侧数值直接对

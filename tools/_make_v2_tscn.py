@@ -24,12 +24,15 @@ def atlas(ch, gx, gy):
     if ch == 'm': return (6 + (gx % 2), 0)
     return (0, 0)
 
+HX, HY = 19, 8  # 工坊民居锚点格（footprint 最南格）
+
+
 def ground(gx, gy):
-    # 房前院子（工坊房 footprint = gx 11..16, gy 5..7，锚点 (16,7)）
-    if 12 <= gx <= 17 and 8 <= gy <= 9:
+    # 房前院子（按工坊房锚点 HX,HY 相对铺：footprint = gx HX-5..HX, gy HY-3..HY）
+    if HX - 4 <= gx <= HX + 1 and HY <= gy <= HY + 1:
         return 'l'
     # 院门到主街的连接
-    if 14 <= gx <= 15 and gy == 10:
+    if HX - 2 <= gx <= HX - 1 and gy == HY + 2:
         return 'l'
     # 主街：东西向两格宽（规整青石板，碎石板只留给院子）
     if 3 <= gx <= 23 and gy in (11, 12):
@@ -83,11 +86,11 @@ def node(name, gx, gy, proto, fw, fh, sprite_props, pos=None):
 
 node.uid = 2100000001
 
-HOUSE = ('position = Vector2(-265.2, -378.07)\n'
+HOUSE = ('position = Vector2(-246, -352.49)\n'
          'texture = ExtResource("11_tbh")\n'
          'centered = false\n'
-         'metadata/base_offset = Vector2(-265.2, -378.07)\n'
-         'metadata/tip_offset = Vector2(265.2, 378.07)\n')
+         'metadata/base_offset = Vector2(-246, -352.49)\n'
+         'metadata/tip_offset = Vector2(246, 368.49)\n')
 TREE = ('position = Vector2(43.000008, -152.00002)\n'
         'scale = Vector2(0.65, 0.65)\n'
         'texture = ExtResource("6_cw8ns")\n'
@@ -121,7 +124,7 @@ def stand(gx, gy, dx=95.975, dy=-12.25):
     cx, cy = cell(gx, gy)
     return (round(cx - dx, 3), round(cy - dy, 3))
 
-props += node('工坊民居', 16, 8, '工坊民居', 6, 4, HOUSE)
+props += node('工坊民居', 19, 8, '工坊民居', 6, 4, HOUSE)
 props += node('古树', 8, 9, '古树', 1, 1, TREE, stand(8, 9))
 props += node('古树2', 20, 4, '古树', 1, 1, TREE, stand(20, 4))
 props += node('古树3', 21, 10, '古树', 1, 1, TREE, stand(21, 10))

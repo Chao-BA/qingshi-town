@@ -6,6 +6,9 @@ extends SceneTree
 const SCENE := "res://scenes/editor/level_editor_v2.tscn"
 const W := 26
 const H := 20
+# 工坊民居的锚点格（footprint 最南格）。房前院子按它相对铺，房子挪了院子跟着走。
+const HX := 19
+const HY := 8
 
 
 func _initialize() -> void:
@@ -14,9 +17,9 @@ func _initialize() -> void:
 
 ## 与 tools/_make_v2_tscn.py 的 ground() 保持一致
 func _char_at(gx: int, gy: int) -> String:
-	if gx >= 12 and gx <= 17 and gy >= 8 and gy <= 9:
+	if gx >= HX - 4 and gx <= HX + 1 and gy >= HY and gy <= HY + 1:
 		return "l"
-	if gx >= 14 and gx <= 15 and gy == 10:
+	if gx >= HX - 2 and gx <= HX - 1 and gy == HY + 2:
 		return "l"
 	if gx >= 3 and gx <= 23 and (gy == 11 or gy == 12):
 		return "m"

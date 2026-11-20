@@ -113,17 +113,18 @@ var PROPS := [
 		"label": "包子", "prompt": "按 F 拾取", "glow": true,
 		"labelScale": 0.6, "labelLift": -10.0,
 		"interact": "pickup", "item": "baozi"},
-	# 工坊民居（Topdown 建筑工坊 v1.2 出图，台基 6.48×4.63 米 → 占 6×4 格）
+	# 工坊民居（Topdown 建筑工坊 v1.2 出图，落地 6×4 米 → 占 6×4 格）
 	#   出图口径：正交 / 俯角 30° / yaw 45° / ppm 45.25 / 关抗锯齿 / 透明底
 	#   这套参数下 1 米 = 1 格（菱形水平分量 32px），所以 width/depth 填几米就是几格
-	#   ★ 2026-11-20 改：工坊原本的廊柱站在台基外沿 1.15 米处（porch5 的 d/2+1.15），
-	#     台基没垫到柱脚，游戏里柱子就"长在草地上一格外的位置"。给 foundation 加了
-	#     「前檐额外外扩 front」参数，出图时 front=1.15、每边外扩 0.24：
-	#     台基 = 6.48×4.63 米，廊柱落在石台面上，占格随之从 6×3 变成 6×4。
-	#   锚点 (mox,moy)=(265.2,394.07) 是台基菱形南顶点，由 --godot-prefab 的
-	#   CollisionPolygon2D 读出：(11.2,98.07) + origin(254,296)
+	#   ★ 2026-11-20 二次改：2D 里人物不该"走上台阶"，台基和踏跺都去掉了。
+	#     工坊加参数 plinth=0（墙直接落地、base=0）与 porchDepth（廊深，米）。
+	#     取 porchDepth=0.85：廊前沿 = d/2 + 0.85 + 0.15 = 2.5 = 正好落在外墙 1.5 外
+	#     第 1 格的南边上，占地正好 6×4 米整数，不需要向上取整。
+	#   锚点 (mox,moy)=(246,368.49) 是占地矩形南顶点，由 --godot-prefab 的
+	#   CollisionPolygon2D 读出：(16,87.99) + origin(230,280.5)
+	#   ⚠️ 这点上没有像素（两根廊柱之间是空的），别再拿"最底部像素"去校准
 	{"name": "工坊民居", "src": "res://assets/tb_house_6x4.png", "x": 18, "y": 15,
-		"msx": 1.0, "msy": 1.0, "mox": 265.2, "moy": 394.07,
+		"msx": 1.0, "msy": 1.0, "mox": 246.0, "moy": 368.49,
 		"fw": 6, "fh": 4, "block": true, "solid": true,
 		"hole": true, "fade": true, "fadeAlpha": 0.3},
 ]

@@ -124,13 +124,23 @@ func _owner_prop(node: Node) -> Node2D:
 
 
 ## 物件当前锚点格 + footprint 覆盖的格子（锚点为最南格，向北/西扩展 fw×fh）。
+## ⚠️ 格号必须和导出用同一个函数（level_editor._prop_anchor）：
+##    多格物件的落点是「南顶点」= 格心 + HH，直接拿它当格心算会整体偏 (1,1)，
+##    青色高亮就比真实占格往南错开一格。single/yOff 的差别同理。
 func footprint_cells(node: Node2D) -> Array[Vector2i]:
 	var out: Array[Vector2i] = []
 	if node == null:
 		return out
-	var p: Vector2 = _effective_anchor(node)
-	var gx := int(round((p.x / HW + p.y / HH) / 2.0))
-	var gy := int(round((p.y / HH - p.x / HW) / 2.0))
+	var host := get_parent()
+	var cell_v: Vector2i
+	if host != null and host.has_method("_prop_anchor"):
+		cell_v = host.call("_prop_anchor", node)
+	else:
+		var p: Vector2 = _effective_anchor(node)
+		cell_v = Vector2i(int(round((p.x / HW + p.y / HH) / 2.0)),
+			int(round((p.y / HH - p.x / HW) / 2.0)))
+	var gx := cell_v.x
+	var gy := cell_v.y
 	var fw := int(node.get_meta("proto_fw", 1))
 	var fh := int(node.get_meta("proto_fh", 1))
 	for yy in fh:

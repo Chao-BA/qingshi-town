@@ -1,7 +1,7 @@
 # 青石镇 · 项目交接单
 
 > 给"新会话里的自己"看的一页纸。读完这份 + `git log --oneline -15`，就能接手。
-> 最后更新：2026-11-20 15:10
+> 最后更新：2026-11-20 15:25
 
 ## 0. 一句话现状
 
@@ -66,12 +66,13 @@ node tools/gen_tileset.js assets/tiles_ground.png --palette=A
 | `scenes/editor/baozi_positioner.tscn` + `.gd` | 早期单物件定位工具（`@tool`）：拖包子打印等效参数。已被 level_editor 覆盖，保留备用 |
 | `assets/ground_tileset.tres` | 真实 TileSet 资源（等距 DIAMOND_DOWN，图集 `tiles_ground.png` 8×3=512×96，20 个 tile、16 个有 brush_name），供 level_editor 画笔刷地 |
 | `assets/tiles_ground.png` + `tools/gen_tileset.js` | 程序化生成的地表图集（纯 Node，无依赖，8×3=512×96）。**三档配色**写在脚本顶部 `PALETTES` 里，`--palette=A\|base\|B` 切换，默认 A。地表永远不用 AI 生图（菱形必须像素级对齐） |
-| `assets/tb_house_6x4.png` | 工坊民居贴图（508×592，占 6×4 格）。台基前檐已垫到廊柱脚下，`mox/moy=(265.2,394.07)` |
+| `assets/tb_house_6x4.png` | 工坊民居贴图（460×561，**无台基/无台阶**，落地 6×4 米 = 占 6×4 格）。`mox/moy=(246,368.49)` 是占地矩形南顶点（那点没有像素，位于两根廊柱之间） |
+| `tools/_compose_house.js` | 离线合成：把房屋按「锚点格南顶点 = mox/moy」贴到真实地表瓦片上并画出 footprint 轮廓，用来独立验证「精灵/占格/地表」三者对齐（不依赖编辑器场景状态） |
 | `tools/_check_sprites.js` | 落点体检：`mox/moy` 必须正好落在贴图**最底部不透明像素**上（±2px）。`node tools/_check_sprites.js` 全量跑，也可 `node tools/_check_sprites.js a.png mox moy` 单查 |
 | `assets/layout.json` | **旧地图**（47×36，含老茅草民居）。关卡布局（rows 地表字符 + props 物件 x/y/xOff/yOff/sx/sy/msx/msy/ndy + spawn）。main.gd 启动默认加载；不存在则走内置数据 |
 | `scenes/editor/level_editor_v2.tscn` + `assets/layout_v2.json` | **新地图**（26×20，只用工坊体系建筑）。同一个 `level_editor.gd`，区别只是根节点 `[布局文件]` 指向 `layout_v2.json` |
 | `tools/_make_v2_tscn.py` | 从 v1 场景生成 v2 场景骨架（不留地表二进制，只摆点位） |
-| `tools/_build_v2.gd` | 给 v2 铺地表（`set_cell`）→ `PackedScene.pack` 存回 tscn → 调 `do_export` 出 `layout_v2.json`。**地表二进制必须由引擎编码，不要手拼** |
+| `tools/_build_v2.gd` | 给 v2 铺地表（`set_cell`）→ `PackedScene.pack` 存回 tscn → 调 `do_export` 出 `layout_v2.json`。**地表二进制必须由引擎编码，不要手拼**。顶部 `HX/HY` 是工坊民居锚点格，房前院子按它相对铺（房子挪了改这两个数再跑） |
 | `assets/` | 素材；`raw/` 是 AI 原图，`manifest.json` 是导出文档 |
 | `tools/` | 28 个 Node/GDScript 工具：生成、测量、修复、比对、截图裁剪 |
 
@@ -93,10 +94,10 @@ node tools/gen_tileset.js assets/tiles_ground.png --palette=A
   - **坐标对账工具（每次改完导出必跑）**：`node tools/_check_align.js` —— 拉 `tools/_dump_editor.gd`（编辑器侧，已带归一化平移）与 `main.gd --dump-props`（游戏侧）两份 JSON，按「名字@格」配对逐项比精灵世界坐标与缩放，容差 0.6px，输出 `fails=N`。目标恒为 **fails=0**；任何物件在游戏里"看起来偏了"先用它定位是数据错还是渲染错。
   - **空壳物件自愈（仅限"节点还在、精灵丢了"）**：编辑器场景里若某物件只剩一个 Node2D、没有 `Sprite` 子节点，它在编辑器里不可见、导出时被 `Sprite == null` 跳过 → 游戏退回 `PROPS` 默认格。`_repair_props()` 在打开场景和导出前按原型参数补回精灵（节点位置不动）。**注意它不会凭空创建节点**，所以"彻底删掉一个物件"是安全的，不会被自愈复活；反过来说，别为了让某个物件显示而手动往 `.tscn` 里加节点（2026-11-20 曾这样把用户已删的池塘加回去，导致它复活一次）。
   - **外部建筑工坊（Topdown 建筑工坊 v1.2）对接参数**：出图用 **正交 + 俯角 30° + yaw 45° + ppm 45.25 + 关抗锯齿 + 透明底 + 尺寸 auto**。这套参数下 `sin30°=0.5`，进深压缩后与本地 `HW=32/HH=16`（2:1）的菱形完全同构，且**1 米 = 1 格**。导出的 PNG 直接用，`mox/moy` 不用量图：`--godot-prefab` 产出的 `.tscn` 里 `CollisionPolygon2D` 是台基投影四边形、`prefabStats.origin` 是地基中心在画布上的位置，**「南顶点」（数组里 y 最大的那个点）+ origin 即 mox/moy**。
-  - **台基尺寸公式（2026-11-20 改过工坊源码）**：`foundation(S,w,d,h,ex,front)` 现在有两个可选参数：`ex` = 每边外扩米数（默认 0.12）、`front` = 前檐额外外扩米数（默认 0）。房屋主路径按 `ex=0.24`、有廊时 `front=1.15` 调用 → **台基 = (w+0.48) × (d+0.48+廊)**。
-	为什么要改：工坊的廊柱 `porch5` 站在 `d/2+1.15`（柱脚半宽 0.15），而台基原来只到 `d/2+0.12`——柱子整根落在台基外一格多的草地上，游戏里就是"柱子长在草地中间"。现在台基垫到柱脚外沿，廊下的地面变成石台面（月台），占格随之 +1 行（6×3 → 6×4）。改动文件：`js/geometry.js`（foundation / setFootprint 支持 footprint 偏移）、`js/godot.js`（碰撞多边形跟着偏移），原文件留在同目录 `*.bak`。
-	示范：`assets/tb_house_6x4.png`（508×592，台基 6.48×4.63 米 = 355.5×177.7px，南顶点 (265.2,394.07)），`PROPS`/编辑器模板里的「工坊民居」即按此接入，`msx=1.0` 保持原始像素。
-  - **占格取整口径**：台基比整数格略大是对的（留余量，不然四处露草缝）。`tb_house_6x4` 台基 6.48×4.63 对 6×4 格 → 前/后各多 0.24~0.3 格（≈8~10px），视觉上就是台基比格子宽出一条石边，**这是想要的**，不要再"对齐"回去。
+  - **台基是可选件（2026-11-20 二次改）**：2D 里人物不该"走上台阶"，所以本项目的房屋一律 **`plinth=0`**——工坊不再调用 `foundation()`（台基 + 踏跺整体不生成），`base` 从 0.36 改为 0，墙体直接落地。`foundation(S,w,d,h,ex,front)` 的两个外扩参数仍保留（给 3D 口径用），但这里不用了。
+  - **廊深 `porchDepth` 是对齐整格的关键**：廊柱站在 `z = d/2 + porchDepth`，柱脚半宽 0.15 → 房屋落地深度 = `d + porchDepth + 0.15`。`d` 被 `clampf(p.depth,3,10)` 夹到最小 3，所以取 **`porchDepth=0.85`** → 落地 6×4 米，正好整数格，**不需要向上取整到 7×5**。
+  - **无台基时的占格**：`plinth=0` 分支自己 `setFootprint(w, d+porchDepth+0.15, 0, (porchDepth+0.15)/2)`，`mox/moy` 仍按 `CollisionPolygon2D` 南顶点 + `prefabStats.origin` 读，不靠量图。当前 (246,368.49) = (16,87.99)+(230,280.5)。
+  - **工坊加的这两个参数要登记白名单**：`cli/lib/spec.js` 的 `PARAM_SPEC`（`plinth` 布尔、`porchDepth` 0.3~3）。不登记时 CLI 直接报「未知建筑参数」，注意这个文件在工坊目录，不在本工程。
   - **调试工具**：`tools/_shot_editor.gd` 把 `level_editor.tscn` 按真实节点位置渲成 `render/editor_view.png`（和游戏 `--shot` 做同数据双视角对比）；`tools/_regen_layout.gd` 不进编辑器直接重跑一次导出；`tools/_dump_editor.gd` + `main.gd --dump-props` + `tools/_check_align.js` 做坐标对账（见上条，目标 `fails=0`）。
 - 深度 = `gx+gy`；物件 footprint 从锚点 (x,y) 向西北展开（占位格 `x-fw+1..x`）
 - 素材映射：显示尺寸由 `msx/msy` 缩放，`mox/moy` 是**素材图内锚点像素坐标**
@@ -180,6 +181,7 @@ node tools/gen_tileset.js assets/tiles_ground.png --palette=A
 - **换一张精灵图 = mox/moy 全链路重算**：`mox/moy` 是"图里哪个像素是落点"，图边了就得重读。要同步 4 处：① `main.gd` PROPS 的 `mox/moy/fw/fh/src`；② `level_editor.gd` 原型表同一行；③ 场景里 `Props/xxx` 节点的 `proto_fw/proto_fh` 与 `position`、`Sprite.position`、`base_offset/tip_offset`（不变式：`Sprite.position = (-mox, -(moy-16))`，`node.position` = 落点格南角）；④ 重新导 `layout.json`（`sx/sy` 是精灵局部位置快照，会跟着变）。漏一处就表现为"编辑器和游戏差一格"
 - **`.tscn` 里 `ext_resource` 的 `uid=` 要跟着换**：贴图改名后只改 `path` 不改 `uid`，Godot 会按旧 uid 找到旧文件（或报缺失）。换图时把 `uid="uid://..."` 整个删掉，让它按 path 重新解析
 - `--layout=res://assets/xxx.json` 以前会被拼成 `res://res://...` 然后**静默退回内置数据**（看起来"地图没变"）。已修（`_load_layout` 会剥掉多余前缀），但写参数时仍建议用 `--layout=assets/xxx.json`
+- **编辑器青色占用格 ≠ 导出占格（少减一个 HH）**：`iso_grid_overlay.footprint_cells()` 原来直接拿落点当格心算 `gx/gy`，而多格物件的落点是「格心 + HH」（南顶点），结果高亮整体偏 **(1,1) 格**（屏幕上 32px 偏南），看着像"占格算错了"，导出其实是准的。已改成直接调 `level_editor._prop_anchor()`——**高亮和导出必须同一个函数**。以后再看到青色错位，先打印 `[ED] cells=` 对比 layout 里的 x/y。
 - **工坊 `--godot-prefab` 会顺手把贴图改写成「裁掉透明边」的版本**（`prefabStats.crop`，例：508×592 → 404×344），而 `mox/moy` 是按**完整画布**算的。把这张裁过的图当正式贴图用，精灵整体就偏 `(裁掉左边, 裁掉上边)`，例：房子偏 (49,57) px —— 编辑器里青色占用格整块跑到房子右下角的草地上，看着像"格子没修"，其实是图被裁了。正确做法：出正式贴图只给 `-o`，**不要加 `--godot-prefab`**；要读碰撞多边形就把预制体导到临时路径（`_chk.tscn` + `_chk.png`）读完即删。兜底：`node tools/_check_sprites.js`
 
 ## 9. 待办 / 未决
