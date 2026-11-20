@@ -59,6 +59,28 @@ func _run() -> void:
 	cam.position = (mn + mx) * 0.5
 	cam.position_smoothing_enabled = false
 
+	# --zoom=N：固定缩放（看细节用）；--center=gx,gy：把镜头对准某格
+	var zarg := _arg("zoom", "")
+	if zarg != "":
+		var zz := float(zarg)
+		cam.zoom = Vector2(zz, zz)
+	var carg := _arg("center", "")
+	if carg != "":
+		var parts := carg.split(",")
+		if parts.size() == 2:
+			var gx := float(parts[0])
+			var gy := float(parts[1])
+			cam.position = Vector2((gx - gy) * 32.0, (gx + gy) * 16.0)
+
+	# --select=名字：把该物件设为"选中"，让 GridOverlay 画出占用格青色高亮
+	var sel := _arg("select", "")
+	if sel != "" and grid != null and props != null:
+		var target := props.get_node_or_null(NodePath(sel))
+		if target is Node2D:
+			grid.set("_sel_node", target)
+			grid.queue_redraw()
+			print("[ED] select=", sel, " anchor=", (target as Node2D).position)
+
 	# 打印每个物件的世界坐标，便于和游戏侧数值直接对
 	var lines: Array[String] = []
 	if props != null:
