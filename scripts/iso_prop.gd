@@ -16,6 +16,7 @@ var data: Dictionary = {}
 var sprite: Sprite2D              # 主精灵（决定包围盒基准、数据驱动模式的唯一精灵）
 var sprites: Array[Sprite2D] = [] # 全部精灵：预制体可含多个（如民居 = 墙体 + 屋顶）
 var cells: Array[Vector2i] = []   # footprint 占用的格（世界网格坐标）
+var open_set := {}                # 可站人的格（廊下/门洞）：不挡路，也不参与遮挡判定
 var disp_w: float = 0.0           # 显示宽度（逻辑像素）
 var disp_h: float = 0.0           # 显示高度（按贴图比例）
 var sort_depth: float = 0.0       # 底部接地点 y（深度排序基准）
@@ -44,11 +45,19 @@ func setup(d: Dictionary, anchor: Vector2i) -> void:
 	var tex: Texture2D = d["tex"]
 
 	# footprint 展开：锚点格 (anchor) 是最南格，向西北扩 fw×fh
+	#   openCells 是相对坐标 (i,j)：i 从西北角往东、j 往南；命中的格子记进 open_set，
+	#   后面两条判定（能不能挡路、算不算遮挡）都要跳过它们
 	var fw := int(d.get("fw", 1))
 	var fh := int(d.get("fh", 1))
+	var open_rel := {}
+	for c in d.get("openCells", []):
+		open_rel[Vector2i(int(c[0]), int(c[1]))] = true
 	for yy in fh:
 		for xx in fw:
-			cells.append(Vector2i(anchor.x - fw + 1 + xx, anchor.y - fh + 1 + yy))
+			var cell := Vector2i(anchor.x - fw + 1 + xx, anchor.y - fh + 1 + yy)
+			cells.append(cell)
+			if open_rel.has(Vector2i(xx, yy)):
+				open_set[cell] = true
 
 	var multi := fw * fh > 1
 
@@ -201,6 +210,8 @@ func is_blocking_view(p_foot: Vector2) -> bool:
 	#   深度跨度只有 2 格，用 1.0 才能在贴背站立时触发
 	var gap := float(data.get("fadeGap", 1.5))
 	for cell in cells:
+		if open_set.has(cell):
+			continue        # 廊下这类能站人的格：不算"挡在角色前面"
 		var sx := float(cell.x - cell.y) * HW
 		if body.x < sx - HW or body.x > sx + HW:
 			continue
@@ -357,6 +368,8 @@ func player_layer(p_foot: Vector2) -> int:
 	var maxd := -1e9
 	var covered := false
 	for cell in cells:
+		if open_set.has(cell):
+			continue        # 站进廊子时这人是在房子"前面"，不能被廊下格判成后面
 		var sx := float(cell.x - cell.y) * HW
 		if cr.end.x < sx - HW or cr.position.x > sx + HW:
 			continue

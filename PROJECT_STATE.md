@@ -91,7 +91,7 @@ git diff --stat assets/layout_v2.json
 | `assets/ground_tileset.tres` | 真实 TileSet 资源（等距 DIAMOND_DOWN，图集 `tiles_ground.png` 8×3=512×96，20 个 tile、16 个有 brush_name），供 level_editor 画笔刷地 |
 | `assets/tiles_ground.png` + `tools/gen_tileset.js` | 程序化生成的地表图集（纯 Node，无依赖，8×3=512×96）。**三档配色**写在脚本顶部 `PALETTES` 里，`--palette=A\|base\|B` 切换，默认 A。地表永远不用 AI 生图（菱形必须像素级对齐） |
 | `assets/player_wuxia05.png` | **主角贴图**（武侠修仙免费包第 5 号角色，384×832 = 6 列 × 13 行，单帧 64×64）。只用 0 基第 7/8/9 行 = 正面/侧面/背面 的 6 帧行走循环；侧面那一行画的是**朝左**，向右走才靠 `flip_h` |
-| `assets/tb_house_6x4.png` | 工坊民居贴图（460×561，**无台基/无台阶**，落地 6×4 米 = 占 6×4 格）。`mox/moy=(246,368.49)` 是占地矩形南顶点（那点没有像素，位于两根廊柱之间） |
+| `assets/tb_house_6x4.png` | 工坊民居贴图（460×561，**无台基/无台阶**，落地 6×4 米 = 占 6×4 格）。`mox/moy=(246,368.49)` 是占地矩形南顶点（那点没有像素，位于两根廊柱之间）。**廊下 4 格可走**：`PROPS` 里用 `openCells`（相对 footprint 西北角的 (i,j)）标出来，两端柱脚格仍挡；这 4 格同时从遮挡/层级判定里剔除，否则站进廊子会被人判成"在房子后面"而沉到墙面底下 |
 | `tools/_compose_house.js` | 离线合成：把房屋按「锚点格南顶点 = mox/moy」贴到真实地表瓦片上并画出 footprint 轮廓，用来独立验证「精灵/占格/地表」三者对齐（不依赖编辑器场景状态） |
 | `tools/_check_sprites.js` | 落点体检：`mox/moy` 必须正好落在贴图**最底部不透明像素**上（±2px）。`node tools/_check_sprites.js` 全量跑，也可 `node tools/_check_sprites.js a.png mox moy` 单查 |
 | `assets/layout.json` | **旧地图 · 已冻结（只读）**（47×36，含老茅草民居）。关卡布局（rows 地表字符 + props 物件 x/y/xOff/yOff/sx/sy/msx/msy/ndy + spawn）。`--map=v1` 加载；不存在则走内置数据。**不再修改**，只作老版本对照 |

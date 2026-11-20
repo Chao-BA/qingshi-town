@@ -133,9 +133,15 @@ var PROPS := [
 	#   锚点 (mox,moy)=(246,368.49) 是占地矩形南顶点，由 --godot-prefab 的
 	#   CollisionPolygon2D 读出：(16,87.99) + origin(230,280.5)
 	#   ⚠️ 这点上没有像素（两根廊柱之间是空的），别再拿"最底部像素"去校准
+	#   ★ openCells：廊下那 4 格不占地，人物可以走进廊子、贴到门前。
+	#     坐标是相对 footprint 西北角 (i,j)：i 从西往东 0..fw-1，j 从北往南 0..fh-1。
+	#     最南一排 j=3 就是廊子；两端 i=0 / i=5 是两根廊柱的柱脚格，继续挡。
+	#     这 4 格同时从"遮挡判定"里剔除（见 iso_prop.gd 的 open_set）：
+	#     否则站进廊子会被判成"在房子后面"，人会沉到墙面贴图底下去。
 	{"name": "工坊民居", "src": "res://assets/tb_house_6x4.png", "x": 18, "y": 15,
 		"msx": 1.0, "msy": 1.0, "mox": 246.0, "moy": 368.49,
 		"fw": 6, "fh": 4, "block": true, "solid": true,
+		"openCells": [[1, 3], [2, 3], [3, 3], [4, 3]],
 		"hole": true, "fade": true, "fadeAlpha": 0.3},
 ]
 
@@ -695,17 +701,22 @@ func _self_test() -> void:
 				if walkable(int(s["x"]) + xx, int(s["y"]) + yy):
 					print("FAIL 房屋内可走 ", int(s["x"]) + xx, ",", int(s["y"]) + yy)
 					fails += 1
-	# 2) 本局存在的物件 footprint 全部不可走（布局里没有的模板不参与，否则会误报）
+	# 2) 本局存在的物件 footprint 全部不可走；openCells（廊下这类能站人的格）反过来必须可走
 	for p in PROPS:
 		if not p.get("block", true) or not _prop_exists(p):
 			continue
 		var fw: int = p.get("fw", 1)
 		var fh: int = p.get("fh", 1)
+		var open: Dictionary = _open_cells_set(p)
 		for yy in fh:
 			for xx in fw:
 				var tx: int = int(p["x"]) - fw + 1 + xx
 				var ty: int = int(p["y"]) - fh + 1 + yy
-				if walkable(tx, ty):
+				if open.has(Vector2i(xx, yy)):
+					if not walkable(tx, ty):
+						print("FAIL openCells 应可走却挡着 ", tx, ",", ty)
+						fails += 1
+				elif walkable(tx, ty):
 					print("FAIL 物件内可走 ", tx, ",", ty)
 					fails += 1
 	# 3) 出生点可达若干目标，且路径不穿障碍
@@ -807,13 +818,25 @@ func _build_blocked() -> void:
 			continue
 		var fw: int = p.get("fw", 1)
 		var fh: int = p.get("fh", 1)
+		# openCells（footprint 相对坐标）里的格子不挡路：廊下、门洞这类"能站人"的地方
+		var open: Dictionary = _open_cells_set(p)
 		for yy in fh:
 			for xx in fw:
+				if open.has(Vector2i(xx, yy)):
+					continue
 				var ptx: int = int(p["x"]) - fw + 1 + xx
 				var pty: int = int(p["y"]) - fh + 1 + yy
 				if ptx >= 0 and pty >= 0 and ptx < MAPW and pty < MAPH:
 					blocked[pty][ptx] = true
 					blocked_src[Vector2i(ptx, pty)] = "物件" + str(p.get("name", "?"))
+
+
+## openCells → {Vector2i(i,j): true}。i 从 footprint 西北角往东、j 往南。
+func _open_cells_set(p: Dictionary) -> Dictionary:
+	var out := {}
+	for c in p.get("openCells", []):
+		out[Vector2i(int(c[0]), int(c[1]))] = true
+	return out
 
 
 func walkable(tx: int, ty: int) -> bool:
