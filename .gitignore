@@ -10,3 +10,4 @@ render/*.txt
 # Godot 为截图生成的导入元数据（自动重建）
 render/*.import
 render/*.html
+render/wuxia/
