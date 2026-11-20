@@ -209,6 +209,8 @@ var show_blocked := false      # 调试：是否把"不可走"的格子染红（
 var blocked_src := {}          # {Vector2i: String} 每格是被谁挡住的（地表字符 / 物件名）
 var show_grid := true          # 白色等距格线（--nogrid 可临时关掉，用来出对比图）
 var hud: Label
+var toast: Label                  # 屏幕中上的短提示（切全屏时告诉你"现在几倍"）
+var toast_tw: Tween               # 上一条提示的淡出动画，连按时先杀掉再重播
 var debug_grid: Node2D            # 常驻网格层（白色瓦片格线，z=-10，被房子/角色遮住）
 var footprint_grid: Node2D        # 红色占格框层（调试用，z=1000 盖在最上面）
 var inventory: Inventory
@@ -1281,13 +1283,27 @@ func _build_hud() -> void:
 	cl.layer = 10
 	add_child(cl)
 	hud = Label.new()
-	hud.text = "WASD / ↑↓←→ 移动    左键点地寻路    B 行囊    F 拾取    Tab 全景/跟随    F11 全屏    走到房屋与树木背后会自动半透明   ｜ 地图：%s %d×%d" % [map_name, MAPW, MAPH]
+	hud.text = "WASD / ↑↓←→ 移动    左键点地寻路    B 行囊    F 拾取    Tab 全景/跟随    F11 / Alt+Enter 全屏    走到房屋与树木背后会自动半透明   ｜ 地图：%s %d×%d" % [map_name, MAPW, MAPH]
 	hud.position = Vector2(6, 2)
 	hud.add_theme_font_size_override("font_size", 9)
 	hud.add_theme_color_override("font_color", Color("f2e6c8"))
 	hud.add_theme_color_override("font_outline_color", Color("181a12"))
 	hud.add_theme_constant_override("outline_size", 3)
 	cl.add_child(hud)
+
+	# 短提示：按 F11 / Alt+Enter 时在屏幕中上显示"全屏 4×"，1.2 秒后淡出
+	#   存在的意义是"按键有没有被接住"能立刻看出来——没提示 = 按键没进游戏窗口
+	toast = Label.new()
+	toast.visible = false
+	toast.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	toast.anchor_left = 0.0
+	toast.anchor_right = 1.0
+	toast.offset_top = 28
+	toast.add_theme_font_size_override("font_size", 12)
+	toast.add_theme_color_override("font_color", Color("ffe9b0"))
+	toast.add_theme_color_override("font_outline_color", Color("181a12"))
+	toast.add_theme_constant_override("outline_size", 4)
+	cl.add_child(toast)
 
 	# 地块名
 	for s in SCENES:
@@ -1342,8 +1358,9 @@ func _unhandled_input(event: InputEvent) -> void:
 				path.clear()
 				get_viewport().set_input_as_handled()
 			return
-		# F11：全屏 / 窗口来回切（Tab 是全景，不要混）
-		if event.keycode == KEY_F11:
+		# F11 / Alt+Enter：全屏 / 窗口来回切（Tab 是全景，不要混）
+		#   Alt+Enter 是给"笔记本 F 键要按 Fn"或 F11 被系统占用的机器留的后路
+		if event.keycode == KEY_F11 or (event.keycode == KEY_ENTER and event.alt_pressed):
 			_toggle_fullscreen()
 			get_viewport().set_input_as_handled()
 			return
@@ -1385,9 +1402,11 @@ func _is_fullscreen() -> bool:
 	return m == DisplayServer.WINDOW_MODE_FULLSCREEN or m == DisplayServer.WINDOW_MODE_EXCLUSIVE_FULLSCREEN
 
 
-## F11：全屏 / 窗口切换。
-## 拉伸用的是 project.godot 里的 stretch/mode=canvas_items + aspect=expand，
-## 全屏后画面按整数倍放大铺满屏幕，不会出现左右黑边（视野会多露一点地图）。
+## F11 / Alt+Enter：全屏 / 窗口切换。
+## 拉伸用的是 project.godot 里的 stretch/mode=canvas_items + scale_mode=integer + aspect=expand。
+## 关键事实：逻辑视口恒为 640×400，所以全屏**不改变构图**，只是每个美术像素放大的倍数跳一档
+## （1280×800 → 2.00×；2560×1600 → 4.00×）。aspect 恰好等于 16:10 时 expand 也不会多露地图。
+## 想"看见更多地图"用 Tab 全景；想"看清更大"用全屏；两者是不同的东西。
 func _toggle_fullscreen() -> void:
 	if _is_fullscreen():
 		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED)
@@ -1400,6 +1419,28 @@ func _toggle_fullscreen() -> void:
 		_fit_overview()
 	elif cam != null and player != null:
 		cam.position = player.position
+	# 反馈：一个像素画项目"全屏"= 整数倍放大，这里把实际倍率报出来，
+	#   免得"窗口变大了但画面没变"这种错觉分不清是按键没生效还是倍率没跳
+	var vis := get_viewport().get_visible_rect().size
+	var sc := get_viewport().get_final_transform().get_scale().x
+	var tag := "全屏" if _is_fullscreen() else "窗口"
+	print("[display] ", tag, "  放大 ", "%.2f" % sc, "×  可见区 ", int(vis.x), "×", int(vis.y))
+	_show_toast("%s · 画面放大 %.2f×（可见区 %d×%d）" % [tag, sc, int(vis.x), int(vis.y)])
+
+
+## 屏幕中上短提示，1.2 秒后淡出。连按同一个键就重播，不会叠一堆 Tween
+func _show_toast(msg: String) -> void:
+	if toast == null:
+		return
+	toast.text = msg
+	toast.visible = true
+	toast.modulate.a = 1.0
+	if toast_tw != null and toast_tw.is_valid():
+		toast_tw.kill()
+	toast_tw = create_tween()
+	toast_tw.tween_interval(1.2)
+	toast_tw.tween_property(toast, "modulate:a", 0.0, 0.45)
+	toast_tw.tween_callback(func() -> void: toast.visible = false)
 
 
 func _find_path(from: Vector2i, to: Vector2i) -> Array:
