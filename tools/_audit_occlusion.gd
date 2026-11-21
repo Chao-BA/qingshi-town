@@ -31,10 +31,12 @@ func _init() -> void:
 			for p in game.props:
 				if p.player_layer(foot) != -1:
 					continue                      # 物件在角色后面，不挡
+				var cover := _alpha_cover(p, head)
+				if cover <= 0.12:
+					continue
 				if p.occluded:
 					continue                      # 已经渐隐（会挖洞），不算 bug
-				var cover := _alpha_cover(p, head)
-				if cover > 0.12 and float(best.get("cover", 0.0)) < cover:
+				if float(best.get("cover", 0.0)) < cover:
 					best = { "prop": String(p.data.get("name", "?")), "cover": cover }
 			if not best.is_empty():
 				bad.append({ "tile": Vector2i(x, y), "prop": best["prop"], "cover": best["cover"] })

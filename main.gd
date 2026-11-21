@@ -1819,24 +1819,23 @@ func _update_occlusion() -> void:
 		if l == 1:
 			p.set_occluded(false, player.position)
 		else:
-			p.set_occluded(p.covers_char(player.position) or p.is_blocking_view(player.position),
-				player.position)
+			p.set_occluded(p.is_blocking_view(player.position)
+				or p.covers_char(player.position), player.position)
 	_update_player_layering()
 
 
-## 宽建筑深度修正：角色与实体基座屏幕重叠时按逐格深度动态调 z，
-## 避免"站在房子侧前方却被房子盖住"（y-sort 单锚点的固有缺陷）
+## 玩家不参与 z_index 调整 —— 一个 z 值表达不了"在石头前、同时在房子后"。
+##
+## 走过的弯路（别再回去）：
+##   1) 有物件判 -1 就把玩家压成 z=-1 → 沉到所有 z=0 的物件下面。
+##      站在石头跟前，只因为地图另一头有栋房子把判定拉成 -1，就被身后的石头盖住。
+##      "石头放到一边就正常"就是这个原因。
+##   2) 有物件判 +1 就把玩家抬成 z=+1 → 又浮到屋顶上面，像站在瓦片上。
+##
+## 现在：z 恒 0，排序全交给 y-sort（锚点都在脚底/最南格），
+## 视觉上被盖住就靠物件渐隐挖洞把角色露出来。两种朝向都只有一种表现，不会两头打脸。
 func _update_player_layering() -> void:
-	var z := 0
-	for p in props:
-		if not p.data.get("block", false):
-			continue
-		var l: int = p.player_layer(player.position)
-		if l == 1:
-			z = maxi(z, 1)
-		elif l == -1:
-			z = mini(z, -1)
-	player.z_index = z
+	player.z_index = 0
 
 
 func _update_player_pos(t: float) -> void:

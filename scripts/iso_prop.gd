@@ -36,6 +36,15 @@ var last_player_pos := Vector2.ZERO       # 角色世界坐标（每帧更新空
 var hole_radius := 60.0                   # 空洞半径（逻辑像素，约1.7倍角色高）
 var occluded: bool = false
 
+# 贴图 alpha 掩膜（降采样，1 = 实心像素）：判断"这块贴图到底有没有压在角色身上"。
+#   只靠包围矩形会把大量透明区算成"遮挡"：
+#   民居贴图 460×561，站在它北侧 8 格外的草地上也会落进这个矩形里，
+#   被判成"人在房子后面"→ 玩家 z_index 被压到 -1 → 沉到石头/树所有物件下面。
+#   实测就是这么个 bug：石头明明在人身后，人却被石头盖住。
+const MASK_STEP := 2              # 每 2px 采一个点，够用且省内存（民居约 230×280）
+var masks: Array = []             # 每个精灵一份 PackedByteArray（与 sprites 一一对应）
+var mask_dims: Array = []         # 每份掩膜的 (宽, 高)（掩膜格数，不是像素）
+
 # 交互泛光：可拾取物靠近时整体泛白（shader 内自带呼吸），与空洞互斥（同一 sprite.material）
 static var _glow_shader: Shader = null
 var glow_mat: ShaderMaterial = null
@@ -129,6 +138,81 @@ func setup(d: Dictionary, anchor: Vector2i) -> void:
 		body.add_child(col)
 		add_child(body)
 
+	# 实心像素掩膜：遮挡/层级判定统一用它，别再拿包围矩形当"东西在这里"
+	_build_alpha_masks()
+
+
+## 为每个精灵生成降采样 alpha 掩膜（一次性，实例化时算）
+func _build_alpha_masks() -> void:
+	masks.clear()
+	mask_dims.clear()
+	for s in sprites:
+		var img: Image = null
+		if s != null and s.texture != null:
+			img = s.texture.get_image()
+		if img == null or img.is_empty():
+			masks.append(PackedByteArray())      # 拿不到像素就退化回矩形判定
+			mask_dims.append(Vector2i.ZERO)
+			continue
+		var mw := int(ceil(float(img.get_width()) / float(MASK_STEP)))
+		var mh := int(ceil(float(img.get_height()) / float(MASK_STEP)))
+		var m := PackedByteArray()
+		m.resize(mw * mh)
+		for my in mh:
+			for mx in mw:
+				if img.get_pixel(mx * MASK_STEP, my * MASK_STEP).a > 0.35:
+					m[my * mw + mx] = 1
+		masks.append(m)
+		mask_dims.append(Vector2i(mw, mh))
+
+
+## 世界矩形里有多少比例被第 i 个精灵的"实心像素"覆盖（0..1）
+##   分母是矩形面积（按掩膜格数折算），所以角色一半身子被墙压住 ≈ 0.5
+func _covered_ratio(i: int, world_rect: Rect2) -> float:
+	if i >= masks.size() or i >= sprites.size():
+		return 0.0
+	var m: PackedByteArray = masks[i]
+	var dims: Vector2i = mask_dims[i]
+	if dims == Vector2i.ZERO or m.is_empty():
+		return 0.0
+	var s: Sprite2D = sprites[i]
+	var sx := absf(s.scale.x)
+	var sy := absf(s.scale.y)
+	if sx < 0.0001 or sy < 0.0001:
+		return 0.0
+	# 世界坐标 → 贴图像素 → 掩膜格
+	var step := float(MASK_STEP)
+	var x0 := (world_rect.position.x - s.global_position.x) / sx / step
+	var y0 := (world_rect.position.y - s.global_position.y) / sy / step
+	var x1 := (world_rect.end.x - s.global_position.x) / sx / step
+	var y1 := (world_rect.end.y - s.global_position.y) / sy / step
+	var mx0 := maxi(0, int(floor(x0)))
+	var my0 := maxi(0, int(floor(y0)))
+	var mx1 := mini(dims.x - 1, int(ceil(x1)) - 1)
+	var my1 := mini(dims.y - 1, int(ceil(y1)) - 1)
+	if mx1 < mx0 or my1 < my0:
+		return 0.0
+	var total := 0
+	var hit := 0
+	for my in range(my0, my1 + 1):
+		var row := my * dims.x
+		for mx in range(mx0, mx1 + 1):
+			total += 1
+			if m[row + mx] == 1:
+				hit += 1
+	if total == 0:
+		return 0.0
+	return float(hit) / float(total)
+
+
+## 角色矩形与这个物件实心像素的最大重叠比例（多精灵取最大，够用且不重复计面积）
+func pixel_overlap(p_foot: Vector2) -> float:
+	var cr := char_rect(p_foot)
+	var best := 0.0
+	for i in sprites.size():
+		best = maxf(best, _covered_ratio(i, cr))
+	return best
+
 
 ## 数据驱动模式：按解析映射参数新建精灵并挂到节点上
 func _build_sprite(d: Dictionary, tex: Texture2D, multi: bool) -> void:
@@ -201,18 +285,21 @@ func char_rect(p_foot: Vector2) -> Rect2:
 	return Rect2(p_foot + Vector2(-CHAR_HW, -CHAR_H), Vector2(CHAR_HW * 2.0, CHAR_H))
 
 
-## 头肩是否被这块贴图"压住"（矩形级近似，不逐像素）。
+## 头肩是否被这块贴图"压住"（按实心像素算，不含透明区）。
 ## 用于"角色明明在物件后面"时（player_layer=-1）决定要不要渐隐：
 ## 逐格列判定对**宽建筑带出檐**不够灵 —— 人站在墙角斜后一格，最深的覆盖列可能
 ## 只比他深 1 格（<fadeGap 1.5）就判成"没挡"，可墙角的像素实实在在盖住了半张脸。
 func covers_char(p_foot: Vector2, min_cover: float = 0.15) -> bool:
+	for i in sprites.size():
+		if _covered_ratio(i, _head_rect(p_foot)) >= min_cover:
+			return true
+	return false
+
+
+## 角色头肩矩形（头顶往下 40px、宽 32）：渐隐只需护住这一块，不用整个身子
+func _head_rect(p_foot: Vector2) -> Rect2:
 	var cr := char_rect(p_foot)
-	var head := Rect2(cr.position + Vector2(CHAR_HW - 16.0, 0.0), Vector2(32.0, 40.0))
-	var sr := screen_rect()
-	if not sr.intersects(head):
-		return false
-	var ic := sr.intersection(head)
-	return (ic.size.x * ic.size.y) / (head.size.x * head.size.y) >= min_cover
+	return Rect2(cr.position + Vector2(CHAR_HW - 16.0, 0.0), Vector2(32.0, 40.0))
 
 
 ## 角色是否被此物件遮挡（角色在物件背面）
@@ -221,10 +308,13 @@ func is_blocking_view(p_foot: Vector2) -> bool:
 	if not (data.get("fade", false) or data.get("hole", false)):
 		return false
 
-	# 1) 角色矩形要和贴图有交集（只压到脚也算，交给下面的列判定筛）
-	var cr := char_rect(p_foot)
-	if not screen_rect().intersects(cr):
+	# 1) 门槛只留"实心像素真的压住角色"这一条。
+	#    包围矩形含大片透明区：站在房子北侧 3 格外的草地上，头顶的屏幕位置落在
+	#    贴图矩形里、却一个实心像素都没有 —— 那就不是遮挡，不该渐隐。
+	#    （反过来，真压住了就必须渐隐：屋顶挑檐能伸到几格之外，靠"格距离"筛会漏。）
+	if pixel_overlap(p_foot) <= 0.01:
 		return false
+	var cr := char_rect(p_foot)
 
 	# 角色的等轴深度：屏幕 y / HH = gx + gy
 	var p_depth := p_foot.y / HH
@@ -393,6 +483,11 @@ func _process(delta: float) -> void:
 ##  -1 = 角色在建筑后方（应画在建筑之下）→ z_index = -1
 ##   0 = 无屏幕重叠（交给默认 y-sort）
 func player_layer(p_foot: Vector2) -> int:
+	# ★ 门控换成"实心像素重叠"：包围矩形里有大片透明区（屋顶外的天空、瓦顶挑檐外的空地），
+	#   只看矩形会让 8 格之外的房子把角色判成"在它后面"，把玩家 z_index 拉成 -1，
+	#   于是人被站在身后的石头压住 —— 这正是"石头放一边就正常"的原因。
+	if pixel_overlap(p_foot) <= 0.01:
+		return 0
 	var r := base_rect()
 	# 用角色整个可见矩形判定重叠——单点判定会漏掉"躯干点已出包围盒、但手臂仍与山墙重叠"的情况
 	var cr := char_rect(p_foot)
