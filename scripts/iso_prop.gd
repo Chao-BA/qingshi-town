@@ -10,6 +10,9 @@ extends Node2D
 
 const TH := 32.0
 const HW := 32.0
+const HOLE_LIFT := 36.0           # 渐隐"洞"的圆心相对脚点抬高多少（≈角色身体中段）
+const CHAR_HW := 20.0             # 角色可见半宽（人形约 40px）
+const CHAR_H := 74.0              # 角色可见高度（脚点在底部）
 const HH := 16.0
 
 var data: Dictionary = {}
@@ -191,15 +194,36 @@ func base_rect() -> Rect2:
 	return Rect2(global_position + sprite.position, Vector2(disp_w, disp_h))
 
 
+## 角色可见矩形（脚点在底部中点）。贴图 64×64、scale 2、人形约 40px 宽 74px 高。
+## 遮挡判定、前后层级判定**共用**这一个矩形：以前一个用单点、一个用 24×36 的旧尺寸，
+## 站在墙角/石边时就会出现"半个身子被压住但判定说没挡"。
+func char_rect(p_foot: Vector2) -> Rect2:
+	return Rect2(p_foot + Vector2(-CHAR_HW, -CHAR_H), Vector2(CHAR_HW * 2.0, CHAR_H))
+
+
+## 头肩是否被这块贴图"压住"（矩形级近似，不逐像素）。
+## 用于"角色明明在物件后面"时（player_layer=-1）决定要不要渐隐：
+## 逐格列判定对**宽建筑带出檐**不够灵 —— 人站在墙角斜后一格，最深的覆盖列可能
+## 只比他深 1 格（<fadeGap 1.5）就判成"没挡"，可墙角的像素实实在在盖住了半张脸。
+func covers_char(p_foot: Vector2, min_cover: float = 0.15) -> bool:
+	var cr := char_rect(p_foot)
+	var head := Rect2(cr.position + Vector2(CHAR_HW - 16.0, 0.0), Vector2(32.0, 40.0))
+	var sr := screen_rect()
+	if not sr.intersects(head):
+		return false
+	var ic := sr.intersection(head)
+	return (ic.size.x * ic.size.y) / (head.size.x * head.size.y) >= min_cover
+
+
 ## 角色是否被此物件遮挡（角色在物件背面）
 ## p_foot: 角色脚点（世界坐标）
 func is_blocking_view(p_foot: Vector2) -> bool:
 	if not (data.get("fade", false) or data.get("hole", false)):
 		return false
 
-	# 1) 躯干点必须落在贴图包围盒内
-	var body := p_foot + Vector2(0, -20)
-	if not screen_rect().has_point(body):
+	# 1) 角色矩形要和贴图有交集（只压到脚也算，交给下面的列判定筛）
+	var cr := char_rect(p_foot)
+	if not screen_rect().intersects(cr):
 		return false
 
 	# 角色的等轴深度：屏幕 y / HH = gx + gy
@@ -213,7 +237,9 @@ func is_blocking_view(p_foot: Vector2) -> bool:
 		if open_set.has(cell):
 			continue        # 廊下这类能站人的格：不算"挡在角色前面"
 		var sx := float(cell.x - cell.y) * HW
-		if body.x < sx - HW or body.x > sx + HW:
+		# 水平判定用"角色的宽度"而不是躯干单点：站在墙角时躯干点可能正好落在
+		# 列边界外，但半个身子还在墙里 —— 单点会判成"没挡"，人就被墙压住不动了
+		if cr.end.x < sx - HW or cr.position.x > sx + HW:
 			continue
 		if float(cell.x + cell.y) >= p_depth + gap:
 			return true
@@ -303,7 +329,13 @@ void fragment() {
 		sprite.material = glow_mat
 
 
-## 径向空洞材质：以角色为中心的一圈半透明，边缘平滑过渡到不透明
+## 径向空洞材质：以角色为中心挖一圈半透明，洞外平滑回到不透明
+##   ⚠️ 2026-11-21 修：原来梯度的终点写成了 radius_px（`mix(hole_alpha, 1.0,
+##   smoothstep(0.0, radius_px, d))`），于是"洞"其实只有一个点透明 —— 半径一半处
+##   已经 0.65 不透明、到半径就完全实心。房子够大，肉眼看它"整体淡了"还以为正常；
+##   巨石这种小物件半径只有 34px，人一站到它后面，离脚 10px 以外就恢复实心，
+##   整个人被压住。现在梯度只发生在 radius → radius+edge 这条边上，洞内恒为
+##   hole_alpha，才是真正的"挖洞"。
 func _apply_hole_material() -> void:
 	if _hole_shader == null:
 		_hole_shader = Shader.new()
@@ -317,9 +349,9 @@ uniform float strength = 0.0;
 void fragment() {
 	vec4 col = texture(TEXTURE, UV);
 	float d = distance(UV / TEXTURE_PIXEL_SIZE, hole_px);
-	float hole = 1.0 - smoothstep(radius_px, radius_px + edge_px, d);
-	float target = mix(hole_alpha, 1.0, smoothstep(0.0, radius_px, d));
-	COLOR = vec4(col.rgb, col.a * mix(1.0, target, strength * hole));
+	float k = smoothstep(radius_px, radius_px + edge_px, d);  // 0=洞内 1=洞外
+	float target = mix(hole_alpha, 1.0, k);
+	COLOR = vec4(col.rgb, col.a * mix(1.0, target, strength));
 }
 """
 	# 每个精灵一份材质：空洞中心要按各自的贴图坐标换算（墙体和屋顶画布不同）
@@ -346,9 +378,13 @@ func _process(delta: float) -> void:
 		for m in mats:
 			m.set_shader_parameter("strength", hole_strength)
 	# 空洞中心跟随角色（按各精灵自己的贴图坐标换算）
+	#   中心抬到"身体中段"而不是脚点：角色 76px 高，以脚点为圆心只能护住小腿，
+	#   头肩正好落在洞外 → 看着就是"人还在石头后面"。抬 36px 后半径 34 的洞
+	#   从头顶到脚底都盖得住。
 	for i in sprites.size():
 		var s := sprites[i]
-		mats[i].set_shader_parameter("hole_px", (last_player_pos - s.global_position) / s.scale)
+		mats[i].set_shader_parameter("hole_px",
+			(last_player_pos + Vector2(0.0, -HOLE_LIFT) - s.global_position) / s.scale)
 
 
 ## 角色与建筑（实体基座）的前后层关系（动态 z 排序用）
@@ -358,9 +394,8 @@ func _process(delta: float) -> void:
 ##   0 = 无屏幕重叠（交给默认 y-sort）
 func player_layer(p_foot: Vector2) -> int:
 	var r := base_rect()
-	# 用角色整个精灵矩形（宽24 高36，脚点在底部中点）判定重叠——
-	# 单点判定会漏掉"躯干点已出包围盒、但手臂仍与山墙重叠"的情况
-	var cr := Rect2(p_foot + Vector2(-12.0, -36.0), Vector2(24.0, 36.0))
+	# 用角色整个可见矩形判定重叠——单点判定会漏掉"躯干点已出包围盒、但手臂仍与山墙重叠"的情况
+	var cr := char_rect(p_foot)
 	if not cr.intersects(r):
 		return 0
 	# 角色等轴深度 = 屏幕 y / HH = gx + gy

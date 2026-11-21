@@ -1812,7 +1812,15 @@ func _pick_test() -> void:
 ## 每帧刷新：被建筑/树木挡住时，物件自己渐隐
 func _update_occlusion() -> void:
 	for p in props:
-		p.set_occluded(p.is_blocking_view(player.position), player.position)
+		# 角色明确站在物件"前面"（player_layer=1）时不渐隐：否则身前的房子会莫名变透明。
+		# 其余情况只要"物件像素压住头肩"就渐隐 —— 逐格深度判定对带出檐的宽建筑太严，
+		# 站在墙角斜后一格时列深度只差 1 格，会被判成没挡、人却被墙面盖住半个身子。
+		var l: int = p.player_layer(player.position)
+		if l == 1:
+			p.set_occluded(false, player.position)
+		else:
+			p.set_occluded(p.covers_char(player.position) or p.is_blocking_view(player.position),
+				player.position)
 	_update_player_layering()
 
 
