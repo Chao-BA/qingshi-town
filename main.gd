@@ -203,7 +203,8 @@ var player_frames := {}       # {"down"/"left"/"up": [AtlasTexture ×6]}，来�
 var player_facing := "down"   # 当前朝向；等距 8 向只落三套：正面 / 侧面（左右靠 flip）/ 背面
 var player_flip := false      # 侧面向右走时要镜像（素材侧面画的是朝左）
 var cam: Camera2D
-var overview := false     # false=启动即跟随角色（1:1 原始视角，就是改之前的手感）；Tab 可切全景
+var play_zoom := CAM_ZOOM   # 跟随视角当前缩放（滚轮调整；Tab 全景退出后恢复成这个值）
+var overview := false     # false=启动即跟随角色（1:1 原始视角）；Tab 切「整张地图」全景
 var show_footprints := false   # 调试：是否画物件的红色占格框（游戏里默认关闭）
 var show_blocked := false      # 调试：是否把"不可走"的格子染红（--blocked，排查走不动）
 var blocked_src := {}          # {Vector2i: String} 每格是被谁挡住的（地表字符 / 物件名）
@@ -220,7 +221,10 @@ const INTERACT_RANGE := 46.0         # 交互触发距离（约 1.4 格）
 const NAME_REVEAL_TILES := 3         # 物件名显示范围（格）：角色走到 3 格内才显示
 const ABSORB_TIME := 0.26            # 拾取动画：飞向角色的时长（秒）
 const ABSORB_FADE := 0.12            # 拾取动画：到达后淡出的时长（秒）
-const CAM_ZOOM := 1.0                # 跟随视角的默认缩放（1.0=原始手感；全景只是临时预览）
+const CAM_ZOOM := 1.0                # 跟随视角的默认缩放（1.0=原始手感；Tab 全景另算）
+# 跟随视角可调的缩放档位（滚轮 / - = [ ]）。1.0 是原始手感；小于 1 是"多看点地图"，
+# 大于 1 是"凑近看细节"。不用连续值，是为了让每档都稳定、不会晃。
+const ZOOM_STEPS := [0.35, 0.5, 0.75, 1.0, 1.25, 1.5, 2.0]
 
 ## 可切换的地图（--map=v1 / --map=v2）。新镇是默认，保证「编辑器里搭的」= 「F5 跑出来的」。
 ## v1 旧镇已于 2026-11-20 冻结：layout.json 只读，不再加内容，仅作老版本对照。
@@ -400,6 +404,7 @@ func _ready() -> void:
 	_build_ground()
 	_build_entities()
 	_build_player()
+	_load_view_pref()   # 上次是"跟随"还是"整张地图"、缩放多少（存 user://view.cfg）
 	_build_camera()
 	_build_hud()
 	_build_inventory()
@@ -1212,13 +1217,52 @@ func _draw_shadow(ci: CanvasItem) -> void:
 
 
 # ---------------- 相机与界面 ----------------
+## 视角偏好：记住上次是「跟随角色」还是「整张地图」、缩放停在几档。
+## 存 user://view.cfg（不进 git，每台机器各记各的）。第一次运行没有这个文件 →
+## 跟随 + 1.0×，和以前完全一样。
+const VIEW_CFG := "user://view.cfg"
+
+
+func _load_view_pref() -> void:
+	var cf := ConfigFile.new()
+	if cf.load(VIEW_CFG) == OK:
+		play_zoom = clampf(float(cf.get_value("view", "zoom", CAM_ZOOM)),
+			float(ZOOM_STEPS[0]), float(ZOOM_STEPS[-1]))
+		overview = bool(cf.get_value("view", "overview", false))
+	# 命令行优先：--overview 开局就是整张地图；--follow 强制跟随
+	var args := OS.get_cmdline_user_args()
+	if "--overview" in args:
+		overview = true
+	if "--follow" in args:
+		overview = false
+	# 截图 / 自检一律用跟随视角：这些工具都假设「相机跟着角色、画面正中是角色」
+	for a in args:
+		if a == "--shot" or a.begins_with("--shot=") or a.begins_with("--at=") \
+				or a == "--test" or a == "--fade-test" or a == "--pick-test" \
+				or a.begins_with("--canwalk=") or a == "--blocked" or a == "--dump-blocked":
+			overview = false
+			break
+	print("[view] 启动视角：", "全景（整张地图）" if overview else "跟随角色", "  缩放 %.2f×" % play_zoom)
+
+
+func _save_view_pref() -> void:
+	var cf := ConfigFile.new()
+	cf.set_value("view", "zoom", play_zoom)
+	cf.set_value("view", "overview", overview)
+	cf.save(VIEW_CFG)
+
+
 func _build_camera() -> void:
 	cam = Camera2D.new()
 	cam.position_smoothing_enabled = true
 	cam.position_smoothing_speed = 9.0
 	add_child(cam)
 	cam.make_current()
-	cam.zoom = Vector2(CAM_ZOOM, CAM_ZOOM)
+	# --zoom=0.5：命令行直接指定跟随视角的缩放（出图 / 试手感用）
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--zoom="):
+			play_zoom = clampf(float(a.split("=")[1]), ZOOM_STEPS[0], ZOOM_STEPS[-1])
+	cam.zoom = Vector2(play_zoom, play_zoom)
 	if overview:
 		_fit_overview()
 	elif player != null:
@@ -1267,15 +1311,51 @@ func _ground_world_rect() -> Rect2:
 	return Rect2(minx, miny, maxx - minx, maxy - miny)
 
 
-## 切回跟随视角（一走动/点击寻路就自动切）
+## 切回跟随视角（Tab 再按一次；走动/点地**不再**自动退出——全景也能照常走路）
 func _leave_overview() -> void:
 	if not overview:
 		return
 	overview = false
-	# 全景把 zoom 拉到 0.3~0.6，回来必须复原成原始 1:1，否则一直是"拉远的小图"
-	cam.zoom = Vector2(CAM_ZOOM, CAM_ZOOM)
+	# 全景把 zoom 拉到 0.3~0.5，回来要复原成你自己调的档位，否则一直是"拉远的小图"
+	cam.zoom = Vector2(play_zoom, play_zoom)
 	cam.position_smoothing_enabled = true
 	cam.position = player.position
+
+
+## 跟随视角缩放：把 zoom 设成档位表里离目标最近的一档，并闪一行提示
+func _set_play_zoom(target: float) -> void:
+	var lo: float = ZOOM_STEPS[0]
+	var hi: float = ZOOM_STEPS[-1]
+	var z := clampf(target, lo, hi)
+	var best: float = ZOOM_STEPS[0]
+	for s in ZOOM_STEPS:
+		if absf(float(s) - z) < absf(best - z):
+			best = float(s)
+	play_zoom = best
+	overview = false
+	if cam != null:
+		cam.zoom = Vector2(best, best)
+		cam.position_smoothing_enabled = true
+		if player != null:
+			cam.position = player.position
+	print("[zoom] 跟随缩放 ", "%.2f" % best)
+	_show_toast("缩放 %.2f×（滚轮 / - = 调，Tab 看整张地图）" % best)
+	_save_view_pref()
+
+
+## 滚轮一档：dir=-1 拉远、+1 推近；超出档位表就停在两端
+func _zoom_by_step(dir: int) -> void:
+	var base := play_zoom
+	if overview and cam != null:
+		base = cam.zoom.x      # 从全景的倍率起步，往哪边滚就往哪边走
+	var idx := 0
+	var bd := 1e9
+	for i in ZOOM_STEPS.size():
+		if absf(float(ZOOM_STEPS[i]) - base) < bd:
+			bd = absf(float(ZOOM_STEPS[i]) - base)
+			idx = i
+	var ni: int = clampi(idx + dir, 0, ZOOM_STEPS.size() - 1)
+	_set_play_zoom(float(ZOOM_STEPS[ni]))
 
 
 func _build_hud() -> void:
@@ -1283,7 +1363,7 @@ func _build_hud() -> void:
 	cl.layer = 10
 	add_child(cl)
 	hud = Label.new()
-	hud.text = "WASD / ↑↓←→ 移动    左键点地寻路    B 行囊    F 拾取    Tab 全景/跟随    F11 / Alt+Enter 全屏    走到房屋与树木背后会自动半透明   ｜ 地图：%s %d×%d" % [map_name, MAPW, MAPH]
+	hud.text = "WASD / ↑↓←→ 移动    左键点地寻路    滚轮 / - = 缩放    Tab 整张地图    B 行囊    F 拾取    F11 / Alt+Enter 全屏   ｜ 地图：%s %d×%d" % [map_name, MAPW, MAPH]
 	hud.position = Vector2(6, 2)
 	hud.add_theme_font_size_override("font_size", 9)
 	hud.add_theme_color_override("font_color", Color("f2e6c8"))
@@ -1365,14 +1445,29 @@ func _unhandled_input(event: InputEvent) -> void:
 			get_viewport().set_input_as_handled()
 			return
 		# Tab：全景（整张地图）与跟随视角切换
+		# Tab：整张地图「全景」↔ 跟随角色。
+		#   全景不再是一闪而过的预览：切进去以后走路、点地寻路都不会把你踢出来，
+		#   相机固定在整块地图中心，人可以照常在缩小的画面里走动。
 		if event.keycode == KEY_TAB:
 			overview = not overview
 			if overview:
 				_fit_overview()
+				_show_toast("全景 · 整张地图（Tab 回到跟随，滚轮调整远近）")
 			else:
-				cam.zoom = Vector2(CAM_ZOOM, CAM_ZOOM)
+				cam.zoom = Vector2(play_zoom, play_zoom)
 				cam.position_smoothing_enabled = true
 				cam.position = player.position
+				_show_toast("跟随角色 · 缩放 %.2f×" % play_zoom)
+			_save_view_pref()
+			get_viewport().set_input_as_handled()
+			return
+		# 缩放：- = 两键与滚轮等价（没有滚轮 / 触控板也能调）
+		if event.keycode == KEY_MINUS or event.keycode == KEY_KP_SUBTRACT:
+			_zoom_by_step(-1)
+			get_viewport().set_input_as_handled()
+			return
+		if event.keycode == KEY_EQUAL or event.keycode == KEY_KP_ADD:
+			_zoom_by_step(1)
 			get_viewport().set_input_as_handled()
 			return
 		if event.keycode == KEY_ESCAPE and inv_ui != null and inv_ui.is_open():
@@ -1391,8 +1486,18 @@ func _unhandled_input(event: InputEvent) -> void:
 			return
 	if inv_ui != null and inv_ui.is_open():
 		return
+	# 滚轮：拉远 / 推近（全景里滚一下就自动切回跟随，省得多按一次 Tab）
+	if event is InputEventMouseButton and event.pressed:
+		if event.button_index == MOUSE_BUTTON_WHEEL_UP:
+			_zoom_by_step(1)
+			get_viewport().set_input_as_handled()
+			return
+		if event.button_index == MOUSE_BUTTON_WHEEL_DOWN:
+			_zoom_by_step(-1)
+			get_viewport().set_input_as_handled()
+			return
 	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
-		_leave_overview()
+		# 全景里也可以点地寻路：相机会跟着角色在整张图上移动
 		var t := screen_to_tile(get_global_mouse_position())
 		path = _find_path(Vector2i(px, py), t)
 
@@ -1507,7 +1612,7 @@ func _process(delta: float) -> void:
 			var d := _dir_from_keys()
 			if d != Vector2i.ZERO:
 				path.clear()
-				_leave_overview()
+				# 全景里照常走路，不再自动切回跟随（"全局观看着玩"就靠这条）
 				_try_step(d)
 			elif not path.is_empty():
 				var nxt: Vector2i = path.pop_front()
