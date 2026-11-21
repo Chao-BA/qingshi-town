@@ -1221,6 +1221,9 @@ func _draw_shadow(ci: CanvasItem) -> void:
 ## 存 user://view.cfg（不进 git，每台机器各记各的）。第一次运行没有这个文件 →
 ## 跟随 + 1.0×，和以前完全一样。
 const VIEW_CFG := "user://view.cfg"
+## 抬 z 的门槛：物件要压住角色自身像素的 15% 以上（"人确实被这堵墙挡住"），
+## 只为它把玩家画到整栋楼之上。低于这个值只当擦到边，不为它抬 z。
+const FRONT_LIFT_OVERLAP := 0.15
 
 
 func _load_view_pref() -> void:
@@ -1809,8 +1812,15 @@ func _pick_test() -> void:
 	get_tree().quit()
 
 
-## 每帧刷新：被建筑/树木挡住时，物件自己渐隐
+## 每帧刷新：被建筑/树木挡住时，物件自己渐隐；同时把"在谁前面"换算成玩家的 z。
 func _update_occlusion() -> void:
+	# ⚠️ 2026-11-21 修"站在墙根/廊下被墙吃掉半个身子"（穿模）：
+	#   一栋楼是一整张贴图、按南角锚点一次性绘制 —— 站在正面的人会被整块压住，
+	#   而 player_layer 当时只用来"关掉渐隐"，画在谁上面仍由 y-sort 决定，
+	#   于是"判定说人在前面、画面说人在后面"，墙根只露一截鞋。
+	#   → 现在 player_layer=1 既关渐隐、又真的把人抬到 z=1（画在整栋楼之上）。
+	#     两件事必须同时发生：只抬 z 会边透明边踩人，只关渐隐就是这 bug。
+	var front := false
 	for p in props:
 		# 角色明确站在物件"前面"（player_layer=1）时不渐隐：否则身前的房子会莫名变透明。
 		# 其余情况只要"物件像素压住头肩"就渐隐 —— 逐格深度判定对带出檐的宽建筑太严，
@@ -1818,24 +1828,29 @@ func _update_occlusion() -> void:
 		var l: int = p.player_layer(player.position)
 		if l == 1:
 			p.set_occluded(false, player.position)
+			# 只有"被它实打实压住一大片"（≥15% 的自身像素）才值得为它抬 z。
+			# 抬 z 是全局的：为一块只擦到衣角 2% 的石头抬到 1，人就会浮到旁边那栋
+			# 屋顶上（实测：站房子北侧，巨石判 1、重叠 2.5%，人就站到瓦片上了）。
+			if p.pixel_overlap(player.position) >= FRONT_LIFT_OVERLAP:
+				front = true
 		else:
 			p.set_occluded(p.is_blocking_view(player.position)
 				or p.covers_char(player.position), player.position)
-	_update_player_layering()
+	_update_player_layering(front)
 
 
-## 玩家不参与 z_index 调整 —— 一个 z 值表达不了"在石头前、同时在房子后"。
+## 玩家的 z：只在"确实站在某个物件正面"时抬到 1，其余一律 0 交给 y-sort。
 ##
 ## 走过的弯路（别再回去）：
 ##   1) 有物件判 -1 就把玩家压成 z=-1 → 沉到所有 z=0 的物件下面。
-##      站在石头跟前，只因为地图另一头有栋房子把判定拉成 -1，就被身后的石头盖住。
-##      "石头放到一边就正常"就是这个原因。
-##   2) 有物件判 +1 就把玩家抬成 z=+1 → 又浮到屋顶上面，像站在瓦片上。
-##
-## 现在：z 恒 0，排序全交给 y-sort（锚点都在脚底/最南格），
-## 视觉上被盖住就靠物件渐隐挖洞把角色露出来。两种朝向都只有一种表现，不会两头打脸。
-func _update_player_layering() -> void:
-	player.z_index = 0
+##      站在石头跟前，只因为地图另一头有栋房子把判定拉成 -1，就被身后的石头盖住
+##      （"石头放到一边就正常"就是这个原因）。→ 永远不压 -1。
+##   2) 早期 player_layer 只看包围矩形（民居 460×561 含大片透明天空），
+##      人离墙 3 格也判"在前面" → z=+1 → 浮到瓦片上。
+##      现在它要过"实心像素重叠 >0.01"和"逐列深度"两道门槛，"在正面"才为 1，
+##      站到楼后就是 -1（走渐隐），所以不会再出现浮到屋顶。
+func _update_player_layering(front: bool) -> void:
+	player.z_index = 1 if front else 0
 
 
 func _update_player_pos(t: float) -> void:
