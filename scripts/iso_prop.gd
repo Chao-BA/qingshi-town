@@ -390,7 +390,10 @@ func _make_label(text: String, fsize: int, col: Color) -> Label:
 	return lb
 
 
-## 交互泛光材质：靠近可拾取物时整体泛白、边缘更亮（轮廓用 alpha 梯度近似），自带呼吸
+## 交互高亮材质：靠近可交互物时只把轮廓边描白，内部保持原色，自带呼吸
+##   2026-11-29 改：原来 k = g*(0.45 + 0.55*edge)，内部像素也吃 45% 白，
+##   整棵树/物件都被染白。用户要的是"只有边变白"，改成内部系数为 0，
+##   用 2 纹素邻域采样把描边加宽，缩放后仍看得清。
 func _apply_glow_material() -> void:
 	if _glow_shader == null:
 		_glow_shader = Shader.new()
@@ -403,13 +406,18 @@ void fragment() {
 	vec3 white = vec3(1.0, 0.99, 0.94);
 	vec2 px = TEXTURE_PIXEL_SIZE;
 	float a0 = col.a;
+	// 四个正方向 + 四个斜方向，取邻域最小 alpha；只要有一个方向是空的，当前像素就算轮廓
 	float an = texture(TEXTURE, UV + vec2(px.x, 0.0)).a;
 	float as_ = texture(TEXTURE, UV - vec2(px.x, 0.0)).a;
 	float ae = texture(TEXTURE, UV + vec2(0.0, px.y)).a;
 	float aw = texture(TEXTURE, UV - vec2(0.0, px.y)).a;
-	float amin = min(min(an, as_), min(ae, aw));
-	float edge = clamp(a0 - amin, 0.0, 1.0);
-	float k = clamp(g * (0.45 + 0.55 * edge), 0.0, 1.0);
+	float ane = texture(TEXTURE, UV + vec2(px.x, px.y)).a;
+	float anw = texture(TEXTURE, UV + vec2(-px.x, px.y)).a;
+	float ase = texture(TEXTURE, UV + vec2(px.x, -px.y)).a;
+	float asw = texture(TEXTURE, UV + vec2(-px.x, -px.y)).a;
+	float amin = min(min(min(an, as_), min(ae, aw)), min(min(ane, anw), min(ase, asw)));
+	float edge = a0 * (1.0 - amin);          // 只有"自己不透明、邻居有空"的像素才是边
+	float k = clamp(g * edge, 0.0, 1.0);      // 内部 edge=0 → 原色；轮廓 edge=1 → 白
 	COLOR = vec4(mix(col.rgb, white, k), col.a);
 }
 """

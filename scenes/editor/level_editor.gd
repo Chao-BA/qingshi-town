@@ -48,6 +48,13 @@ const ATLAS_SAND  := [Vector2i(0,2), Vector2i(1,2)]
 const ATLAS_SLAB  := [Vector2i(2,2), Vector2i(3,2)]
 # 带小草的草地：row1 空位，稀疏/茂密两变体
 const ATLAS_TUFT  := [Vector2i(4,1), Vector2i(5,1)]
+# 用户提供的草地瓦片：row3 col0..6，独立字符 n
+const ATLAS_NEWGRASS := [Vector2i(0,3), Vector2i(1,3), Vector2i(2,3), Vector2i(3,3), Vector2i(4,3), Vector2i(5,3), Vector2i(6,3)]
+# 黄砖路：row4 col0..1 / row5 col0..1，4 变体，独立字符 c（原青灰碎石路已替换）
+const ATLAS_GRAVEL := [Vector2i(0,4), Vector2i(1,4), Vector2i(0,5), Vector2i(1,5)]
+
+# 试验：AI 米黄石砖单格 row4 col4，独立字符 y
+const ATLAS_YELLOW_TEST := [Vector2i(4,4)]
 
 # 内置默认地图（与 main.gd 的 ROWS 一致，仅用于"填充默认地表"）
 const DEFAULT_ROWS := [
@@ -71,12 +78,29 @@ const DEFAULT_PROPS := [
 	{"name": "民居墙体", "x": 13, "y": 6,  "msx": 0.38965, "msy": 0.38965, "mox": 496.0, "moy": 550.0, "yOff": 0.0,   "multi": true,  "fw": 6, "fh": 2, "src": "res://assets/house6_base.png"},
 	{"name": "巨石",     "x": 5,  "y": 7,  "msx": 0.22898, "msy": 0.22857, "mox": 278.0, "moy": 640.0, "yOff": 0.0,   "multi": true,  "fw": 2, "fh": 2, "src": "res://assets/rock2.png"},
 	{"name": "古树",     "x": 1,  "y": 14, "msx": 0.65,    "msy": 0.65,    "mox": 81.5,  "moy": 215.0, "yOff": 0.0,   "multi": false, "fw": 1, "fh": 1, "src": "res://assets/tree.png"},
+	# 圆冠树（2026-11-29 参考图提取的新场景树）：贴图底尖 (72,213) 仅 3px，
+	#   根须主体中轴 x≈85；按根须团重心取锚点 (81,206)，msx=0.65。
+	#   与古树不同源，mox/moy 按自身实测；x=13,y=16 出生点南侧空地。
+	#   ⚠️ 必须留在这张原型表里：编辑器靠 proto_name 认原型，_repair_props/导出/占格高亮都查它。
+	#   2026-11-29 同步进编辑器场景，之前只在 main.gd PROPS + layout_v2.json 里，
+	#   导致编辑器里看不见、且一导出就会被抹掉。
+	{"name": "圆冠树",   "x": 13, "y": 16, "msx": 0.65,    "msy": 0.65,    "mox": 81.0,  "moy": 206.0, "yOff": 0.0,   "multi": false, "fw": 1, "fh": 1, "src": "res://assets/tree_round.png"},
 	{"name": "池塘",     "x": 15, "y": 12, "msx": 0.10180, "msy": 0.10180, "mox": 947.0, "moy": 942.0, "yOff": 0.0,   "multi": true,  "fw": 3, "fh": 3, "src": "res://assets/pond3.png"},
 	{"name": "桌子",     "x": 9,  "y": 10, "msx": 1.0,     "msy": 1.0,     "mox": 26.0,  "moy": 34.8,  "yOff": 16.0,  "multi": false, "fw": 1, "fh": 1, "src": "res://assets/table.png"},
 	{"name": "包子",     "x": 9,  "y": 10, "msx": 1.0,     "msy": 1.0,     "mox": 8.0,   "moy": 7.0,   "yOff": -4.5,  "multi": false, "fw": 1, "fh": 1, "src": "res://assets/baozi.png"},
 	# 工坊民居：Topdown 建筑工坊（正交 / 俯角30° / yaw45° / ppm45.25）出图，台基 6.24×3.24 米 → 6×3 格
 	#   mox/moy 由工坊 --godot-prefab 的 CollisionPolygon 顶点 (47.99,75.83) + origin(230,296) 得出
 	{"name": "工坊民居", "x": 18, "y": 15,  "msx": 1.0,     "msy": 1.0,     "mox": 246.0,  "moy": 368.49, "yOff": 0.0, "multi": true,  "fw": 6, "fh": 4, "src": "res://assets/tb_house_6x4.png"},
+	# 新民居（用户手绘 20 色简约屋，2×3）：与 main.gd PROPS「新民居」参数一致
+	{"name": "新民居",   "x": 5,  "y": 9,   "msx": 1.3474,  "msy": 1.4587,  "mox": 95.0,   "moy": 155.0,  "yOff": 0.0,   "multi": true,  "fw": 3, "fh": 4, "src": "res://assets/house_candidate_game.png"},
+	# 棚屋 B 型（2026-12-01 用户提供的等距图，木板墙 + 长条茅草顶）：与 main.gd PROPS「棚屋」参数一致
+	#   素材 128×111（原 260×226 裁边后缩一半），硬边像素、alpha 仅 0/255，地基两条边都是标准 2:1。
+	#   锚点 = 最低点（南角）(81.5,110)；multi=true 让底尖落在 footprint 南顶点。
+	#   2026-12-02 用户要求"占地 3×4 格" → msx=msy=1.75（224×215.25＝7 格菱形宽）、fw=4/fh=3、
+	#   锚点格东移 1 格到 (9,9)：4 宽会吃 x5 和手工新民居抢列，必须让开。
+	#   同日再定：**加高靠改素材**（`shed_long_tall.png` 128×123，tools/taller_walls.py，
+	#   墙身 +12px、屋顶平移），不能用 msy>msx —— 纵向放大会把地基 2:1 变成 0.5k，底边离开网格线。
+	{"name": "棚屋",     "x": 9,  "y": 9,   "msx": 1.75,    "msy": 1.75,    "mox": 81.5,   "moy": 122.0,  "yOff": 0.0,   "multi": true,  "fw": 4, "fh": 3, "src": "res://assets/shed_long_tall.png"},
 ]
 
 # Inspector 按钮（勾选即触发，随后自动复位）
@@ -329,7 +353,7 @@ func _ensure_tileset() -> void:
 	# 说明内存里缓存的是改 .tres 之前加载的旧实例，强制从磁盘重载，画笔面板才会出现新瓦片。
 	var ts := _tiles.tile_set as TileSet
 	var src := (ts.get_source(0) if ts != null and ts.has_source(0) else null) as TileSetAtlasSource
-	if src == null or not src.has_tile(Vector2i(0, 2)):
+	if src == null or not src.has_tile(Vector2i(0, 2)) or not src.has_tile(Vector2i(0, 3)) or not src.has_tile(Vector2i(0, 4)) or not src.has_tile(Vector2i(4, 4)):
 		_tiles.tile_set = load("res://assets/ground_tileset.tres")
 	_tiles.position = Vector2(-HW, -HH)   # 与游戏一致：等距 map 原点偏移半格
 
@@ -544,6 +568,7 @@ func do_fill_ground() -> void:
 				"s": atlas = ATLAS_SAND[x % ATLAS_SAND.size()]
 				"l": atlas = ATLAS_SLAB[x % ATLAS_SLAB.size()]
 				"w": atlas = ATLAS_TUFT[x % ATLAS_TUFT.size()]
+				"n": atlas = ATLAS_NEWGRASS[x % ATLAS_NEWGRASS.size()]
 				_:  atlas = ATLAS_GRASS[x % ATLAS_GRASS.size()]
 			_tiles.set_cell(Vector2i(x, y), 0, atlas)
 	print("[关卡] 地表已填充为内置默认地图")
@@ -591,6 +616,12 @@ func _char_for_atlas(atlas: Vector2i) -> String:
 		return "l"
 	if atlas in ATLAS_TUFT:
 		return "w"
+	if atlas in ATLAS_NEWGRASS:
+		return "n"
+	if atlas in ATLAS_GRAVEL:
+		return "c"
+	if atlas in ATLAS_YELLOW_TEST:
+		return "y"
 	return "g"
 
 
