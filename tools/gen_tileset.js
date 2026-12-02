@@ -484,10 +484,65 @@ cobbleTile(2, 2, 233);
 cobbleTile(3, 2, 244);
 
 const out = process.argv[2] || 'assets/tiles_ground.png';
-fs.writeFileSync(out, encodePNG(W, H, buf));
+
+// ---- 附加用户提供的草地瓦片（row3，7 变体）----
+// assets/tiles_grass_new.png 存在时，图集扩到 8×4=512×128，把 7 格贴到 row3。
+// 这样重跑本生成器不会冲掉导入的瓦片。素材由 tools/_grass_build2.js 从原图生成。
+let finalBuf = buf, finalH = H;
+const extra = 'assets/tiles_grass_new.png';
+if (fs.existsSync(extra)) {
+  const { readPNG } = require('./_pnglib.js');
+  const g = readPNG(extra); // 448x32 = 7 格
+  finalH = TH * 4;
+  finalBuf = Buffer.alloc(W * finalH * 4, 0);
+  buf.copy(finalBuf, 0, 0, buf.length);
+  const n = Math.min(7, Math.floor(g.w / TW));
+  for (let c = 0; c < n; c++) {
+    for (let y = 0; y < TH; y++) for (let x = 0; x < TW; x++) {
+      const s = (y * g.w + c * TW + x) * 4;
+      const d = ((ROWS * TH + y) * W + c * TW + x) * 4;
+      if (s + 3 < g.data.length) {
+        finalBuf[d] = g.data[s]; finalBuf[d+1] = g.data[s+1];
+        finalBuf[d+2] = g.data[s+2]; finalBuf[d+3] = g.data[s+3];
+      }
+    }
+  }
+  console.log('已附加用户草地瓦片 row3 ×', n, '来自', extra);
+}
+
+// ---- 附加黄砖路瓦片（row4/5 col0..1，共 4 格）----
+// assets/tiles_yellow_4.png 是 128×64 的 2×2 图集，已封缝。
+// 主图集扩到 512×256(8×8)；4 格贴到 atlas(i, 4+j)，i,j∈{0,1}。
+// 原青灰碎石路 assets/tiles_gravel_16.png 已被替换，重跑不会再贴它。
+const yellow = 'assets/tiles_yellow_4.png';
+if (fs.existsSync(yellow)) {
+  const { readPNG } = require('./_pnglib.js');
+  const g = readPNG(yellow); // 128x64 = 2×2 格
+  const oldH = finalH;
+  finalH = TH * 8;
+  const grown = Buffer.alloc(W * finalH * 4, 0);
+  finalBuf.copy(grown, 0, 0, finalBuf.length);
+  finalBuf = grown;
+  let n = 0;
+  for (let j = 0; j < 2; j++) {
+    for (let i = 0; i < 2; i++) {
+      for (let y = 0; y < TH; y++) for (let x = 0; x < TW; x++) {
+        const s = ((j * TH + y) * g.w + i * TW + x) * 4;
+        const d = (((4 + j) * TH + y) * W + i * TW + x) * 4;
+        if (s + 3 < g.data.length) {
+          finalBuf[d] = g.data[s]; finalBuf[d+1] = g.data[s+1];
+          finalBuf[d+2] = g.data[s+2]; finalBuf[d+3] = g.data[s+3];
+        }
+      }
+      n++;
+    }
+  }
+  console.log('已附加黄砖路瓦片 row4/5 col0..1 ×', n, '来自', yellow, `(${oldH}→${finalH})`);
+}
+fs.writeFileSync(out, encodePNG(W, finalH, finalBuf));
 
 // 输出索引表，方便代码里映射
-console.log('已生成', out, `${W}x${H}`, 'palette=' + PALETTE_NAME);
+console.log('已生成', out, `${W}x${finalH}`, 'palette=' + PALETTE_NAME);
 console.log(JSON.stringify({
   tile_size: [TW, TH], atlas: [COLS, ROWS], palette: PALETTE_NAME,
   tiles: {
@@ -498,5 +553,7 @@ console.log(JSON.stringify({
     tuft: [[4, 1], [5, 1]],
     sand: [[0, 2], [1, 2]],
     slab: [[2, 2], [3, 2]],
+    gravel: [[0,4],[1,4],[2,4],[3,4],[0,5],[1,5],[2,5],[3,5],
+             [0,6],[1,6],[2,6],[3,6],[0,7],[1,7],[2,7],[3,7]],
   },
 }));
