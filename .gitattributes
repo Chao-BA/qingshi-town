@@ -1,0 +1,13 @@
+# 二进制资源（不要做换行/编码转换，否则 Godot 里会读坏）
+*.png  binary
+*.jpg  binary
+*.ttf  binary
+*.res  binary
+*.sample binary
+
+# 脚本与场景按文本处理（保留现有换行，不做批量归一化）
+*.gd    text
+*.tscn  text
+*.tres  text
+*.godot text
+*.md    text

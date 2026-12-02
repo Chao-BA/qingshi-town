@@ -1,13 +1,22 @@
-# Godot 导入缓存（可重建，不要提交）
+# ── Godot 导入缓存（可重建，体积 150MB+）──────────────────────────
 .godot/
 
-# 截图输出（临时产物）
-render/*.png
+# ── 运行时产物与截图（可重建；README 用的图在 docs/screenshots/）──
+render/
+*.godot.bak
 
-# 调试日志（临时产物）
-render/*.txt
+# ── 素材中间件与 AI 出图参考（20MB，仅本地留档；提示词见 docs/素材提示词总集.md）──
+assets/raw/
 
-# Godot 为截图生成的导入元数据（自动重建）
-render/*.import
-render/*.html
-render/wuxia/
+# ── 临时文件、备份、编辑器产物 ─────────────────────────────────
+*.tmp
+*.bak
+*.bak-*
+*~
+_*_backup_*/
+*.log
+
+# ── 系统垃圾 ────────────────────────────────────────────────
+.DS_Store
+Thumbs.db
+desktop.ini
