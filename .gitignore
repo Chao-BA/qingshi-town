@@ -22,3 +22,7 @@ _*_backup_*/
 .DS_Store
 Thumbs.db
 desktop.ini
+
+# 控制台调试导出
+*_prof*.txt
+manifest.log
