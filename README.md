@@ -113,8 +113,10 @@ PROJECT_STATE.md       系统级状态与实现细节
 - **代码**：MIT，见 `LICENSE`
 - **字体**：霞鹜文楷 LXGW WenKai，SIL Open Font License 1.1，见 `assets/fonts/LICENSE-LXGWWenKai.txt`
 - **美术资源**：项目自绘 + AI 生成后人工收敛（调色、去描边、对齐等距网格）。
-  `assets/raw/` 内为生成素材时的中间件与参考图，仅作过程留档。
-  `docs/素材提示词总集.md` 记录了全部出图提示词与验收标准。
+  `assets/raw/`（出图中间件与参考图，约 20MB）**不入库**，只在本地留档；
+  `docs/素材提示词总集.md` 记录了全部出图提示词、尺寸与验收标准。
+  ⚠️ 因此 `tools/` 里几条重建链（如 `_build_7grass_refcolor.js`、`taller_walls.py` 的输入）
+  需要先有本地 `assets/raw/` 才能跑；`tools/gen_tileset.js` 是纯程序化生成，可独立运行。
 
 ## 开发约定（也是踩坑记录）
 
