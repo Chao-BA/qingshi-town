@@ -1,0 +1,562 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>青石镇 · 等距布局编辑器</title>
+<style>
+  :root{
+    --bg:#1a1814; --panel:#242019; --panel2:#2e2820; --line:#4b4438;
+    --gold:#d8bb78; --text:#e8ddc4; --dim:#9a9280; --red:#c05a4a; --green:#7fa05a;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%;background:var(--bg);color:var(--text);
+    font:13px/1.5 "Microsoft YaHei",system-ui,sans-serif;overflow:hidden}
+  #app{display:grid;grid-template-columns:190px 1fr 236px;grid-template-rows:44px 1fr 26px;height:100%}
+  header{grid-column:1/4;display:flex;align-items:center;gap:8px;padding:0 12px;
+    background:var(--panel);border-bottom:1px solid var(--line)}
+  header h1{font-size:14px;margin:0 14px 0 0;color:var(--gold);font-weight:600}
+  button{background:var(--panel2);color:var(--text);border:1px solid var(--line);
+    border-radius:4px;padding:5px 10px;cursor:pointer;font-size:12px}
+  button:hover{border-color:var(--gold)}
+  button:disabled{opacity:.4;cursor:default}
+  button.primary{background:#5a4020;border-color:var(--gold)}
+  .spacer{flex:1}
+  #palette{grid-column:1;grid-row:2;background:var(--panel);border-right:1px solid var(--line);
+    overflow-y:auto;padding:8px}
+  .sec-title{color:var(--gold);font-size:12px;margin:2px 0 8px;font-weight:600}
+  .pal-item{display:flex;align-items:center;gap:8px;padding:5px 6px;margin-bottom:4px;
+    border:1px solid var(--line);border-radius:4px;background:var(--panel2);cursor:pointer}
+  .pal-item:hover{border-color:var(--gold)}
+  .pal-item img{width:38px;height:38px;object-fit:contain;image-rendering:pixelated;
+    background:#3a342a;border-radius:3px}
+  .pal-item b{font-size:12px;font-weight:500}
+  .pal-item small{display:block;color:var(--dim);font-size:10px}
+  #stage{grid-column:2;grid-row:2;position:relative;overflow:hidden;background:#14120f}
+  #cv{display:block;width:100%;height:100%;cursor:crosshair}
+  #inspector{grid-column:3;grid-row:2;background:var(--panel);border-left:1px solid var(--line);
+    overflow-y:auto;padding:10px}
+  .row{display:flex;align-items:center;gap:6px;margin-bottom:7px}
+  .row label{width:56px;color:var(--dim);font-size:11px}
+  .row input{width:100%;background:#15130f;color:var(--text);border:1px solid var(--line);
+    border-radius:3px;padding:4px 6px;font-size:12px}
+  .hint{color:var(--dim);font-size:11px;line-height:1.7;margin-top:10px;
+    border-top:1px solid var(--line);padding-top:8px}
+  kbd{background:var(--panel2);border:1px solid var(--line);border-radius:3px;padding:0 4px;
+    font:11px monospace;color:var(--gold)}
+  #status{grid-column:1/4;grid-row:3;background:var(--panel);border-top:1px solid var(--line);
+    display:flex;align-items:center;gap:16px;padding:0 12px;font-size:11px;color:var(--dim)}
+  #zoomLabel{color:var(--gold);font-family:monospace}
+  #selName{color:var(--gold)}
+  .danger{border-color:#6a3a30;color:#e0a090}
+  #io{display:none}
+  textarea{width:100%;height:150px;background:#15130f;color:var(--text);border:1px solid var(--line);
+    border-radius:3px;font:11px monospace;margin-top:8px}
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <h1>青石镇 · 等距布局编辑器</h1>
+    <button id="btnImport">导入 JSON</button>
+    <button id="btnExport" class="primary">导出 JSON</button>
+    <button id="btnDownload">下载 JSON</button>
+    <button id="btnCopy">复制 JSON</button>
+    <button id="btnFit">适应视图</button>
+    <div class="spacer"></div>
+    <span style="color:var(--dim)">拖物件=吸附格 · <b style="color:var(--gold)">Shift</b>+拖=像素微调</span>
+  </header>
+
+  <aside id="palette">
+    <div class="sec-title">现有场景物件（点击放置）</div>
+    <div id="palList"></div>
+    <div class="hint" style="border:0;padding:0">
+      摆好后点「导出 JSON」，把文件内容发我，我同步进项目。
+    </div>
+  </aside>
+
+  <main id="stage"><canvas id="cv"></canvas></main>
+
+  <aside id="inspector">
+    <div class="sec-title">选中物件</div>
+    <div id="selBox" style="display:none">
+      <div class="row"><label>名称</label><b id="selName">—</b></div>
+      <div class="row"><label>格 X</label><input id="fX" type="number" step="1"></div>
+      <div class="row"><label>格 Y</label><input id="fY" type="number" step="1"></div>
+      <div class="row"><label>xOff</label><input id="fXOff" type="number" step="1"></div>
+      <div class="row"><label>yOff</label><input id="fYOff" type="number" step="1"></div>
+      <div class="row"><label>sx</label><input id="fSX" type="number" step="0.1"></div>
+      <div class="row"><label>sy</label><input id="fSY" type="number" step="0.1"></div>
+      <div class="row"><label>ndy</label><input id="fNDY" type="number" step="1"></div>
+      <div class="row"><label>msx</label><input id="fMSX" type="number" step="0.0001"></div>
+      <div class="row"><label>msy</label><input id="fMSY" type="number" step="0.0001"></div>
+      <div class="row"><label>占格宽 fw</label><input id="fFW" type="number" step="0.1" min="1"></div>
+      <div class="row"><label>占格高 fh</label><input id="fFH" type="number" step="0.1" min="1"></div>
+      <div class="row">
+        <button id="btnZero">微调归零</button>
+        <button id="btnDup">复制</button>
+        <button id="btnDel" class="danger">删除</button>
+      </div>
+    </div>
+    <div id="selEmpty" style="color:var(--dim)">点一个物件查看 / 编辑坐标</div>
+
+    <div class="hint">
+      <b style="color:var(--gold)">操作</b><br>
+      · 拖物件 = 按格吸附移动<br>
+      · <kbd>Shift</kbd> + 拖 = 自由像素微调<br>
+      · 方向键 = 1px 微调（<kbd>Shift</kbd>=4px）<br>
+      · <kbd>Del</kbd> 删除 · <kbd>Ctrl</kbd>+<kbd>Z</kbd> 撤销<br>
+      · 滚轮 = 缩放 · 右键拖 = 平移画布<br>
+      · 点左侧物件 = 在视图中心新增
+    </div>
+    <textarea id="jsonBox" spellcheck="false" placeholder="导出的 JSON 会显示在这里，可直接复制"></textarea>
+  </aside>
+
+  <div id="status">
+    <span>地图 <b id="mapSize" style="color:var(--gold)">—</b></span>
+    <span>物件 <b id="propCount" style="color:var(--gold)">—</b></span>
+    <span>鼠标格 <b id="hoverCell" style="color:var(--gold)">—</b></span>
+    <span>缩放 <b id="zoomLabel">100%</b></span>
+    <div class="spacer"></div>
+    <span id="msg"></span>
+  </div>
+</div>
+<input type="file" id="io" accept=".json">
+
+<script>
+/* ===== 与游戏完全一致的常量 ===== */
+const HW=32, HH=16;
+const iso=(x,y)=>({x:(x-y)*HW, y:(x+y)*HH});
+const cellOf=(wx,wy)=>({x:Math.round((wx/HW+wy/HH)/2), y:Math.round((wy/HH-wx/HW)/2)});
+
+/* msx/msy 沿等距两轴缩放的仿射矩阵：
+   等距轴 e1=(HW,HH)、e2=(-HW,HH)，令 A·e1=msx·e1、A·e2=msy·e2 →
+   A = [[(msx+msy)/2,  msx-msy],
+        [(msx-msy)/4,  (msx+msy)/2]]
+   方向（角度）恒定不变，只沿两条网格轴伸缩；msx==msy 时退化为普通等比缩放。 */
+function isoAffine(msx,msy){
+  return {a11:(msx+msy)/2, a12:msx-msy, a21:(msx-msy)/4, a22:(msx+msy)/2};
+}
+function applyA(A,x,y){ return {x:A.a11*x+A.a12*y, y:A.a21*x+A.a22*y}; }
+const r1=v=>Math.round(v*10)/10, r5=v=>Math.round(v*100000)/100000;
+
+/* ===== 物件原型（参数取自 main.gd PROPS / level_editor.gd DEFAULT_PROPS）=====
+   msx/msy 缩放；mox/moy 贴图内锚点像素；yOff 贴图基准微抬；fw/fh 占格；multi=fw*fh>1 */
+const TPL={
+  "工坊民居":{img:"tb_house_6x4.png", msx:1.0,    msy:1.0,    mox:246,   moy:368.49, yOff:0,    fw:6,fh:4},
+  "新民居":  {img:"house_candidate_game.png", msx:1.3474, msy:1.4587, mox:95,    moy:155,    yOff:0,    fw:3,fh:4},
+  "棚屋":    {img:"shed_long_tall.png", msx:1.75,   msy:1.75,   mox:81.5,  moy:122,    yOff:0,    fw:4,fh:3},
+  "古树":    {img:"tree.png",           msx:0.65,   msy:0.65,   mox:81.5,  moy:215,    yOff:0,    fw:1,fh:1},
+  "圆冠树":  {img:"tree_round.png",     msx:0.65,   msy:0.65,   mox:81,    moy:206,    yOff:0,    fw:1,fh:1},
+  "巨石":    {img:"rock2.png",          msx:0.22898,msy:0.22857,mox:278,   moy:640,    yOff:0,    fw:2,fh:2},
+  "矿脉":    {img:"ore_rock.png",       msx:1.142857,msy:1.142857,mox:55.5,moy:67,     yOff:0,    fw:2,fh:2},
+  "草药丛":  {img:"bush_herb.png",      msx:0.47,   msy:0.47,   mox:50,    moy:60,     yOff:4.5,  fw:1,fh:1},
+  "池塘":    {img:"pond3.png",          msx:0.10180,msy:0.10180,mox:947,   moy:942,    yOff:0,    fw:3,fh:3},
+  "桌子":    {img:"table.png",          msx:1.0,    msy:1.0,    mox:26,    moy:34.8,   yOff:16.0, fw:1,fh:1},
+  "包子":    {img:"baozi.png",          msx:1.0,    msy:1.0,    mox:8,     moy:7,      yOff:-4.5, fw:1,fh:1},
+  "大陶缸":  {img:"clay_jar_prop.png",  msx:0.32,   msy:0.32,   mox:64,    moy:124,    yOff:0,    fw:1,fh:1},
+  "工作台":  {img:"workbench.png",      msx:1.0,    msy:1.0,    mox:56,    moy:96,     yOff:0,    fw:2,fh:1},
+};
+const IMG={};
+let imgsReady=0;
+for(const [n,t] of Object.entries(TPL)){
+  const im=new Image();
+  im.onload=()=>{imgsReady++; draw();};
+  im.onerror=()=>{console.warn("图片加载失败",n,t.img); draw();};
+  im.src="../assets/"+t.img;
+  IMG[n]=im;
+}
+
+/* ===== 初始布局（构建时由脚本替换成 layout_v2.json 的实际内容）===== */
+let LAYOUT = {"h":23,"ox":0,"oy":0,"props":[{"msx":1.0,"msy":1.0,"name":"工坊民居","ndy":0.0,"sx":-246.0,"sy":-352.5,"x":20,"xOff":0.0,"y":8,"yOff":0.0},{"msx":0.65,"msy":0.65,"name":"古树","ndy":16.0,"sx":43.0,"sy":-152.0,"x":11,"xOff":-96.0,"y":6,"yOff":-12.3},{"msx":0.65,"msy":0.65,"name":"古树","ndy":16.0,"sx":43.0,"sy":-152.0,"x":23,"xOff":-96.0,"y":2,"yOff":-12.3},{"msx":0.65,"msy":0.65,"name":"古树","ndy":16.0,"sx":43.0,"sy":-152.0,"x":21,"xOff":-96.0,"y":3,"yOff":-12.3},{"msx":0.22898,"msy":0.22857,"name":"巨石","ndy":16.0,"sx":-97.0,"sy":-146.0,"x":12,"xOff":32.0,"y":3,"yOff":-15.7},{"msx":1.0,"msy":1.0,"name":"桌子","ndy":0.0,"sx":-25.0,"sy":-18.0,"x":13,"xOff":0.0,"y":8,"yOff":16.8},{"msx":1.0,"msy":1.0,"name":"包子","ndy":0.0,"sx":-8.0,"sy":-16.0,"x":13,"xOff":0.0,"y":8,"yOff":-9.0},{"msx":0.32,"msy":0.32,"name":"大陶缸","ndy":0.0,"sx":-20.5,"sy":-39.7,"x":18,"xOff":0.0,"y":15,"yOff":0.0},{"msx":1.3474,"msy":1.4587,"name":"新民居","ndy":0.0,"sx":-128.0,"sy":-210.1,"x":2,"xOff":0.0,"y":13,"yOff":0.0},{"msx":0.65,"msy":0.65,"name":"圆冠树","ndy":0.0,"sx":-52.7,"sy":-133.9,"x":13,"xOff":0.0,"y":16,"yOff":0.0},{"msx":1.14286,"msy":1.14286,"name":"矿脉","ndy":0.0,"sx":-63.4,"sy":-60.6,"x":16,"xOff":0.0,"y":19,"yOff":0.0},{"msx":0.47,"msy":0.47,"name":"草药丛","ndy":0.0,"sx":-23.5,"sy":-23.7,"x":18,"xOff":0.0,"y":18,"yOff":4.5},{"msx":1.75,"msy":1.75,"name":"棚屋","ndy":0.0,"sx":-142.6,"sy":-197.5,"x":9,"xOff":0.0,"y":9,"yOff":0.0},{"msx":1.0,"msy":1.0,"name":"工作台","ndy":0.0,"x":21,"y":15,"xOff":0.0,"yOff":0.0}],"rows":["nnnnnnnnnnnnnnnnnnnnnnnnnnnn","nnnnnnnnnnnnnnnnnnnnnnnnnnnn","nnnnnnnnnnnnnnnnnnnnnnnnnnnn","nnnnnnnnnnnnnnnnnnnnnnnnnnnn","nnnnnnnnnnnnnnnnnnnnnnnnnnnn","nnnnnnnnnnnnnngnnnnnnnnnnnnn","nnnnnnnnnnnnnnnnnnnnnnnnnnnn","nnnnnnnnnnnnnnnnnnnnnnnnnnnn","nnnnnnnnnnnnnnnnBcc7nnnnnnnn","nnnB33nnnn3333331cc23333nnnn","nnn90000000000000cc00000nnnn","nnnyyyyyyyyyyyyyyyyyyyyynnnn","nnnyyyyyyyyyyyyyyyyyyyyynnnn","nnn900000000000000000000nnnn","nnnDCCCCCCCCCCCCCCCCCCCCnnnn","nnnnnnnnnnnnnnnnnnnnnnnnnnnn","nnnnnnnnnnnnnnnnnnnnnnnnnnnn","nnnnnnnnnnnnnnnnnnnnnnnnnnnn","nnnnnnnnnnnnnnnnnnnnnnnnnnnn","nnnnnnnnnnnnnnnnnnnnnnnnnnnn","nnnnnnnnnnnnnnnnnnnnnnnnnnnn","nnnnnnnnnnnnnnnnnnnnnnnnnnnn","nnnnnnnnnnnnnnnnnnnnnnnnnnnn"],"spawn":{"x":13,"y":11},"w":28};
+
+/* 历史栈（撤销） */
+let history=[];
+function snapshot(){ return JSON.stringify(LAYOUT.props); }
+function pushHistory(){ history.push(snapshot()); if(history.length>60) history.shift(); }
+function undo(){
+  if(!history.length){ msg("没有可撤销的操作"); return; }
+  LAYOUT.props=JSON.parse(history.pop()); sel=-1; draw(); refreshInspector(); msg("已撤销");
+}
+
+/* ===== 视图 ===== */
+const cv=document.getElementById('cv'), ctx=cv.getContext('2d');
+let cam={x:80,y:380}, zoom=0.9, sel=-1, hover={x:0,y:0};
+let drag=null; // {mode:'cell'|'pixel'|'pan', idx, startW, origX, origY, origXOff, origNDY, startScreen, cam0}
+
+function resize(){
+  const r=cv.getBoundingClientRect(), d=window.devicePixelRatio||1;
+  cv.width=Math.round(r.width*d); cv.height=Math.round(r.height*d);
+  ctx.setTransform(d,0,0,d,0,0);
+  draw();
+}
+window.addEventListener('resize',resize);
+
+const VW=()=>cv.getBoundingClientRect().width, VH=()=>cv.getBoundingClientRect().height;
+function w2s(wx,wy){ return {x:(wx-cam.x)*zoom+VW()/2, y:(wy-cam.y)*zoom+VH()/2}; }
+function s2w(sx,sy){ return {x:(sx-VW()/2)/zoom+cam.x, y:(sy-VH()/2)/zoom+cam.y}; }
+function evPos(e){ const r=cv.getBoundingClientRect(); return {x:e.clientX-r.left,y:e.clientY-r.top}; }
+
+function fit(){
+  const minX=(0-(LAYOUT.h-1))*HW, maxX=(LAYOUT.w-1)*HW;
+  const minY=0, maxY=(LAYOUT.w-1+LAYOUT.h-1)*HH;
+  cam={x:(minX+maxX)/2, y:(minY+maxY)/2};
+  zoom=Math.min((VW()-80)/(maxX-minX+120),(VH()-80)/(maxY-minY+120));
+  zoom=Math.max(0.25,Math.min(zoom,2.5));
+  document.getElementById('zoomLabel').textContent=Math.round(zoom*100)+'%';
+  draw();
+}
+
+/* ===== 绘制 ===== */
+const TERRAIN={g:'#3c5229',p:'#7d6038',s:'#a58a55',l:'#8f8f86',v:'#556026',
+  w:'#45632f',n:'#48632f',c:'#a89468',y:'#c0a86a'};
+
+function drawDiamond(cx,cy,fill,stroke,lw){
+  // 菱形尺寸必须跟着 zoom 缩放：格心已由 w2s() 乘过 zoom，
+  // 若这里仍用固定 HW/HH，放大时格距被拉开、瓦片却不变大 → 露黑缝（用户 12-11 反馈）。
+  const w=HW*zoom, h=HH*zoom;
+  ctx.beginPath();
+  ctx.moveTo(cx,cy-h); ctx.lineTo(cx+w,cy); ctx.lineTo(cx,cy+h); ctx.lineTo(cx-w,cy);
+  ctx.closePath();
+  if(fill){ctx.fillStyle=fill;ctx.fill();}
+  // 描边保持屏幕空间固定线宽，缩放时不会变粗/变淡；给半个像素外扩避免相邻瓦片描边叠出色带
+  if(stroke){ctx.lineWidth=lw||1;ctx.strokeStyle=stroke;ctx.stroke();}
+}
+
+/* 占格框：沿等距网格两条轴连续伸缩的平行四边形。
+   与游戏 iso_prop.gd 一致——锚点格 (p.x,p.y) 是最南格，fw 沿 (+x,-y) 方向、fh 沿 (-x,-y)?
+   实际角点：北=(x-fw+1,y-fh+1) 上顶点，东=(x,y-fh+1) 右顶点，
+            南=(x,y) 下顶点，西=(x-fw+1,y) 左顶点。
+   fw/fh 允许小数；四条边方向恒为 (HW,HH) 与 (-HW,HH)，夹角永远 = 菱形夹角，不会因缩放改变。 */
+function footprintWorld(p, fw, fh){
+  const c=(gx,gy)=>({x:(gx-gy)*HW, y:(gx+gy)*HH});
+  const n=c(p.x-fw+1, p.y-fh+1), e=c(p.x, p.y-fh+1);
+  const s=c(p.x, p.y),           w=c(p.x-fw+1, p.y);
+  return [ {x:n.x,   y:n.y-HH}, {x:e.x+HW, y:e.y},
+           {x:s.x,   y:s.y+HH}, {x:w.x-HW, y:w.y} ];
+}
+function drawFootprint(p, ff){
+  const pts=footprintWorld(p, ff.fw, ff.fh).map(q=>w2s(q.x,q.y));
+  ctx.beginPath();
+  ctx.moveTo(pts[0].x,pts[0].y);
+  for(let i=1;i<4;i++) ctx.lineTo(pts[i].x,pts[i].y);
+  ctx.closePath();
+  ctx.fillStyle='rgba(192,90,74,0.22)'; ctx.fill();
+  ctx.lineWidth=2; ctx.strokeStyle=red0?'#e07a68':'#c05a4a'; ctx.stroke();
+}
+
+/* 精灵相对锚点格的局部位置 —— 与游戏 main.gd + iso_prop.gd 两条路径一致：
+   有 sx/sy 快照 → sprite=(sx+xOff, sy+ndy)（sy 已烘进 yOff）
+   无快照        → sprite=(-mox*msx+xOff, (multi?HH:0)-moy*msy+yOff)
+   工作台这条老记录就没有 sx/sy，早先编辑器直接取 p.sx 得到 NaN、画不出来。 */
+function spriteOffset(p){
+  const t=TPL[p.name]||{msx:1,msy:1,mox:0,moy:0,fw:1,fh:1,yOff:0};
+  const msx=p.msx!==undefined?p.msx:t.msx, msy=p.msy!==undefined?p.msy:t.msy;
+  const ff=footOf(p);
+  const multi=(ff.fw*ff.fh)>1;
+  // 有 sx/sy 快照：走快照优先（保持与游戏既有摆位像素级一致）
+  if(p.sx!==undefined && p.sy!==undefined)
+    return {x:p.sx+(p.xOff||0), y:p.sy+(p.ndy||0), msx, msy, anchor:'snapshot'};
+  // 无快照：msx/msy 改为沿等距两轴缩放。锚点 (mox,moy) 经 A 变换后仍落在南顶点。
+  //   旧: off=(-mox*msx, (multi?HH:0)-moy*msy)  →  缩放点是屏幕轴对齐的
+  //   新: 先算出"未缩放时 mox,moy 该落在的世界点"，再减去 A·(mox,moy)
+  const A=isoAffine(msx,msy);
+  const am=applyA(A, t.mox, t.moy);
+  // 未缩放基准：mox,moy 落在 footprint 南顶点（多格 +(0,HH)），x 方向以格心为原点
+  const anchorX=0+(p.xOff||0);
+  const anchorY=(multi?HH:0)+(p.yOff||0);
+  return {x:anchorX-am.x, y:anchorY-am.y, msx, msy, anchor:'affine', A};
+}
+
+function draw(){
+  if(!cv.width) return;
+  ctx.save();
+  ctx.fillStyle='#14120f'; ctx.fillRect(0,0,VW(),VH());
+
+  // 地表网格（只读，颜色仅作参照）
+  const rows=LAYOUT.rows||[];
+  for(let y=0;y<LAYOUT.h;y++){
+    for(let x=0;x<LAYOUT.w;x++){
+      const c=iso(x,y), s=w2s(c.x,c.y);
+      if(s.x<-HW*zoom||s.x>VW()+HW*zoom||s.y<-HH*zoom||s.y>VH()+HH*zoom) continue;
+      const ch=(rows[y]||'g')[x]||'g';
+      drawDiamond(s.x,s.y,TERRAIN[ch]||TERRAIN.g,'rgba(0,0,0,0.22)',1);
+    }
+  }
+
+  // 物件：按深度（x+y）排序，和游戏 y-sort 一致；multi 用实例自己的占格
+  const order=LAYOUT.props.map((p,i)=>{
+    const ff=footOf(p);
+    return {p,i,dep:p.x+p.y+(ff.fw*ff.fh>1?0.01:0)};
+  }).sort((a,b)=>a.dep-b.dep);
+
+  for(const {p,i} of order){
+    const t=TPL[p.name]; if(!t) continue;
+    const base=iso(p.x,p.y);
+    const off=spriteOffset(p);
+    const left=base.x+off.x, top=base.y+off.y;
+    const s=w2s(left,top);
+    const im=IMG[p.name];
+    const msx=off.msx, msy=off.msy;
+    if(im.complete && im.naturalWidth){
+      try{
+        if(off.anchor==='affine'){
+          // 沿等距两轴缩放：用 canvas 变换矩阵绘制原尺寸贴图
+          const A=off.A, k=zoom;
+          ctx.save();
+          ctx.translate(s.x,s.y);
+          ctx.transform(A.a11*k, A.a21*k, A.a12*k, A.a22*k, 0,0);
+          ctx.drawImage(im,0,0);
+          ctx.restore();
+        }else{
+          const dw=im.width*msx*zoom, dh=im.height*msy*zoom;
+          ctx.drawImage(im,s.x,s.y,dw,dh);
+        }
+      }catch(e){}
+    }else{
+      ctx.fillStyle='#5a5040'; ctx.fillRect(s.x,s.y,20*zoom,20*zoom);
+    }
+    if(i===sel){
+      // 选中：占格高亮——沿网格两轴连续伸缩的平行四边形（fw/fh 可为小数，角度恒定）
+      drawFootprint(p, footOf(p));
+      // 锚点格标记
+      const a=w2s(base.x,base.y);
+      ctx.beginPath();ctx.arc(a.x,a.y,4,0,Math.PI*2);ctx.fillStyle='#e8ddc4';ctx.fill();
+    }
+  }
+
+  // 鼠标所在格
+  const hc=iso(hover.x,hover.y), hs=w2s(hc.x,hc.y);
+  drawDiamond(hs.x,hs.y,'rgba(216,187,120,0.14)','rgba(216,187,120,0.7)',1);
+  ctx.restore();
+}
+let red0=false; setInterval(()=>{red0=!red0;draw();},600);
+
+/* ===== 命中测试（用精灵显示矩形，粗略足够）===== */
+function hitTest(sx,sy){
+  const w=s2w(sx,sy);
+  for(let i=LAYOUT.props.length-1;i>=0;i--){
+    const p=LAYOUT.props[i], t=TPL[p.name]; if(!t) continue;
+    const base=iso(p.x,p.y), off=spriteOffset(p);
+    const left=base.x+off.x, top=base.y+off.y;
+    const im=IMG[p.name], msx=off.msx, msy=off.msy;
+    const W=im.naturalWidth||t.mox*2, H=im.naturalHeight||t.moy*2;
+    if(off.anchor==='affine'){
+      // 仿射绘制：用 A 的逆矩阵把世界点换回贴图局部坐标，判断是否落在 [0,W]×[0,H]
+      const A=off.A, det=A.a11*A.a22-A.a12*A.a21;
+      const dx=w.x-left, dy=w.y-top;
+      const u=( A.a22*dx - A.a12*dy)/det;
+      const v=(-A.a21*dx + A.a11*dy)/det;
+      if(u>=0&&u<=W&&v>=0&&v<=H) return i;
+    }else{
+      const wpx=W*msx, hpx=H*msy;
+      if(w.x>=left&&w.x<=left+wpx&&w.y>=top&&w.y<=top+hpx) return i;
+    }
+  }
+  return -1;
+}
+
+/* ===== 交互 ===== */
+cv.addEventListener('mousedown',e=>{
+  const s=evPos(e);
+  if(e.button===2||e.button===1){
+    drag={mode:'pan',startScreen:s,cam0:{...cam}}; return;
+  }
+  if(e.button!==0) return;
+  const idx=hitTest(s.x,s.y);
+  if(idx<0){ sel=-1; draw(); refreshInspector(); return; }
+  if(sel!==idx){ sel=idx; draw(); refreshInspector(); }
+  const p=LAYOUT.props[idx];
+  pushHistory();
+  drag={mode:e.shiftKey?'pixel':'cell',idx,startW:s2w(s.x,s.y),
+    origX:p.x,origY:p.y,origXOff:p.xOff||0,origNDY:p.ndy||0};
+});
+window.addEventListener('mousemove',e=>{
+  const s=evPos(e);
+  if(drag){
+    if(drag.mode==='pan'){
+      cam.x=drag.cam0.x-(s.x-drag.startScreen.x)/zoom;
+      cam.y=drag.cam0.y-(s.y-drag.startScreen.y)/zoom;
+    }else{
+      const w=s2w(s.x,s.y), dx=w.x-drag.startW.x, dy=w.y-drag.startW.y;
+      const p=LAYOUT.props[drag.idx];
+      if(drag.mode==='cell'){
+        const anchor=iso(drag.origX,drag.origY);
+        const c=cellOf(anchor.x+dx,anchor.y+dy);
+        p.x=c.x; p.y=c.y;
+      }else{
+        p.xOff=r1(drag.origXOff+dx); p.ndy=r1(drag.origNDY+dy);
+      }
+    }
+    draw(); refreshInspector(); return;
+  }
+  const w=s2w(s.x,s.y); hover=cellOf(w.x,w.y);
+  document.getElementById('hoverCell').textContent=`${hover.x}, ${hover.y}`;
+  draw();
+});
+window.addEventListener('mouseup',()=>{drag=null;});
+cv.addEventListener('contextmenu',e=>e.preventDefault());
+cv.addEventListener('wheel',e=>{
+  e.preventDefault();
+  const s=evPos(e), before=s2w(s.x,s.y);
+  zoom*= e.deltaY<0?1.12:1/1.12;
+  zoom=Math.max(0.2,Math.min(zoom,4));
+  const after=s2w(s.x,s.y);
+  cam.x+=before.x-after.x; cam.y+=before.y-after.y;
+  document.getElementById('zoomLabel').textContent=Math.round(zoom*100)+'%';
+  draw();
+},{passive:false});
+
+window.addEventListener('keydown',e=>{
+  if(['INPUT','TEXTAREA'].includes(document.activeElement.tagName)) return;
+  if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='z'){e.preventDefault();undo();return;}
+  if(sel<0) return;
+  const p=LAYOUT.props[sel], step=e.shiftKey?4:1;
+  if(e.key==='Delete'||e.key==='Backspace'){
+    e.preventDefault(); pushHistory(); LAYOUT.props.splice(sel,1); sel=-1;
+    draw(); refreshInspector(); return;
+  }
+  let ch=false;
+  if(e.key==='ArrowLeft'){p.xOff=r1((p.xOff||0)-step);ch=true;}
+  if(e.key==='ArrowRight'){p.xOff=r1((p.xOff||0)+step);ch=true;}
+  if(e.key==='ArrowUp'){p.ndy=r1((p.ndy||0)-step);ch=true;}
+  if(e.key==='ArrowDown'){p.ndy=r1((p.ndy||0)+step);ch=true;}
+  if(ch){e.preventDefault();draw();refreshInspector();}
+});
+
+/* ===== 左侧物件栏 ===== */
+function buildPalette(){
+  const box=document.getElementById('palList');
+  box.innerHTML='';
+  for(const [name,t] of Object.entries(TPL)){
+    const d=document.createElement('div'); d.className='pal-item';
+    d.innerHTML=`<img src="../assets/${t.img}" alt=""><div><b>${name}</b><small>${t.fw}×${t.fh} 格</small></div>`;
+    d.onclick=()=>addProp(name);
+    box.appendChild(d);
+  }
+}
+function addProp(name){
+  pushHistory();
+  const t=TPL[name], multi=t.fw*t.fh>1;
+  // 默认精灵局部位置 = 编辑器的基准偏移公式（和 level_editor 一致）
+  const sx=r1(-t.mox*t.msx);
+  const sy=r1((multi?HH:0)-t.moy*t.msy+t.yOff);
+  const c=cellOf(cam.x,cam.y);
+  LAYOUT.props.push({name, x:c.x, y:c.y, xOff:0, yOff:t.yOff, sx, sy,
+    ndy:0, msx:r5(t.msx), msy:r5(t.msy)});
+  sel=LAYOUT.props.length-1; draw(); refreshInspector(); msg(`已新增 ${name}`);
+}
+
+/* ===== 右侧属性 ===== */
+const F={x:'fX',y:'fY',xOff:'fXOff',yOff:'fYOff',sx:'fSX',sy:'fSY',ndy:'fNDY',msx:'fMSX',msy:'fMSY',fw:'fFW',fh:'fFH'};
+// 占格尺寸取值：实例自带优先，否则回退到类型原型（TPL）。最小 1，允许小数（沿等距轴连续伸缩）。
+function footOf(p){
+  const t=TPL[p.name]||{fw:1,fh:1};
+  const r4=v=>Math.round(v*10000)/10000;
+  return {fw:Math.max(1, r4(p.fw!==undefined?p.fw:t.fw)),
+          fh:Math.max(1, r4(p.fh!==undefined?p.fh:t.fh))};
+}
+function refreshInspector(){
+  const empty=document.getElementById('selEmpty'), box=document.getElementById('selBox');
+  if(sel<0||!LAYOUT.props[sel]){ empty.style.display='block'; box.style.display='none'; return; }
+  empty.style.display='none'; box.style.display='block';
+  const p=LAYOUT.props[sel];
+  document.getElementById('selName').textContent=p.name;
+  for(const [k,id] of Object.entries(F)) document.getElementById(id).value=p[k]!==undefined?p[k]:'';
+}
+for(const [k,id] of Object.entries(F)){
+  document.getElementById(id).addEventListener('change',e=>{
+    if(sel<0) return;
+    let v=parseFloat(e.target.value); if(isNaN(v)) return;
+    // 占格 fw/fh：≥1 的小数（沿等距两轴连续伸缩，最小 1×1），写回实例并即时重绘红框
+    if(k==='fw'||k==='fh') v=Math.round(Math.max(1,v)*10000)/10000;
+    pushHistory();
+    LAYOUT.props[sel][k]=(k==='x'||k==='y')?Math.round(v):v;
+    e.target.value=LAYOUT.props[sel][k];
+    draw();
+  });
+}
+document.getElementById('btnZero').onclick=()=>{
+  if(sel<0)return; pushHistory();
+  LAYOUT.props[sel].xOff=0; LAYOUT.props[sel].ndy=0; draw(); refreshInspector();
+};
+document.getElementById('btnDup').onclick=()=>{
+  if(sel<0)return; pushHistory();
+  const c=JSON.parse(JSON.stringify(LAYOUT.props[sel]));
+  c.x+=1; LAYOUT.props.push(c); sel=LAYOUT.props.length-1; draw(); refreshInspector();
+};
+document.getElementById('btnDel').onclick=()=>{
+  if(sel<0)return; pushHistory(); LAYOUT.props.splice(sel,1); sel=-1; draw(); refreshInspector();
+};
+
+/* ===== 导入 / 导出 ===== */
+function buildExport(){
+  const out={
+    h:LAYOUT.h, ox:LAYOUT.ox, oy:LAYOUT.oy,
+    // 只输出物件原本带有的字段：工作台那条没有 sx/sy，补上会让游戏改走
+    // "快照优先"路径、位置被算歪。其余字段原样带回。
+    props:LAYOUT.props.map(p=>{
+      const o={msx:p.msx, msy:p.msy, name:p.name, x:p.x, xOff:p.xOff, y:p.y, yOff:p.yOff};
+      for(const k of ['ndy','sx','sy']) if(p[k]!==undefined) o[k]=p[k];
+      // 占格只在与类型原型不同时才导出：未改过的物件保持原样，round-trip 零漂移
+      const t=TPL[p.name];
+      if(t){
+        const ff=footOf(p);
+        if(p.fw!==undefined && ff.fw!==t.fw) o.fw=ff.fw;
+        if(p.fh!==undefined && ff.fh!==t.fh) o.fh=ff.fh;
+      }
+      return o;
+    }),
+    rows:LAYOUT.rows, spawn:LAYOUT.spawn, w:LAYOUT.w
+  };
+  return JSON.stringify(out,null,1);
+}
+function showJSON(){
+  const s=buildExport();
+  document.getElementById('jsonBox').value=s;
+  document.getElementById('propCount').textContent=LAYOUT.props.length;
+  return s;
+}
+document.getElementById('btnExport').onclick=()=>{
+  showJSON(); msg('已生成 JSON，见右下角文本框，复制发我即可');
+};
+document.getElementById('btnDownload').onclick=()=>{
+  const s=showJSON();
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(new Blob([s],{type:'application/json'}));
+  a.download='layout_v2.editor.json'; a.click();
+  setTimeout(()=>URL.revokeObjectURL(a.href),2000);
+  msg('已下载 layout_v2.editor.json');
+};
+document.getElementById('btnCopy').onclick=async()=>{
+  const s=showJSON();
+  try{ await navigator.clipboard.writeText(s); msg('JSON 已复制到剪贴板'); }
+  catch(e){ document.getElementById('jsonBox').select(); msg('请手动复制选中文本'); }
+};
+document.getElementById('btnImport').onclick=()=>document.getElementById('io').click();
+document.getElementById('io').addEventListener('change',e=>{
+  const f=e.target.files[0]; if(!f)return;
+  const fr=new FileReader();
+  fr.onload=()=>{
+    try{
+      const d=JSON.parse(fr.result);
+      if(!Array.isArray(d.props)||!Array.isArray(d.rows)) throw Error('缺 props / rows');
+      pushHistory(); LAYOUT=d; sel=-1;
+      document.getElementById('mapSize').textContent=`${d.w}×${d.h}`;
+      document.getElementById('propCount').textContent=d.props.length;
+      fit(); msg('导入成功');
+    }catch(err){ msg('导入失败：'+err.message); }
+  };
+  fr.readAsText(f); e.target.value='';
+});
+document.getElementById('btnFit').onclick=fit;
+
+function msg(s){ document.getElementById('msg').textContent=s; }
+
+/* ===== 启动 ===== */
+buildPalette();
+document.getElementById('mapSize').textContent=`${LAYOUT.w}×${LAYOUT.h}`;
+document.getElementById('propCount').textContent=LAYOUT.props.length;
+requestAnimationFrame(()=>{resize();fit();});
+</script>
+</body>
+</html>

@@ -539,6 +539,217 @@ if (fs.existsSync(yellow)) {
   }
   console.log('已附加黄砖路瓦片 row4/5 col0..1 ×', n, '来自', yellow, `(${oldH}→${finalH})`);
 }
+// ---- 附加 AI 米黄石砖试验格（row4 col4，1 格，字符 y）----
+// assets/raw/tiles_yellow_test.png 是 64×32 的单格米黄砖，贴到 atlas(4,4)。
+// 原为手工贴入，生成器本身不产生；重跑会冲掉，导致地图里 y 格变黑。素材从 _bak 备份提取。
+const yellowTest = 'assets/raw/tiles_yellow_test.png';
+if (fs.existsSync(yellowTest)) {
+  const { readPNG } = require('./_pnglib.js');
+  const y = readPNG(yellowTest); // 64x32 = 1 格
+  const ax = 4, ay = 4;
+  for (let yy = 0; yy < TH; yy++) for (let xx = 0; xx < TW; xx++) {
+    const s = (yy * y.w + xx) * 4;
+    const d = ((ay * TH + yy) * W + ax * TW + xx) * 4;
+    if (s + 3 < y.data.length) {
+      finalBuf[d] = y.data[s]; finalBuf[d+1] = y.data[s+1];
+      finalBuf[d+2] = y.data[s+2]; finalBuf[d+3] = y.data[s+3];
+    }
+  }
+  console.log('已附加米黄试验格 row4 col4 × 1 来自', yellowTest);
+}
+// ---- 附加用户提供的黄土瓦片（row3 col7，1 格）----
+// assets/raw/tiles_huangtu.png 是 64×32 的 1 格土黄菱形，贴到 atlas(7,3)。
+// row3 由草地附加段扩到 8 列；col7 空着，正好放黄土。素材由导入脚本从 huangtu1.png 切出。
+const huangtu = 'assets/raw/tiles_huangtu.png';
+if (fs.existsSync(huangtu)) {
+  const { readPNG } = require('./_pnglib.js');
+  const h = readPNG(huangtu); // 64x32 = 1 格
+  const ax = 7, ay = 3;
+  for (let y = 0; y < TH; y++) for (let x = 0; x < TW; x++) {
+    const s = (y * h.w + x) * 4;
+    const d = ((ay * TH + y) * W + ax * TW + x) * 4;
+    if (s + 3 < h.data.length) {
+      finalBuf[d] = h.data[s]; finalBuf[d+1] = h.data[s+1];
+      finalBuf[d+2] = h.data[s+2]; finalBuf[d+3] = h.data[s+3];
+    }
+  }
+  console.log('已附加黄土瓦片 row3 col7 × 1 来自', huangtu);
+}
+// ---- 附加黄土变体 2/3（右上暗纹 + 下方纯色）到空格 (6,1)(7,1)----
+// assets/raw/tiles_huangtu_2.png 是 128×32 的 2 格图集，贴到 atlas(6,1)(7,1)。
+// 加上 (7,3) 的原图左上块，共 3 个黄土变体，对应 main.gd HUANGTU_TILES。
+const huangtu2 = 'assets/raw/tiles_huangtu_2.png';
+if (fs.existsSync(huangtu2)) {
+  const { readPNG } = require('./_pnglib.js');
+  const h2 = readPNG(huangtu2); // 128x32 = 2 格
+  const cells = [[6,1],[7,1]];
+  for (let i = 0; i < cells.length; i++) {
+    const ax = cells[i][0], ay = cells[i][1];
+    for (let y = 0; y < TH; y++) for (let x = 0; x < TW; x++) {
+      const s = (y * h2.w + i * TW + x) * 4;
+      const d = ((ay * TH + y) * W + ax * TW + x) * 4;
+      if (s + 3 < h2.data.length) {
+        finalBuf[d] = h2.data[s]; finalBuf[d+1] = h2.data[s+1];
+        finalBuf[d+2] = h2.data[s+2]; finalBuf[d+3] = h2.data[s+3];
+      }
+    }
+  }
+  console.log('已附加黄土变体2/3 (6,1)(7,1) × 2 来自', huangtu2);
+}
+// ---- 附加草土过渡瓦片（row6/7，共 16 格）----
+// assets/raw/tiles_transition.png 是 512×64 的 8×2 图集，row6=掩码0-7、row7=掩码8-15，
+// 顺序对应 main.gd 的 TRANSITION_CHARS="0123456789ABCDEF"。
+// 这些瓦片是以前手工贴进图集的，生成器本身不产生；没有这段时重跑会把它们冲掉，
+// 地图里 0-9A-F 过渡格会指向空格 → 渲染成黑块。素材从 _bak_stone_merge 备份提取。
+const transition = 'assets/raw/tiles_transition.png';
+if (fs.existsSync(transition)) {
+  const { readPNG } = require('./_pnglib.js');
+  const t = readPNG(transition); // 512x64 = 8×2 格
+  // 确保图集至少 8 行高（黄砖段已扩到 8 行；若将来黄砖被移除，这里兜底扩高）
+  if (finalH < TH * 8) {
+    const grown = Buffer.alloc(W * TH * 8 * 4, 0);
+    finalBuf.copy(grown, 0, 0, finalBuf.length);
+    finalBuf = grown;
+    finalH = TH * 8;
+  }
+  let n = 0;
+  for (let j = 0; j < 2; j++) {
+    for (let i = 0; i < 8; i++) {
+      for (let y = 0; y < TH; y++) for (let x = 0; x < TW; x++) {
+        const s = ((j * TH + y) * t.w + i * TW + x) * 4;
+        const d = (((6 + j) * TH + y) * W + i * TW + x) * 4;
+        if (s + 3 < t.data.length) {
+          finalBuf[d] = t.data[s]; finalBuf[d+1] = t.data[s+1];
+          finalBuf[d+2] = t.data[s+2]; finalBuf[d+3] = t.data[s+3];
+        }
+      }
+      n++;
+    }
+  }
+  console.log('已附加草土过渡瓦片 row6/7 ×', n, '来自', transition);
+}
+// ---- 附加手绘石砖瓦片（13 格，固定坐标，字符 a/b/d/e/h/i/j/k/q/r/t/u/x）----
+// assets/raw/tiles_brick_13.png 是与主图集同尺寸(512×256)的遮罩图：仅 BRICK_TILES 的 13 格有像素，
+// 其余全透明。整图叠加、alpha>0 才覆盖，坐标天然对齐，不会碰到黄砖/米黄/过渡/黄土。
+// 这些石砖是 2026-12-12 手工并入主图集的，生成器本身不产生；重跑会冲掉，地图里石砖格变黑。
+// 素材从 _bak_stone_merge/tiles_ground_before_replace_updown.png 提取；
+// ⚠️ 该快照是「替换上/下内角之前」的版本——2026-12-16 已把遮罩与主图集的 t(7,5)/u(4,2)
+// 两格按用户最终改好的源图（assets/raw/tiles_inner_up.png / tiles_inner_down.png，
+// 原 shizhuan12/13）重贴，逐像素一致；--tileset-test 会逐像素守住，回退立刻报错。
+const brick = 'assets/raw/tiles_brick_13.png';
+if (fs.existsSync(brick)) {
+  const { readPNG } = require('./_pnglib.js');
+  const b = readPNG(brick); // 512x256 遮罩
+  let over = 0;
+  for (let p = 0; p < W * finalH; p++) {
+    const s = p * 4;
+    if (s + 3 < b.data.length && b.data[s + 3] > 0) {
+      finalBuf[s] = b.data[s]; finalBuf[s+1] = b.data[s+1];
+      finalBuf[s+2] = b.data[s+2]; finalBuf[s+3] = b.data[s+3];
+      over++;
+    }
+  }
+  console.log('已附加手绘石砖 13 格（覆盖像素', over, '）来自', brick);
+}
+// ---- 附加室内木地板瓦片（1 格，atlas (6,2)）----
+// assets/raw/tiles_muban.png 是 64×32 的单格木板菱形，贴到 atlas(6,2)。
+// 素材来自 D:/像素小游戏/DIYsucai/muban2.png（2026-12-25 替换原 muban1.png，128×64 → 64×32）。
+// 生成器本身不产生它，靠这段保证重跑不丢；对应 main.gd 地表字符 W / level_editor.gd ATLAS_MUBAN。
+const muban = 'assets/raw/tiles_muban.png';
+if (fs.existsSync(muban)) {
+  const { readPNG } = require('./_pnglib.js');
+  const mb = readPNG(muban); // 64x32 = 1 格
+  const ax = 6, ay = 2;
+  for (let y = 0; y < TH; y++) for (let x = 0; x < TW; x++) {
+    const s = (y * mb.w + x) * 4;
+    const d = ((ay * TH + y) * W + ax * TW + x) * 4;
+    if (s + 3 < mb.data.length) {
+      finalBuf[d] = mb.data[s]; finalBuf[d+1] = mb.data[s+1];
+      finalBuf[d+2] = mb.data[s+2]; finalBuf[d+3] = mb.data[s+3];
+    }
+  }
+  console.log('已附加室内木地板 (6,2) × 1 来自', muban);
+}
+// ---- 附加茅屋石板地板 4 变体（row8 col0..3，字符 S）----
+// 素材来自 D:/像素小游戏/DIYsucai/shiban1.png（256×128 → 4 块 128×64 BOX 2× 降采样到 64×32），
+// 逐块保存在 assets/raw/tiles_shiban_1..4.png，生成器靠这段保证重跑不丢（与 main.gd SHIBAN_TILES 对应）。
+if (finalH < TH * 9) {
+  const oldH = finalH;
+  const grown = Buffer.alloc(W * TH * 9 * 4, 0);
+  finalBuf.copy(grown, 0, 0, W * oldH * 4);
+  finalBuf = grown;
+  finalH = TH * 9;
+  console.log('已扩展图集至 9 行以容纳石板地板');
+}
+for (let i = 1; i <= 4; i++) {
+  const sp = 'assets/raw/tiles_shiban_' + i + '.png';
+  if (!fs.existsSync(sp)) continue;
+  const { readPNG } = require('./_pnglib.js');
+  const sb = readPNG(sp); // 64x32 = 1 格
+  const ax = i - 1, ay = 8;
+  for (let y = 0; y < TH; y++) for (let x = 0; x < TW; x++) {
+    const s = (y * sb.w + x) * 4;
+    const d = ((ay * TH + y) * W + ax * TW + x) * 4;
+    if (s + 3 < sb.data.length) {
+      finalBuf[d] = sb.data[s]; finalBuf[d+1] = sb.data[s+1];
+      finalBuf[d+2] = sb.data[s+2]; finalBuf[d+3] = sb.data[s+3];
+    }
+  }
+}
+// ---- 附加草×黄土过渡 16 块（row9/10 col0..7，字符 GHIJKLMNOPQRTUVX）----
+// 由 tools/gen_dual_grass_huangtu.js 生成 assets/tiles_dual_grass_huangtu.png（4×4，掩码 m 在 (m%4,m/4)），
+// 按与主程序/编辑器相同的映射 (m%8, 9+m/8) 追加；重跑生成器不丢。
+if (finalH < TH * 11) {
+  const oldH = finalH;
+  const grown = Buffer.alloc(W * TH * 11 * 4, 0);
+  finalBuf.copy(grown, 0, 0, W * oldH * 4);
+  finalBuf = grown;
+  finalH = TH * 11;
+  console.log('已扩展图集至 11 行以容纳草黄土过渡');
+}
+const dyAtlas = 'assets/tiles_dual_grass_huangtu.png';
+if (fs.existsSync(dyAtlas)) {
+  const { readPNG } = require('./_pnglib.js');
+  const dy = readPNG(dyAtlas); // 256x128 = 4x4 块 64x32
+  for (let m = 0; m < 16; m++) {
+    const sx = (m % 4) * TW, sy = Math.floor(m / 4) * TH;
+    const ax = m % 8, ay = 9 + Math.floor(m / 8);
+    for (let y = 0; y < TH; y++) for (let x = 0; x < TW; x++) {
+      const s = ((sy + y) * dy.w + sx + x) * 4;
+      const d = ((ay * TH + y) * W + ax * TW + x) * 4;
+      if (s + 3 < dy.data.length) {
+        finalBuf[d] = dy.data[s]; finalBuf[d+1] = dy.data[s+1];
+        finalBuf[d+2] = dy.data[s+2]; finalBuf[d+3] = dy.data[s+3];
+      }
+    }
+  }
+  console.log('已附加草黄土过渡 16 块 row9/10 col0..7 来自', dyAtlas);
+}
+// 山贼屋木板 4 变体（muban3.png 768×384，3× 还原 256×128 后四象限 128×64 BOX 2× 降采样，
+// 去深灰背景 (28,30,33) 硬 alpha 64×32；重跑生成器不丢，与 main.gd BANDIT_WOOD_TILES 字符 Y 对应）。
+if (finalH < TH * 12) {
+  const oldH = finalH;
+  const grown = Buffer.alloc(W * TH * 12 * 4, 0);
+  finalBuf.copy(grown, 0, 0, W * oldH * 4);
+  finalBuf = grown;
+  finalH = TH * 12;
+  console.log('已扩展图集至 12 行以容纳山贼木板 4 变体');
+}
+for (let i = 0; i < 4; i++) {
+  const tp = 'assets/raw/tiles_bandit_wood_' + (i + 1) + '.png';
+  if (fs.existsSync(tp)) {
+    const t = readPNG(tp);
+    for (let y = 0; y < TH; y++) for (let x = 0; x < TW; x++) {
+      const s = (y * t.w + x) * 4;
+      const d = ((11 * TH + y) * W + i * TW + x) * 4;
+      if (s + 3 < t.data.length) {
+        finalBuf[d] = t.data[s]; finalBuf[d+1] = t.data[s+1];
+        finalBuf[d+2] = t.data[s+2]; finalBuf[d+3] = t.data[s+3];
+      }
+    }
+  }
+}
+console.log('已附加山贼木板 4 块 row11 col0..3');
 fs.writeFileSync(out, encodePNG(W, finalH, finalBuf));
 
 // 输出索引表，方便代码里映射
@@ -555,5 +766,15 @@ console.log(JSON.stringify({
     slab: [[2, 2], [3, 2]],
     gravel: [[0,4],[1,4],[2,4],[3,4],[0,5],[1,5],[2,5],[3,5],
              [0,6],[1,6],[2,6],[3,6],[0,7],[1,7],[2,7],[3,7]],
+    huangtu: [[7,3],[6,1],[7,1]],
+    muban: [[6,2]],
+    shiban: [[0,8],[1,8],[2,8],[3,8]],
+    bandit_wood: [[0,11],[1,11],[2,11],[3,11]],
+    transition: [[0,6],[1,6],[2,6],[3,6],[4,6],[5,6],[6,6],[7,6],
+                 [0,7],[1,7],[2,7],[3,7],[4,7],[5,7],[6,7],[7,7]],
+    huangtu_transition: [[0,9],[1,9],[2,9],[3,9],[4,9],[5,9],[6,9],[7,9],
+                         [0,10],[1,10],[2,10],[3,10],[4,10],[5,10],[6,10],[7,10]],
+    brick: [[4,2],[5,2],[2,4],[3,4],[5,4],[6,4],[7,4],
+            [2,5],[3,5],[4,5],[5,5],[6,5],[7,5]],
   },
 }));

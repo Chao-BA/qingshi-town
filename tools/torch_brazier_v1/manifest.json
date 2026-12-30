@@ -1,0 +1,239 @@
+{
+  "schema": "torch-brazier-package/v1",
+  "name": "Tripod Iron Brazier with Animated Pixel Flame",
+  "version": "1.0.0",
+  "description": "Two-layer 2D pixel-art prop. Static iron base; 8-frame looping flame overlay.",
+  "ai_instructions": {
+    "path": "AGENTS.md",
+    "bytes": 5364,
+    "sha256": "7b3c5ef655c405ed7624760272c32eb48dfffec823d7c32ee21ea0ac2c4e8043"
+  },
+  "coordinate_system": {
+    "origin": "top-left",
+    "x": "right",
+    "y": "down",
+    "units": "native_pixels"
+  },
+  "canvas": {
+    "width": 128,
+    "height": 160,
+    "rgba": true,
+    "premultiplied_alpha": false,
+    "antialiased": false
+  },
+  "recommended_pivot": {
+    "name": "bottom-center ground contact",
+    "native_xy": [
+      64,
+      153
+    ],
+    "normalized_xy": [
+      0.5,
+      0.95625
+    ],
+    "note": "Place both layers at identical top-left; pivot is only for positioning the whole prop."
+  },
+  "render": {
+    "blending": "normal alpha",
+    "filter": "nearest",
+    "mipmaps": false,
+    "integer_scale_recommended": true,
+    "draw_order": [
+      "base",
+      "flame"
+    ],
+    "alignment": "Draw each layer at the same world top-left; both share the same 128x160 canvas. Do not individually center layers. Never burn flame into base for animated version."
+  },
+  "layers": {
+    "base": {
+      "id": "base",
+      "type": "static",
+      "role": "tripod, bowl, logs and embers; no flame",
+      "file": {
+        "path": "assets/brazier_base_128x160.png",
+        "bytes": 2100,
+        "sha256": "b8bd76de678592dc91d5cb159fc08ba433b8f445d5603e7f32ce276f68a71138"
+      },
+      "opaque_bbox_xyxy_exclusive": [
+        21,
+        73,
+        108,
+        153
+      ]
+    },
+    "flame": {
+      "id": "flame",
+      "type": "animated_overlay",
+      "role": "flame only; transparent elsewhere",
+      "blend": "normal",
+      "uses_sheet_or_frames": true
+    }
+  },
+  "animation": {
+    "name": "burn",
+    "layer": "flame",
+    "loop": true,
+    "frame_count": 8,
+    "frame_duration_ms": 110,
+    "cycle_duration_ms": 880,
+    "nominal_fps": 9.0909090909,
+    "time_formula": "frame_index = int(floor(elapsed_ms / 110)) % 8",
+    "sheet": {
+      "file": {
+        "path": "assets/flame_sheet_8frames_1024x160.png",
+        "bytes": 4278,
+        "sha256": "0e8ce420bb3ea521affe8ecc8ff0cc2155f0ae2eac53ee94622c0bf372586221"
+      },
+      "layout": "horizontal",
+      "frames_left_to_right": 8,
+      "gap_px": 0
+    },
+    "frames": [
+      {
+        "index": 0,
+        "rect": {
+          "x": 0,
+          "y": 0,
+          "width": 128,
+          "height": 160
+        },
+        "file": {
+          "path": "assets/frames/flame_frame_00.png",
+          "bytes": 1011,
+          "sha256": "35404e722a6ab0f0d1936197998ac6a680d078b6180da334e1a91a1541474a46"
+        }
+      },
+      {
+        "index": 1,
+        "rect": {
+          "x": 128,
+          "y": 0,
+          "width": 128,
+          "height": 160
+        },
+        "file": {
+          "path": "assets/frames/flame_frame_01.png",
+          "bytes": 955,
+          "sha256": "37c5b3af4779513ce7829995799a7d5d104d1e4d897259ae48e43a5ecb9f5388"
+        }
+      },
+      {
+        "index": 2,
+        "rect": {
+          "x": 256,
+          "y": 0,
+          "width": 128,
+          "height": 160
+        },
+        "file": {
+          "path": "assets/frames/flame_frame_02.png",
+          "bytes": 958,
+          "sha256": "4246d58d68f99579b7251c2c6629262f0866ccf8e3d6d983c2c857ab9033c23d"
+        }
+      },
+      {
+        "index": 3,
+        "rect": {
+          "x": 384,
+          "y": 0,
+          "width": 128,
+          "height": 160
+        },
+        "file": {
+          "path": "assets/frames/flame_frame_03.png",
+          "bytes": 945,
+          "sha256": "fd6c7ebff7859d766d707eba45323ae6dbdfa9774aa8813a83ff331096ba5b2e"
+        }
+      },
+      {
+        "index": 4,
+        "rect": {
+          "x": 512,
+          "y": 0,
+          "width": 128,
+          "height": 160
+        },
+        "file": {
+          "path": "assets/frames/flame_frame_04.png",
+          "bytes": 986,
+          "sha256": "757f226007839dfb84cef602c18f4e2880d178e3241098c36c8e4ce022de56e9"
+        }
+      },
+      {
+        "index": 5,
+        "rect": {
+          "x": 640,
+          "y": 0,
+          "width": 128,
+          "height": 160
+        },
+        "file": {
+          "path": "assets/frames/flame_frame_05.png",
+          "bytes": 1053,
+          "sha256": "dfaa658ee64ce70a39cff7baad1eb9d872411f51abe2552a679babb67a29a9b6"
+        }
+      },
+      {
+        "index": 6,
+        "rect": {
+          "x": 768,
+          "y": 0,
+          "width": 128,
+          "height": 160
+        },
+        "file": {
+          "path": "assets/frames/flame_frame_06.png",
+          "bytes": 1020,
+          "sha256": "6b3eb2393e372ce62472146bb8e4e0ed7b2e568dbfe22b763e584143fa4ec4d4"
+        }
+      },
+      {
+        "index": 7,
+        "rect": {
+          "x": 896,
+          "y": 0,
+          "width": 128,
+          "height": 160
+        },
+        "file": {
+          "path": "assets/frames/flame_frame_07.png",
+          "bytes": 1027,
+          "sha256": "923d43fb8a139b18c3519ef3914967d771efdee74db898c071986aef8bf71547"
+        }
+      }
+    ],
+    "frames_are_alternatives": true,
+    "optional_runtime_logic": [
+      "Hide flame layer to extinguish; base stays.",
+      "Offset phase_ms per instance for desynchronised flicker.",
+      "Add engine-side warm light optionally; no light or ambient FX is baked into assets."
+    ]
+  },
+  "previews_only_do_not_ship_as_runtime_sprites": [
+    {
+      "path": "previews/torch_flame_loop_3x.gif",
+      "bytes": 22525,
+      "sha256": "555ff92168cb1e3c782df2bed1d115c7ce8706167bd9ad3d02a2778271d19212"
+    },
+    {
+      "path": "previews/flame_animation_contact_8.png",
+      "bytes": 19356,
+      "sha256": "345e7323aa8dfeb044beec4cc206d385d5ee242c8f6802e522c2356dab31a9bf"
+    },
+    {
+      "path": "previews/preview_torch_4x.png",
+      "bytes": 5699,
+      "sha256": "f10714cad0e1b86611706afe79d7363092b83a70f1250c2e0dc8267ba50ac899"
+    },
+    {
+      "path": "previews/preview_base_4x.png",
+      "bytes": 4953,
+      "sha256": "0761d7504197af795950a6d877d54d6ee81715b4139a1d8ad8080c0fc812c2d1"
+    }
+  ],
+  "example_integration": {
+    "path": "examples/TorchBrazier.gd",
+    "bytes": 1826,
+    "sha256": "addad05425ccfcbb15fbf2e193ee4103c6d04b0f6af85d66bb6d6735cda82c38"
+  }
+}

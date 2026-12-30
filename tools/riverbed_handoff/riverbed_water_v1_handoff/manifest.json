@@ -1,0 +1,838 @@
+{
+  "schema": "riverbed_water_handoff/v1",
+  "package": "riverbed_water_v1_handoff",
+  "status": "APPROVED visual target v1; fixed single water level; deliver to WorkBuddy for runtime implementation",
+  "language": "zh-CN",
+  "excluded_content": [
+    "lotus",
+    "water_lilies",
+    "plants_added_to_water"
+  ],
+  "approved_preset": {
+    "command": "python reference_impl/render_full_water_preview.py 2 --deep --wave-v2 --foam-move",
+    "waterline_lowering_px": 2,
+    "body_opacity_shallow_nominal": 0.8,
+    "body_opacity_deep_core_nominal": 0.9,
+    "depth_field": "DEPTH in render_full_water_preview.py",
+    "glints": "WAVE_V2 horizontal drifting glints",
+    "foam": "FOAM_MOVING lapping crests toward shore"
+  },
+  "preview_canvas": {
+    "width": 1136,
+    "height": 592,
+    "tile_px": [
+      64,
+      32
+    ],
+    "dual_grid_mask_bits": {
+      "T": 1,
+      "R": 2,
+      "B": 4,
+      "L": 8
+    }
+  },
+  "animation": {
+    "native_frames": 32,
+    "frame_step_ms": 120,
+    "loop_ms": 3840,
+    "foam_pattern_period_ms": 1920,
+    "gif_palette_colors": 160,
+    "gif_dither": "none"
+  },
+  "reference_metrics": {
+    "wet_pixels": 36820,
+    "canvas_pixels": 672512,
+    "water_coverage_per_mask": [
+      0,
+      149,
+      154,
+      396,
+      154,
+      303,
+      394,
+      647,
+      149,
+      391,
+      303,
+      638,
+      396,
+      650,
+      636,
+      1024
+    ],
+    "depth_quantiles_on_wet_0.05_0.25_0.50_0.75_0.95": [
+      0.0,
+      0.122,
+      0.402,
+      0.723,
+      0.913
+    ],
+    "foam_pixels_per_frame_pattern_16_repeated_twice": [
+      3203,
+      3489,
+      3649,
+      3190,
+      3005,
+      3307,
+      3508,
+      3056,
+      2930,
+      3257,
+      3166,
+      3247,
+      3101,
+      3433,
+      3281,
+      3384
+    ],
+    "unique_foam_frames": 16,
+    "adjacent_foam_mask_changed_px_min_median_max": [
+      370,
+      645,
+      1063
+    ],
+    "foam_rgb_colors": [
+      [
+        168,
+        207,
+        208
+      ],
+      [
+        207,
+        229,
+        222
+      ],
+      [
+        235,
+        242,
+        232
+      ],
+      [
+        248,
+        249,
+        240
+      ]
+    ],
+    "golden_frame00_equals_visual_preview_png": true,
+    "reference_cli_outputs_match_packaged_visuals_sha256": true
+  },
+  "implementation_notes": [
+    "Dry master tiles and visual_target are frozen; do not redesign.",
+    "Golden frames are raw RGB outputs; GIF is palette-quantized for viewing only.",
+    "Fields are world/screen-space, not per-tile repeating.",
+    "No adjustable water level or plants in v1; runtime may prebake the 32 RGBA frames if shaders are unsuitable."
+  ],
+  "file_count_excluding_manifest": 70,
+  "total_bytes_excluding_manifest": 4261237,
+  "files": [
+    {
+      "path": "AI_HANDOFF.md",
+      "role": "ai_implementation_contract",
+      "kind": "text/markdown",
+      "bytes": 10414,
+      "sha256": "c415c1689d173c9ac83f6d3ff93d0a5658e5df3e4f810f86ef33abaf00907a20"
+    },
+    {
+      "path": "dry_tileset/grass7-export.png",
+      "role": "grass_preview_backdrop_user_supplied",
+      "kind": "image/png",
+      "bytes": 755,
+      "sha256": "27da12d1a1f8d37050bcd22214875b3589d8c25ca04a80d4ddde4a1f8a8d9d4e",
+      "width": 64,
+      "height": 32,
+      "mode": "RGBA"
+    },
+    {
+      "path": "dry_tileset/README.md",
+      "role": "documentation",
+      "kind": "text/markdown",
+      "bytes": 8479,
+      "sha256": "1225cbb588b3b203f78d7c48f406f748d6a52ff977bcd7117d7f4c4344534ea3"
+    },
+    {
+      "path": "dry_tileset/riverbed_demo_scene.png",
+      "role": "dry_master_asset",
+      "kind": "image/png",
+      "bytes": 32243,
+      "sha256": "9b4ef096074f30846af7e184146ce35e25d243583c3c68d18de215ae6cde0510",
+      "width": 1136,
+      "height": 592,
+      "mode": "RGB"
+    },
+    {
+      "path": "dry_tileset/riverbed_master_256x128.png",
+      "role": "dry_master_asset",
+      "kind": "image/png",
+      "bytes": 5206,
+      "sha256": "e745f49f69f55a15ff8ac35c3bb78d9a5ab8c3b6aff4a6fd30d744fd7e56fbb4",
+      "width": 256,
+      "height": 128,
+      "mode": "RGBA"
+    },
+    {
+      "path": "dry_tileset/riverbed_master_261x133_1px_gutter.png",
+      "role": "dry_master_asset",
+      "kind": "image/png",
+      "bytes": 5752,
+      "sha256": "5aced2a25cfa1ff90826d8caca9bbc67bc86d33a6817af1c6204b4efb9a6597f",
+      "width": 261,
+      "height": 133,
+      "mode": "RGBA"
+    },
+    {
+      "path": "dry_tileset/riverbed_master_tileset.json",
+      "role": "data",
+      "kind": "application/json",
+      "bytes": 12996,
+      "sha256": "db25abe5ed19dcc55e70d0273f99113203e94855b9eaaf530dc6a5ff55c7c0e4"
+    },
+    {
+      "path": "dry_tileset/riverbed_master_tileset_preview.png",
+      "role": "dry_master_asset",
+      "kind": "image/png",
+      "bytes": 84714,
+      "sha256": "77c15d5a78b528f9c87c0e4c4cb5fa5fe832fd12fc3c82c2283816dba7611ee2",
+      "width": 998,
+      "height": 832,
+      "mode": "RGB"
+    },
+    {
+      "path": "dry_tileset/tiles/riverbed_mask_00.png",
+      "role": "dry_dual_grid_tile_rgba",
+      "kind": "image/png",
+      "bytes": 87,
+      "sha256": "264a61fe7a62cc83622f00bc89f7e0f4775d255c1d3905909c3240deea2d09b4",
+      "width": 64,
+      "height": 32,
+      "mode": "RGBA"
+    },
+    {
+      "path": "dry_tileset/tiles/riverbed_mask_01.png",
+      "role": "dry_dual_grid_tile_rgba",
+      "kind": "image/png",
+      "bytes": 563,
+      "sha256": "7bbee875f7846fd5e89dda80527f7496c9c81b04da22e3ac2bc527f19b821d6e",
+      "width": 64,
+      "height": 32,
+      "mode": "RGBA"
+    },
+    {
+      "path": "dry_tileset/tiles/riverbed_mask_02.png",
+      "role": "dry_dual_grid_tile_rgba",
+      "kind": "image/png",
+      "bytes": 550,
+      "sha256": "9d87d658ede696b6fa9da5148ad1a421b900cdae180cdacda321cc6fed1a67aa",
+      "width": 64,
+      "height": 32,
+      "mode": "RGBA"
+    },
+    {
+      "path": "dry_tileset/tiles/riverbed_mask_03.png",
+      "role": "dry_dual_grid_tile_rgba",
+      "kind": "image/png",
+      "bytes": 701,
+      "sha256": "2b2cf871099643dbadb5ef76d53cb1b44c59b532b47da9816e9c0751a2724ef2",
+      "width": 64,
+      "height": 32,
+      "mode": "RGBA"
+    },
+    {
+      "path": "dry_tileset/tiles/riverbed_mask_04.png",
+      "role": "dry_dual_grid_tile_rgba",
+      "kind": "image/png",
+      "bytes": 582,
+      "sha256": "2ad8ad31a48c691d8fcfa487525cccdc1cbc4f401cb319ebaf2206e4e3df5c29",
+      "width": 64,
+      "height": 32,
+      "mode": "RGBA"
+    },
+    {
+      "path": "dry_tileset/tiles/riverbed_mask_05.png",
+      "role": "dry_dual_grid_tile_rgba",
+      "kind": "image/png",
+      "bytes": 859,
+      "sha256": "6a3bfaaaa7bf2daab1d6ecee5e7b5eb58e8b750ec3be53f1879147077a724017",
+      "width": 64,
+      "height": 32,
+      "mode": "RGBA"
+    },
+    {
+      "path": "dry_tileset/tiles/riverbed_mask_06.png",
+      "role": "dry_dual_grid_tile_rgba",
+      "kind": "image/png",
+      "bytes": 665,
+      "sha256": "aa6775e77be2e7b2a5639f89cbbf0893e3340f04e9a4a74cee8060918cbfb048",
+      "width": 64,
+      "height": 32,
+      "mode": "RGBA"
+    },
+    {
+      "path": "dry_tileset/tiles/riverbed_mask_07.png",
+      "role": "dry_dual_grid_tile_rgba",
+      "kind": "image/png",
+      "bytes": 924,
+      "sha256": "5b2f093809ccc7c9c1376645d129ac26da662bc3c7d1636fe6075310b7f76500",
+      "width": 64,
+      "height": 32,
+      "mode": "RGBA"
+    },
+    {
+      "path": "dry_tileset/tiles/riverbed_mask_08.png",
+      "role": "dry_dual_grid_tile_rgba",
+      "kind": "image/png",
+      "bytes": 639,
+      "sha256": "52ffd82dc57092d47615b9804c5131da4272b58ab98f3e2672e30acb5eb62f01",
+      "width": 64,
+      "height": 32,
+      "mode": "RGBA"
+    },
+    {
+      "path": "dry_tileset/tiles/riverbed_mask_09.png",
+      "role": "dry_dual_grid_tile_rgba",
+      "kind": "image/png",
+      "bytes": 711,
+      "sha256": "77d0ba56a80df370c9d125c2d43241bfcad3d99101b8ac64933e72763ddce53b",
+      "width": 64,
+      "height": 32,
+      "mode": "RGBA"
+    },
+    {
+      "path": "dry_tileset/tiles/riverbed_mask_10.png",
+      "role": "dry_dual_grid_tile_rgba",
+      "kind": "image/png",
+      "bytes": 899,
+      "sha256": "d091f486f3d67718a75a97bc2b0b09f1c74f7935cdd9fef6af83e71bf63a192f",
+      "width": 64,
+      "height": 32,
+      "mode": "RGBA"
+    },
+    {
+      "path": "dry_tileset/tiles/riverbed_mask_11.png",
+      "role": "dry_dual_grid_tile_rgba",
+      "kind": "image/png",
+      "bytes": 822,
+      "sha256": "2f6b3527bb6d66eca16ecd10dc6b4182a1b265cadee606c61e9685072f08a71e",
+      "width": 64,
+      "height": 32,
+      "mode": "RGBA"
+    },
+    {
+      "path": "dry_tileset/tiles/riverbed_mask_12.png",
+      "role": "dry_dual_grid_tile_rgba",
+      "kind": "image/png",
+      "bytes": 790,
+      "sha256": "5328092e6c8ca2d32b626ce348084d56145ee5609116d8dbd70ecee7f1aee45b",
+      "width": 64,
+      "height": 32,
+      "mode": "RGBA"
+    },
+    {
+      "path": "dry_tileset/tiles/riverbed_mask_13.png",
+      "role": "dry_dual_grid_tile_rgba",
+      "kind": "image/png",
+      "bytes": 916,
+      "sha256": "de34016b111d37c13552f86f591cbb4f2569abc0eee5991a101d07ae0088e3c4",
+      "width": 64,
+      "height": 32,
+      "mode": "RGBA"
+    },
+    {
+      "path": "dry_tileset/tiles/riverbed_mask_14.png",
+      "role": "dry_dual_grid_tile_rgba",
+      "kind": "image/png",
+      "bytes": 934,
+      "sha256": "79ff5af4887d11bb765f4486b74b9cd6d7c61beb467d702fadcf84a23b631130",
+      "width": 64,
+      "height": 32,
+      "mode": "RGBA"
+    },
+    {
+      "path": "dry_tileset/tiles/riverbed_mask_15.png",
+      "role": "dry_dual_grid_tile_rgba",
+      "kind": "image/png",
+      "bytes": 715,
+      "sha256": "bac8d576e6fd63ca50e5ffa480d0fb586ac6fd1ca885f2c11ad8e7b9f576b4be",
+      "width": 64,
+      "height": 32,
+      "mode": "RGBA"
+    },
+    {
+      "path": "golden_frames/frame_00.png",
+      "role": "golden_raw_rgb_frame",
+      "kind": "image/png",
+      "bytes": 78188,
+      "sha256": "e69ed1a3e4fe65806f9cf8af2de784e9850cca8afb87b32ed6896a5777240697",
+      "width": 1136,
+      "height": 592,
+      "mode": "RGB"
+    },
+    {
+      "path": "golden_frames/frame_01.png",
+      "role": "golden_raw_rgb_frame",
+      "kind": "image/png",
+      "bytes": 78285,
+      "sha256": "2b79974115b34634d93bfccab73e048899f94ba0a05911c32dbc34dde70bc6ee",
+      "width": 1136,
+      "height": 592,
+      "mode": "RGB"
+    },
+    {
+      "path": "golden_frames/frame_02.png",
+      "role": "golden_raw_rgb_frame",
+      "kind": "image/png",
+      "bytes": 78286,
+      "sha256": "58c6a1b0357a63e084c5c068e1bc3c51e57c06863f405e6db2fe422eb3575d1a",
+      "width": 1136,
+      "height": 592,
+      "mode": "RGB"
+    },
+    {
+      "path": "golden_frames/frame_03.png",
+      "role": "golden_raw_rgb_frame",
+      "kind": "image/png",
+      "bytes": 78008,
+      "sha256": "ce92e66e1554d03a76414427b8ee8548786575e2adf8c5cb5f56efd4b6c849ca",
+      "width": 1136,
+      "height": 592,
+      "mode": "RGB"
+    },
+    {
+      "path": "golden_frames/frame_04.png",
+      "role": "golden_raw_rgb_frame",
+      "kind": "image/png",
+      "bytes": 77933,
+      "sha256": "1472c3310f225f147cf01384c2222bee28fdfdb2f6ce5b8409222ac45e7034e1",
+      "width": 1136,
+      "height": 592,
+      "mode": "RGB"
+    },
+    {
+      "path": "golden_frames/frame_05.png",
+      "role": "golden_raw_rgb_frame",
+      "kind": "image/png",
+      "bytes": 78117,
+      "sha256": "20390eb7903d2ce66c113fe6444a5a504ca9f10b3167821d5a7b2e3a807416e3",
+      "width": 1136,
+      "height": 592,
+      "mode": "RGB"
+    },
+    {
+      "path": "golden_frames/frame_06.png",
+      "role": "golden_raw_rgb_frame",
+      "kind": "image/png",
+      "bytes": 78894,
+      "sha256": "e89f0664c39e11f95a6ec1dcc20ce9c3178c18bce76271777205348c90ef4c87",
+      "width": 1136,
+      "height": 592,
+      "mode": "RGB"
+    },
+    {
+      "path": "golden_frames/frame_07.png",
+      "role": "golden_raw_rgb_frame",
+      "kind": "image/png",
+      "bytes": 78616,
+      "sha256": "1714795385748711c5492bf58ecec7c5cce73bb07af7a866b5e7e966be885be4",
+      "width": 1136,
+      "height": 592,
+      "mode": "RGB"
+    },
+    {
+      "path": "golden_frames/frame_08.png",
+      "role": "golden_raw_rgb_frame",
+      "kind": "image/png",
+      "bytes": 78660,
+      "sha256": "551f3d275649221dab4f5b77cb353a7db8a144b8b9187e00a5ee6a8a97471cad",
+      "width": 1136,
+      "height": 592,
+      "mode": "RGB"
+    },
+    {
+      "path": "golden_frames/frame_09.png",
+      "role": "golden_raw_rgb_frame",
+      "kind": "image/png",
+      "bytes": 78717,
+      "sha256": "72fac6cfdcc1e427f7b5fcba310545d6c6cc0ae2f4d7383045f69f78a1c5ea7d",
+      "width": 1136,
+      "height": 592,
+      "mode": "RGB"
+    },
+    {
+      "path": "golden_frames/frame_10.png",
+      "role": "golden_raw_rgb_frame",
+      "kind": "image/png",
+      "bytes": 78557,
+      "sha256": "7dadd73998fa64c44076de37e7681737a9aa7e86eb157c129af4091bb4007191",
+      "width": 1136,
+      "height": 592,
+      "mode": "RGB"
+    },
+    {
+      "path": "golden_frames/frame_11.png",
+      "role": "golden_raw_rgb_frame",
+      "kind": "image/png",
+      "bytes": 78255,
+      "sha256": "60da4afb6cef5534870b083cd89c956e73f2690cb4e0f03968941624e7acb248",
+      "width": 1136,
+      "height": 592,
+      "mode": "RGB"
+    },
+    {
+      "path": "golden_frames/frame_12.png",
+      "role": "golden_raw_rgb_frame",
+      "kind": "image/png",
+      "bytes": 78370,
+      "sha256": "03db58df0436af6db879f0297d3ce0031128a78a4b28a5bd6866b8cbc4ca0589",
+      "width": 1136,
+      "height": 592,
+      "mode": "RGB"
+    },
+    {
+      "path": "golden_frames/frame_13.png",
+      "role": "golden_raw_rgb_frame",
+      "kind": "image/png",
+      "bytes": 78891,
+      "sha256": "d317d2b68e06a41310464ddb3187c8df5cd238f3d625458c0c74a9cce3053064",
+      "width": 1136,
+      "height": 592,
+      "mode": "RGB"
+    },
+    {
+      "path": "golden_frames/frame_14.png",
+      "role": "golden_raw_rgb_frame",
+      "kind": "image/png",
+      "bytes": 78492,
+      "sha256": "5a526d65c6ce85f988901d24df2e8db63471a017a3bb3a0743e34ab7d21e6eba",
+      "width": 1136,
+      "height": 592,
+      "mode": "RGB"
+    },
+    {
+      "path": "golden_frames/frame_15.png",
+      "role": "golden_raw_rgb_frame",
+      "kind": "image/png",
+      "bytes": 78355,
+      "sha256": "f7440fbd696884ac91593cd977efb2cbe2088058ffa8dcab33541e23e52c1754",
+      "width": 1136,
+      "height": 592,
+      "mode": "RGB"
+    },
+    {
+      "path": "golden_frames/frame_16.png",
+      "role": "golden_raw_rgb_frame",
+      "kind": "image/png",
+      "bytes": 78322,
+      "sha256": "6809b6d0a828994c960f9a98a5766f796696cbb425be8eb4ad30ff72ef73b894",
+      "width": 1136,
+      "height": 592,
+      "mode": "RGB"
+    },
+    {
+      "path": "golden_frames/frame_17.png",
+      "role": "golden_raw_rgb_frame",
+      "kind": "image/png",
+      "bytes": 78363,
+      "sha256": "a922dbee444ce873f1878c4e479f7f885b0f487ac294c680cb0953f2ad1113d5",
+      "width": 1136,
+      "height": 592,
+      "mode": "RGB"
+    },
+    {
+      "path": "golden_frames/frame_18.png",
+      "role": "golden_raw_rgb_frame",
+      "kind": "image/png",
+      "bytes": 77959,
+      "sha256": "1cd80a02acc50b58fdd0f367a549d83502689748a8d255eb7241ce9106a94acd",
+      "width": 1136,
+      "height": 592,
+      "mode": "RGB"
+    },
+    {
+      "path": "golden_frames/frame_19.png",
+      "role": "golden_raw_rgb_frame",
+      "kind": "image/png",
+      "bytes": 78035,
+      "sha256": "aad878b0810e6d925706aa6094788307e66ad6d73af91537a19dbce43691186e",
+      "width": 1136,
+      "height": 592,
+      "mode": "RGB"
+    },
+    {
+      "path": "golden_frames/frame_20.png",
+      "role": "golden_raw_rgb_frame",
+      "kind": "image/png",
+      "bytes": 77878,
+      "sha256": "dfc3d9d9d84863fb9d04d231015eddb81e11809a4fc46377679e0476aed3489e",
+      "width": 1136,
+      "height": 592,
+      "mode": "RGB"
+    },
+    {
+      "path": "golden_frames/frame_21.png",
+      "role": "golden_raw_rgb_frame",
+      "kind": "image/png",
+      "bytes": 77937,
+      "sha256": "145d84d6dd6eb3611a13027c1c04f35a622ad5d8ad4829417c7254ada69b00fa",
+      "width": 1136,
+      "height": 592,
+      "mode": "RGB"
+    },
+    {
+      "path": "golden_frames/frame_22.png",
+      "role": "golden_raw_rgb_frame",
+      "kind": "image/png",
+      "bytes": 78537,
+      "sha256": "dfb3abd85e071ef546be52000a5e0c85b6a828ad03bd44ef430890fca4272889",
+      "width": 1136,
+      "height": 592,
+      "mode": "RGB"
+    },
+    {
+      "path": "golden_frames/frame_23.png",
+      "role": "golden_raw_rgb_frame",
+      "kind": "image/png",
+      "bytes": 78409,
+      "sha256": "eda41d715f68143c21db524243637b14690a22a0b710d90d46205e8c5f7bbb84",
+      "width": 1136,
+      "height": 592,
+      "mode": "RGB"
+    },
+    {
+      "path": "golden_frames/frame_24.png",
+      "role": "golden_raw_rgb_frame",
+      "kind": "image/png",
+      "bytes": 78300,
+      "sha256": "ae402eae854f9161c493479878487af2f0ddd248eaa7442dc100ea796356ad9f",
+      "width": 1136,
+      "height": 592,
+      "mode": "RGB"
+    },
+    {
+      "path": "golden_frames/frame_25.png",
+      "role": "golden_raw_rgb_frame",
+      "kind": "image/png",
+      "bytes": 78592,
+      "sha256": "c7af03d9023bcc81078bdeb8ce364c8c3d18de20f08bf64254a26b24e5cc97a6",
+      "width": 1136,
+      "height": 592,
+      "mode": "RGB"
+    },
+    {
+      "path": "golden_frames/frame_26.png",
+      "role": "golden_raw_rgb_frame",
+      "kind": "image/png",
+      "bytes": 78768,
+      "sha256": "527604c695f90f277436de715cb22876c3c27737932c889f1df91991506cb4d5",
+      "width": 1136,
+      "height": 592,
+      "mode": "RGB"
+    },
+    {
+      "path": "golden_frames/frame_27.png",
+      "role": "golden_raw_rgb_frame",
+      "kind": "image/png",
+      "bytes": 78510,
+      "sha256": "2f184e8ce7a0240c5ac3f3100285769ec294304a823b604c420339ce1c3f957d",
+      "width": 1136,
+      "height": 592,
+      "mode": "RGB"
+    },
+    {
+      "path": "golden_frames/frame_28.png",
+      "role": "golden_raw_rgb_frame",
+      "kind": "image/png",
+      "bytes": 78583,
+      "sha256": "f8af94385631e82b3ee28e7a31ca3fcd34d9d590deaa640135ea3d9a438989dd",
+      "width": 1136,
+      "height": 592,
+      "mode": "RGB"
+    },
+    {
+      "path": "golden_frames/frame_29.png",
+      "role": "golden_raw_rgb_frame",
+      "kind": "image/png",
+      "bytes": 78888,
+      "sha256": "7403a965cdf932bde08528b71b178d6ba09ff839d0ca7dc9b7ec7b8e9a7f6505",
+      "width": 1136,
+      "height": 592,
+      "mode": "RGB"
+    },
+    {
+      "path": "golden_frames/frame_30.png",
+      "role": "golden_raw_rgb_frame",
+      "kind": "image/png",
+      "bytes": 78786,
+      "sha256": "ebe6d943e098875d2d6ae5e78b2173c0cb07d840aa52a5e8c6cd5566a41de1ee",
+      "width": 1136,
+      "height": 592,
+      "mode": "RGB"
+    },
+    {
+      "path": "golden_frames/frame_31.png",
+      "role": "golden_raw_rgb_frame",
+      "kind": "image/png",
+      "bytes": 78376,
+      "sha256": "0d4eafc74306bc694b446c19ae0a902bb1cce6c7e0b20fa19be57af51c4958f4",
+      "width": 1136,
+      "height": 592,
+      "mode": "RGB"
+    },
+    {
+      "path": "layers/depth_proxy_gray.png",
+      "role": "verification_depth_proxy_quantized_u8",
+      "kind": "image/png",
+      "bytes": 13380,
+      "sha256": "e8647b2e02c6076790a8d43e6de9840d71fcb05739fc8a05c69574acdb827d30",
+      "width": 1136,
+      "height": 592,
+      "mode": "L"
+    },
+    {
+      "path": "layers/foam_layer_frame00_rgba.png",
+      "role": "transparent_foam_layer_sample_frame0",
+      "kind": "image/png",
+      "bytes": 9301,
+      "sha256": "750dba4fccde0ce7c155e730b62aaf0f16231cb0a09dc762fbf7fcc93d78832e",
+      "width": 1136,
+      "height": 592,
+      "mode": "RGBA"
+    },
+    {
+      "path": "layers/wet_mask_low2_gray.png",
+      "role": "verification_wet_coverage_low2_gray",
+      "kind": "image/png",
+      "bytes": 2944,
+      "sha256": "14b7bebc0e8c5a1284383a2007ec9cfc7f8b0253bc53e76339ec9a4284e9307f",
+      "width": 1136,
+      "height": 592,
+      "mode": "L"
+    },
+    {
+      "path": "README.md",
+      "role": "entry_readme_zh",
+      "kind": "text/markdown",
+      "bytes": 6168,
+      "sha256": "14bc97f58f792783e0f6ce41cd7c3dcadfe3a41917d3ee2f20a1e663699e9f4e"
+    },
+    {
+      "path": "reference_impl/full_water_masks.py",
+      "role": "reference_water_coverage",
+      "kind": "text/x-python",
+      "bytes": 2653,
+      "sha256": "d4318197657fe87bc7c882b7fe0fc026ec76e1852989bbe1db95dfbe771200aa"
+    },
+    {
+      "path": "reference_impl/generate_riverbed_master.py",
+      "role": "reference_dry_art_generator",
+      "kind": "text/x-python",
+      "bytes": 38313,
+      "sha256": "fc92a3aebe90cd46546c8870311368907d6641249ad21c02015a3e9966f9d394"
+    },
+    {
+      "path": "reference_impl/grass7-export.png",
+      "role": "grass_preview_backdrop_user_supplied",
+      "kind": "image/png",
+      "bytes": 755,
+      "sha256": "27da12d1a1f8d37050bcd22214875b3589d8c25ca04a80d4ddde4a1f8a8d9d4e",
+      "width": 64,
+      "height": 32,
+      "mode": "RGBA"
+    },
+    {
+      "path": "reference_impl/render_full_water_preview.py",
+      "role": "reference_renderer_and_spec",
+      "kind": "text/x-python",
+      "bytes": 17589,
+      "sha256": "5255da9cfd18386d7cbbeccd8f54c8b8d07b579f426a931a46bc1d9f8d1fa49b"
+    },
+    {
+      "path": "reference_impl/requirements.txt",
+      "role": "python_dependencies",
+      "kind": "text/plain",
+      "bytes": 24,
+      "sha256": "b5163380c4282745de8f566dc79b0db9d020ae632b6170b92c3ab9f3d6e7a4e7"
+    },
+    {
+      "path": "reference_impl/wave_modes.json",
+      "role": "deterministic_field_coefficients",
+      "kind": "application/json",
+      "bytes": 10259,
+      "sha256": "4c1a667f307a874b921809aed840c7696a33f21e536c4ecff61d62069cf76956"
+    },
+    {
+      "path": "visual_target/motion_strip_4_phases.png",
+      "role": "approved_foam_phase_sheet_3x_nearest",
+      "kind": "image/png",
+      "bytes": 152969,
+      "sha256": "222d5ac09e9abba62cdf41c4a88cb73ec4337a2bd3eaa13c61b29cf31874d2eb",
+      "width": 2220,
+      "height": 720,
+      "mode": "RGB"
+    },
+    {
+      "path": "visual_target/preview.png",
+      "role": "approved_still_reference_frame0",
+      "kind": "image/png",
+      "bytes": 78188,
+      "sha256": "e69ed1a3e4fe65806f9cf8af2de784e9850cca8afb87b32ed6896a5777240697",
+      "width": 1136,
+      "height": 592,
+      "mode": "RGB"
+    },
+    {
+      "path": "visual_target/preview_detail_5x.png",
+      "role": "approved_detail_crop_5x_nearest",
+      "kind": "image/png",
+      "bytes": 51570,
+      "sha256": "a8bd2aa2c7981eb84a91d6a5faf0e70d0ca2225a855ac027edba067d96ed107a",
+      "width": 1850,
+      "height": 725,
+      "mode": "RGB"
+    },
+    {
+      "path": "visual_target/preview_loop.gif",
+      "role": "approved_animated_visual_reference",
+      "kind": "image/gif",
+      "bytes": 1196341,
+      "sha256": "62eee889c65809ff553a3b75f1b9bde02e72ab6f683f2a06f382262f38113146",
+      "width": 1136,
+      "height": 592,
+      "mode": "P",
+      "frames": 32,
+      "frame_durations_ms": [
+        120,
+        120,
+        120,
+        120,
+        120,
+        120,
+        120,
+        120,
+        120,
+        120,
+        120,
+        120,
+        120,
+        120,
+        120,
+        120,
+        120,
+        120,
+        120,
+        120,
+        120,
+        120,
+        120,
+        120,
+        120,
+        120,
+        120,
+        120,
+        120,
+        120,
+        120,
+        120
+      ],
+      "loop": 0
+    }
+  ]
+}

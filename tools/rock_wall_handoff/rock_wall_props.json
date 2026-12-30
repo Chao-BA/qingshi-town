@@ -1,0 +1,212 @@
+[
+  {
+    "key": "rock_pillar_low_64",
+    "name": "岩柱·低",
+    "src": "res://assets/rock_wall/rock_pillar_low_64.png",
+    "canvas": [
+      64,
+      64
+    ],
+    "fw": 1,
+    "fh": 1,
+    "multi": false,
+    "mox": 32.0,
+    "moy": 50.0,
+    "block": true
+  },
+  {
+    "key": "rock_pillar_mid_96",
+    "name": "岩柱·中",
+    "src": "res://assets/rock_wall/rock_pillar_mid_96.png",
+    "canvas": [
+      64,
+      96
+    ],
+    "fw": 1,
+    "fh": 1,
+    "multi": false,
+    "mox": 32.0,
+    "moy": 94.0,
+    "block": true
+  },
+  {
+    "key": "rock_pillar_high_128",
+    "name": "岩柱·高",
+    "src": "res://assets/rock_wall/rock_pillar_high_128.png",
+    "canvas": [
+      64,
+      160
+    ],
+    "fw": 1,
+    "fh": 1,
+    "multi": false,
+    "mox": 32.0,
+    "moy": 142.0,
+    "block": true
+  },
+  {
+    "key": "wall_straight_u_2cell",
+    "name": "岩壁·直u2",
+    "src": "res://assets/rock_wall/wall_straight_u_2cell.png",
+    "canvas": [
+      101,
+      117
+    ],
+    "fw": 2,
+    "fh": 1,
+    "multi": true,
+    "mox": 67.0,
+    "moy": 116.0,
+    "block": true
+  },
+  {
+    "key": "wall_straight_v_2cell",
+    "name": "岩壁·直v2",
+    "src": "res://assets/rock_wall/wall_straight_v_2cell.png",
+    "canvas": [
+      101,
+      134
+    ],
+    "fw": 1,
+    "fh": 2,
+    "multi": true,
+    "mox": 34.0,
+    "moy": 129.0,
+    "block": true
+  },
+  {
+    "key": "wall_long_u_4cell",
+    "name": "岩壁·长u4",
+    "src": "res://assets/rock_wall/wall_long_u_4cell.png",
+    "canvas": [
+      169,
+      159
+    ],
+    "fw": 4,
+    "fh": 1,
+    "multi": true,
+    "mox": 130.0,
+    "moy": 159.0,
+    "block": true
+  },
+  {
+    "key": "wall_long_v_4cell",
+    "name": "岩壁·长v4",
+    "src": "res://assets/rock_wall/wall_long_v_4cell.png",
+    "canvas": [
+      170,
+      169
+    ],
+    "fw": 1,
+    "fh": 4,
+    "multi": true,
+    "mox": 37.0,
+    "moy": 163.0,
+    "block": true
+  },
+  {
+    "key": "corner_turn_left",
+    "name": "岩壁·左转",
+    "src": "res://assets/rock_wall/corner_turn_left.png",
+    "canvas": [
+      105,
+      150
+    ],
+    "fw": 2,
+    "fh": 2,
+    "multi": true,
+    "mox": 38.0,
+    "moy": 148.0,
+    "block": true
+  },
+  {
+    "key": "corner_turn_right",
+    "name": "岩壁·右转",
+    "src": "res://assets/rock_wall/corner_turn_right.png",
+    "canvas": [
+      111,
+      142
+    ],
+    "fw": 2,
+    "fh": 2,
+    "multi": true,
+    "mox": 69.0,
+    "moy": 140.0,
+    "block": true
+  },
+  {
+    "key": "corner_outer_convex",
+    "name": "岩壁·外凸",
+    "src": "res://assets/rock_wall/corner_outer_convex.png",
+    "canvas": [
+      135,
+      138
+    ],
+    "fw": 2,
+    "fh": 2,
+    "multi": true,
+    "mox": 67.0,
+    "moy": 141.0,
+    "block": true
+  },
+  {
+    "key": "corner_inner_concave",
+    "name": "岩壁·内凹",
+    "src": "res://assets/rock_wall/corner_inner_concave.png",
+    "canvas": [
+      79,
+      141
+    ],
+    "fw": 2,
+    "fh": 2,
+    "multi": true,
+    "mox": 39.0,
+    "moy": 139.0,
+    "block": true
+  },
+  {
+    "key": "wall_end_cap",
+    "name": "岩壁·端帽",
+    "src": "res://assets/rock_wall/wall_end_cap.png",
+    "canvas": [
+      78,
+      73
+    ],
+    "fw": 1,
+    "fh": 1,
+    "multi": false,
+    "mox": 41.0,
+    "moy": 52.0,
+    "block": true
+  },
+  {
+    "key": "wall_end_cap_low",
+    "name": "岩壁·端帽低",
+    "src": "res://assets/rock_wall/wall_end_cap_low.png",
+    "canvas": [
+      106,
+      75
+    ],
+    "fw": 2,
+    "fh": 1,
+    "multi": true,
+    "mox": 68.0,
+    "moy": 75.0,
+    "block": true
+  },
+  {
+    "key": "rubble_32x32",
+    "name": "碎石·岩",
+    "src": "res://assets/rock_wall/rubble_32x32.png",
+    "canvas": [
+      32,
+      32
+    ],
+    "fw": 1,
+    "fh": 1,
+    "multi": false,
+    "mox": 16.0,
+    "moy": 24.0,
+    "block": false
+  }
+]

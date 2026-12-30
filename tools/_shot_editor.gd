@@ -112,6 +112,19 @@ func _run() -> void:
 	print("[ED] used_rect=", used, " tiles_pos=", (tiles.position if tiles != null else Vector2.ZERO),
 		" grid_pos=", (grid.position if grid != null else Vector2.ZERO))
 
+	if "--dump-ground" in OS.get_cmdline_user_args() and tiles != null:
+		var cnt := {}
+		var sc: Array[String] = []
+		for c in tiles.get_used_cells():
+			var a: Vector2i = tiles.get_cell_atlas_coords(c)
+			cnt[str(a)] = int(cnt.get(str(a), 0)) + 1
+			if a.y == 8 and a.x <= 3:
+				sc.append("%d,%d" % [c.x, c.y])
+		print("[GROUND] atlas=", cnt)
+		print("[GROUND] S=", " ".join(sc))
+		quit()
+		return
+
 	await process_frame
 	await RenderingServer.frame_post_draw
 	var img := root.get_texture().get_image()

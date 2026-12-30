@@ -1,0 +1,442 @@
+{
+  "name": "isometric_dry_riverbed_overlay_4x4_master_64x32",
+  "surface": "exposed rocky dry riverbed - no water",
+  "layers_visual": [
+    "outer raised tan/ochre boulder rim with dark contour cracks",
+    "camera-facing inner shaded umber cliff wall descending into the channel (far banks only)",
+    "near-bank occlusion: where the raised bank sits between viewer and bed, only its layered tan/ochre top is drawn; the dark cliff face is hidden",
+    "ragged dark contact shadow on the low floor",
+    "grey-olive tessellated riverbed bottom with darker seams and lighter stone cores",
+    "sparse matte hand-pixelled pebbles: mostly in the wall-foot shadow, a few single stones on bare floor"
+  ],
+  "loose_pebbles": {
+    "style": "tiny hand-pixelled four-tone stone sprites, hard pixels, no outline, no antialiasing, no new colours",
+    "templates_rows_top_to_bottom": {
+      "tiny": [
+        ".PL",
+        "LMD"
+      ],
+      "chip": [
+        ".LL.",
+        "LPLD",
+        ".MD."
+      ],
+      "cobble": [
+        ".LLL.",
+        "LPPLL",
+        ".LMDD"
+      ],
+      "slate": [
+        "..LL..",
+        ".LPLLL",
+        ".LMMDDD"
+      ]
+    },
+    "tones_hex": {
+      "ochre": {
+        "P": "#A89571",
+        "L": "#A89571",
+        "M": "#887658",
+        "D": "#5C4E3A"
+      },
+      "grey": {
+        "P": "#A89571",
+        "L": "#787467",
+        "M": "#69665A",
+        "D": "#5C4E3A"
+      }
+    },
+    "tone_choice": "deterministic RNG: 46% matte ochre, otherwise grey; brightest rim cream is reserved for bank tops, highlights on loose stones cap at rim light",
+    "placement": "bare FLOOR pixels only: sample the contact-shadow strip along a visible WALL foot on wall tiles; single stray stones go on rim-only tiles with walls hidden; never on open floor 0xF, empty 0x0, or bank/wall pixels",
+    "per_tile_pixel_counts": {
+      "0x1": 1,
+      "0x2": 2,
+      "0x3": 1,
+      "0x4": 3,
+      "0x5": 3,
+      "0x6": 4,
+      "0x7": 2,
+      "0x8": 2,
+      "0x9": 1,
+      "0xA": 4,
+      "0xB": 1,
+      "0xC": 4,
+      "0xD": 2,
+      "0xE": 4
+    },
+    "total_stamped_footprints": 34,
+    "note": "counts are stamped sprite footprints, including any stone pixel whose colour matches the floor underneath; no pebble overlaps a bank or wall colour"
+  },
+  "perspective_occlusion": {
+    "camera": "front-above; lower on screen is nearer",
+    "visible_wall": "only when land is on the far side of the boundary and the low riverbed lies on the camera side",
+    "hidden_wall": "near-side rim stops at the same boulder-top width d_cap as every other rim; no WALL colour is drawn there and the low bed continues behind it",
+    "riverbank_rim_tone_balance_walls_original": "TERMINOLOGY: riverbank/岸 = raised lit boulder RIM only; river wall/河壁 = shaded vertical cut face WALL. Only RIM colour selection was softened, on every painted bank; the WALL palette is restored verbatim to the original master for every tile. Aggregate pure-RIM pixels, original->final: dark 997->355, mid 402->1262, light 830->722, pale 308->198; RIM total 2537 unchanged. Original pure-WALL totals are restored exactly: deep 608, dark 532, mid 596, light 26; WALL total 1762 unchanged (for example 0xC WALL is back to deep 111 / dark 88 / mid 46 / light 3). Alpha, outlines, rim/wall geometry, floor, contact shadows and all 34 loose pebbles are bit-identical. Counts are pure bank colours before pebbles are composited",
+    "rim_width_normal_px": {
+      "formula": "out + d_cap",
+      "mean": 4.575,
+      "std": 0.564,
+      "min": 2.696,
+      "max": 6.232,
+      "p05": 3.592,
+      "p95": 5.487
+    },
+    "single_corner_pockets": "masks 0x2 and 0x8: the upper camera-facing arm keeps its dark cut face; only the lower near arm is occluded and shows rim top",
+    "corner_projection": "0x7/0xD: each cliff face projects only into the low quadrant incident to its own boundary edge and only along the forward ray from the corner apex; no round distance-to-endpoint cap is added, so walls do not bulge into the bend. 0x6/0xC/0xE: the continuous visible cut face (bent or pointed at the tile centre) is extruded as a whole, with a round join filling the middle so no floor gap can open",
+    "corner_fixes": {
+      "0x7": "only the camera-facing lower arm of the sole L land corner has a wall; it stays inside low quadrant B (0 pixels in R) and ends along the forward ray without a rounded cap (101 WALL pixels in B)",
+      "0xD": "only the lower R-land face is visible; its wall stays in B and is trimmed along the forward boundary ray instead of bulging around the apex (97 WALL pixels in B)",
+      "0xE": "far T-land V face is continuous: both wings keep their walls (R 120 / L 120) and the round join fills the lower B middle with 84 more WALL pixels; total 324, no gap under the apex",
+      "0xA": "the far T land corner exposes both faces: S0 fills the R low quadrant and S3 fills the L low quadrant; the hidden near B land faces do not truncate either wall (R 108 / L 104 WALL pixels)",
+      "0x2": "upper T-land face visible: wall fills the upper part of the R low pocket (108 WALL pixels); lower near arm stays rim-only",
+      "0x8": "mirror of 0x2: upper T-land face visible in the L low pocket (104 WALL pixels); lower near arm stays rim-only",
+      "0x6": "straight diagonal wall is one continuous face across the central bend; full projection gives R 120 + B 122 = 242 WALL pixels instead of a split band",
+      "0xC": "straight diagonal wall is one continuous face across the central bend; full projection gives B 128 + L 120 = 248 WALL pixels instead of a split band"
+    },
+    "examples": {
+      "0x9": "upper-left bed, lower-right bank on near side: bank top only",
+      "0x6": "lower-right bed, upper-left bank far side: dark wall visible"
+    }
+  },
+  "native_tile": {
+    "width": 64,
+    "height": 32,
+    "projection": "2:1 isometric diamond",
+    "format": "PNG RGBA",
+    "hard_alpha_values": [
+      0,
+      255
+    ],
+    "opaque_colours": 12,
+    "antialiasing": false
+  },
+  "atlas": {
+    "compact": {
+      "file": "riverbed_master_256x128.png",
+      "size": [
+        256,
+        128
+      ],
+      "columns": 4,
+      "rows": 4,
+      "first_tile_xy": [
+        0,
+        0
+      ],
+      "stride_xy": [
+        64,
+        32
+      ],
+      "gutter_px": 0
+    },
+    "padded": {
+      "file": "riverbed_master_261x133_1px_gutter.png",
+      "size": [
+        261,
+        133
+      ],
+      "columns": 4,
+      "rows": 4,
+      "first_tile_xy": [
+        1,
+        1
+      ],
+      "stride_xy": [
+        65,
+        33
+      ],
+      "gutter_px": 1,
+      "gutter_colour": "transparent"
+    }
+  },
+  "atlas_index": "row = floor(mask / 4), col = mask mod 4; masks 0..15 in row-major order",
+  "mask_bits": {
+    "T": 1,
+    "R": 2,
+    "B": 4,
+    "L": 8
+  },
+  "mask_rule": "bit=1 when that corner's neighbouring world cell is exposed riverbed; mask = T|R|B|L",
+  "dual_grid": {
+    "world_cell_px": [
+      64,
+      32
+    ],
+    "overlay_step_px": [
+      32,
+      16
+    ],
+    "world_cell_xy": "cell(i,j) top-left = (32*(i-j), 16*(i+j)) + origin",
+    "overlay_site_xy": "(32*p, 16*q) + origin, p+q odd",
+    "samples": {
+      "T": "(p, q-1)",
+      "R": "(p+1, q)",
+      "B": "(p, q+1)",
+      "L": "(p-1, q)"
+    },
+    "layering": "draw a continuous grass layer first, then alpha-composite odd-site overlay tiles; skip mask0"
+  },
+  "palette_hex": {
+    "boulder_rim": {
+      "dark": "#5C4E3A",
+      "mid": "#887658",
+      "light": "#A89571",
+      "pale": "#CCB88E"
+    },
+    "cliff_wall": {
+      "deep": "#2C251D",
+      "dark": "#4A3E30",
+      "mid": "#62533F",
+      "light": "#847156"
+    },
+    "riverbed_floor": {
+      "crack": "#4D4C43",
+      "dark": "#5A584E",
+      "mid": "#69665A",
+      "light": "#787467"
+    }
+  },
+  "tiles": [
+    {
+      "mask": 0,
+      "hex": "0x0",
+      "row": 0,
+      "col": 0,
+      "bed_corners": [],
+      "kind": "empty",
+      "label": "全陆 · 空瓦片",
+      "note": "全透明｜保留给纯草地层",
+      "opaque_pixels": 0
+    },
+    {
+      "mask": 1,
+      "hex": "0x1",
+      "row": 0,
+      "col": 1,
+      "bed_corners": [
+        "T"
+      ],
+      "kind": "single_bed_corner",
+      "label": "T 单床角",
+      "note": "凸角｜河床占一个角",
+      "opaque_pixels": 378
+    },
+    {
+      "mask": 2,
+      "hex": "0x2",
+      "row": 0,
+      "col": 2,
+      "bed_corners": [
+        "R"
+      ],
+      "kind": "single_bed_corner",
+      "label": "R 单床角",
+      "note": "凸角｜河床占一个角",
+      "opaque_pixels": 368
+    },
+    {
+      "mask": 3,
+      "hex": "0x3",
+      "row": 0,
+      "col": 3,
+      "bed_corners": [
+        "T",
+        "R"
+      ],
+      "kind": "straight_bank",
+      "label": "T+R 直岸",
+      "note": "直岸｜两相邻角为河床",
+      "opaque_pixels": 622
+    },
+    {
+      "mask": 4,
+      "hex": "0x4",
+      "row": 1,
+      "col": 0,
+      "bed_corners": [
+        "B"
+      ],
+      "kind": "single_bed_corner",
+      "label": "B 单床角",
+      "note": "凸角｜河床占一个角",
+      "opaque_pixels": 370
+    },
+    {
+      "mask": 5,
+      "hex": "0x5",
+      "row": 1,
+      "col": 1,
+      "bed_corners": [
+        "T",
+        "B"
+      ],
+      "kind": "diagonal_saddle",
+      "label": "T+B 对角双岸",
+      "note": "对角双岸｜鞍点过渡",
+      "opaque_pixels": 704
+    },
+    {
+      "mask": 6,
+      "hex": "0x6",
+      "row": 1,
+      "col": 2,
+      "bed_corners": [
+        "R",
+        "B"
+      ],
+      "kind": "straight_bank",
+      "label": "R+B 直岸",
+      "note": "直岸｜两相邻角为河床",
+      "opaque_pixels": 622
+    },
+    {
+      "mask": 7,
+      "hex": "0x7",
+      "row": 1,
+      "col": 3,
+      "bed_corners": [
+        "T",
+        "R",
+        "B"
+      ],
+      "kind": "three_bed_corners",
+      "label": "T+R+B 三床角",
+      "note": "凹角｜只余一个草角",
+      "opaque_pixels": 867
+    },
+    {
+      "mask": 8,
+      "hex": "0x8",
+      "row": 2,
+      "col": 0,
+      "bed_corners": [
+        "L"
+      ],
+      "kind": "single_bed_corner",
+      "label": "L 单床角",
+      "note": "凸角｜河床占一个角",
+      "opaque_pixels": 368
+    },
+    {
+      "mask": 9,
+      "hex": "0x9",
+      "row": 2,
+      "col": 1,
+      "bed_corners": [
+        "T",
+        "L"
+      ],
+      "kind": "straight_bank",
+      "label": "T+L 直岸",
+      "note": "直岸｜两相邻角为河床",
+      "opaque_pixels": 622
+    },
+    {
+      "mask": 10,
+      "hex": "0xA",
+      "row": 2,
+      "col": 2,
+      "bed_corners": [
+        "R",
+        "L"
+      ],
+      "kind": "diagonal_saddle",
+      "label": "R+L 对角双岸",
+      "note": "对角双岸｜鞍点过渡",
+      "opaque_pixels": 709
+    },
+    {
+      "mask": 11,
+      "hex": "0xB",
+      "row": 2,
+      "col": 3,
+      "bed_corners": [
+        "T",
+        "R",
+        "L"
+      ],
+      "kind": "three_bed_corners",
+      "label": "T+R+L 三床角",
+      "note": "凹角｜只余一个草角",
+      "opaque_pixels": 866
+    },
+    {
+      "mask": 12,
+      "hex": "0xC",
+      "row": 3,
+      "col": 0,
+      "bed_corners": [
+        "B",
+        "L"
+      ],
+      "kind": "straight_bank",
+      "label": "B+L 直岸",
+      "note": "直岸｜两相邻角为河床",
+      "opaque_pixels": 615
+    },
+    {
+      "mask": 13,
+      "hex": "0xD",
+      "row": 3,
+      "col": 1,
+      "bed_corners": [
+        "T",
+        "B",
+        "L"
+      ],
+      "kind": "three_bed_corners",
+      "label": "T+B+L 三床角",
+      "note": "凹角｜只余一个草角",
+      "opaque_pixels": 861
+    },
+    {
+      "mask": 14,
+      "hex": "0xE",
+      "row": 3,
+      "col": 2,
+      "bed_corners": [
+        "R",
+        "B",
+        "L"
+      ],
+      "kind": "three_bed_corners",
+      "label": "R+B+L 三床角",
+      "note": "凹角｜只余一个草角",
+      "opaque_pixels": 867
+    },
+    {
+      "mask": 15,
+      "hex": "0xF",
+      "row": 3,
+      "col": 3,
+      "bed_corners": [
+        "T",
+        "R",
+        "B",
+        "L"
+      ],
+      "kind": "pure_bed",
+      "label": "全河底 · 纯河床",
+      "note": "整片裸河床｜无岩岸",
+      "opaque_pixels": 1024
+    }
+  ],
+  "preview_only": {
+    "grass_tile": "grass7-export.png (user supplied, untouched, not part of atlas outputs)",
+    "masks_exercised_in_demo": [
+      1,
+      2,
+      3,
+      4,
+      6,
+      7,
+      8,
+      9,
+      11,
+      12,
+      13,
+      14,
+      15
+    ]
+  }
+}

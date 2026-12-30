@@ -1,0 +1,448 @@
+{
+  "grid": {
+    "tile": [
+      64,
+      32
+    ],
+    "projection": "2:1",
+    "axes_screen": {
+      "u": [
+        32,
+        16
+      ],
+      "v": [
+        -32,
+        16
+      ]
+    }
+  },
+  "palette": [
+    "#2B2522",
+    "#3A322D",
+    "#4D433C",
+    "#62564D",
+    "#796B61",
+    "#918277",
+    "#AA9A8D",
+    "#C2B3A4"
+  ],
+  "atlas": {
+    "file": "rock_kit_atlas.png",
+    "size": [
+      512,
+      626
+    ],
+    "guard_px": 16
+  },
+  "sprites": {
+    "rock_pillar_low_64": {
+      "canvas": [
+        64,
+        64
+      ],
+      "opaque_bbox": [
+        1,
+        0,
+        62,
+        64
+      ],
+      "tier": "low",
+      "footprint_cells": [
+        [
+          0,
+          0
+        ]
+      ],
+      "atlas_rect": [
+        16,
+        16,
+        64,
+        64
+      ]
+    },
+    "rock_pillar_mid_96": {
+      "canvas": [
+        64,
+        96
+      ],
+      "opaque_bbox": [
+        2,
+        0,
+        61,
+        96
+      ],
+      "tier": "mid",
+      "footprint_cells": [
+        [
+          0,
+          0
+        ]
+      ],
+      "atlas_rect": [
+        96,
+        16,
+        64,
+        96
+      ]
+    },
+    "rock_pillar_high_128": {
+      "canvas": [
+        64,
+        160
+      ],
+      "opaque_bbox": [
+        4,
+        16,
+        59,
+        144
+      ],
+      "tier": "high",
+      "footprint_cells": [
+        [
+          0,
+          0
+        ]
+      ],
+      "atlas_rect": [
+        176,
+        16,
+        64,
+        160
+      ]
+    },
+    "wall_straight_u_2cell": {
+      "canvas": [
+        101,
+        117
+      ],
+      "opaque_bbox": [
+        8,
+        8,
+        93,
+        109
+      ],
+      "tier": "wall",
+      "footprint_cells": [
+        [
+          0,
+          0
+        ],
+        [
+          1,
+          0
+        ]
+      ],
+      "atlas_rect": [
+        256,
+        16,
+        101,
+        117
+      ]
+    },
+    "wall_straight_v_2cell": {
+      "canvas": [
+        101,
+        134
+      ],
+      "opaque_bbox": [
+        8,
+        8,
+        93,
+        126
+      ],
+      "tier": "wall",
+      "footprint_cells": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          1
+        ]
+      ],
+      "atlas_rect": [
+        373,
+        16,
+        101,
+        134
+      ]
+    },
+    "wall_long_u_4cell": {
+      "canvas": [
+        169,
+        159
+      ],
+      "opaque_bbox": [
+        8,
+        8,
+        161,
+        151
+      ],
+      "tier": "wall",
+      "footprint_cells": [
+        [
+          0,
+          0
+        ],
+        [
+          1,
+          0
+        ],
+        [
+          2,
+          0
+        ],
+        [
+          3,
+          0
+        ]
+      ],
+      "atlas_rect": [
+        16,
+        192,
+        169,
+        159
+      ]
+    },
+    "wall_long_v_4cell": {
+      "canvas": [
+        170,
+        169
+      ],
+      "opaque_bbox": [
+        8,
+        8,
+        162,
+        161
+      ],
+      "tier": "wall",
+      "footprint_cells": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          1
+        ],
+        [
+          0,
+          2
+        ],
+        [
+          0,
+          3
+        ]
+      ],
+      "atlas_rect": [
+        201,
+        192,
+        170,
+        169
+      ]
+    },
+    "corner_turn_left": {
+      "canvas": [
+        105,
+        150
+      ],
+      "opaque_bbox": [
+        8,
+        8,
+        97,
+        142
+      ],
+      "tier": "wall",
+      "footprint_cells": [
+        [
+          0,
+          0
+        ],
+        [
+          1,
+          0
+        ],
+        [
+          1,
+          1
+        ]
+      ],
+      "atlas_rect": [
+        387,
+        192,
+        105,
+        150
+      ]
+    },
+    "corner_turn_right": {
+      "canvas": [
+        111,
+        142
+      ],
+      "opaque_bbox": [
+        8,
+        8,
+        103,
+        134
+      ],
+      "tier": "wall",
+      "footprint_cells": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          1
+        ]
+      ],
+      "atlas_rect": [
+        16,
+        377,
+        111,
+        142
+      ]
+    },
+    "corner_outer_convex": {
+      "canvas": [
+        135,
+        138
+      ],
+      "opaque_bbox": [
+        8,
+        8,
+        127,
+        130
+      ],
+      "tier": "wall",
+      "footprint_cells": [
+        [
+          0,
+          0
+        ],
+        [
+          1,
+          0
+        ],
+        [
+          0,
+          1
+        ]
+      ],
+      "atlas_rect": [
+        143,
+        377,
+        135,
+        138
+      ]
+    },
+    "corner_inner_concave": {
+      "canvas": [
+        79,
+        141
+      ],
+      "opaque_bbox": [
+        8,
+        8,
+        71,
+        133
+      ],
+      "tier": "wall",
+      "footprint_cells": [
+        [
+          0,
+          0
+        ],
+        [
+          1,
+          1
+        ]
+      ],
+      "atlas_rect": [
+        294,
+        377,
+        79,
+        141
+      ]
+    },
+    "wall_end_cap": {
+      "canvas": [
+        78,
+        73
+      ],
+      "opaque_bbox": [
+        8,
+        8,
+        70,
+        65
+      ],
+      "tier": "end",
+      "footprint_cells": [
+        [
+          0,
+          0
+        ]
+      ],
+      "atlas_rect": [
+        389,
+        377,
+        78,
+        73
+      ]
+    },
+    "wall_end_cap_low": {
+      "canvas": [
+        106,
+        75
+      ],
+      "opaque_bbox": [
+        8,
+        8,
+        98,
+        67
+      ],
+      "tier": "end",
+      "footprint_cells": [
+        [
+          -1,
+          0
+        ],
+        [
+          0,
+          0
+        ]
+      ],
+      "atlas_rect": [
+        16,
+        535,
+        106,
+        75
+      ]
+    },
+    "rubble_32x32": {
+      "canvas": [
+        32,
+        32
+      ],
+      "opaque_bbox": [
+        3,
+        15,
+        29,
+        30
+      ],
+      "tier": "rubble",
+      "footprint_cells": [],
+      "atlas_rect": [
+        138,
+        535,
+        32,
+        32
+      ]
+    }
+  }
+}
