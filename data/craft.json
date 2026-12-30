@@ -1,0 +1,190 @@
+{
+ "FAMILY_IDS": {
+  "wood": [
+   "wood",
+   "firewood",
+   "dead_branch",
+   "twig_branch",
+   "pine_wood",
+   "bamboo_tube",
+   "withered_vine"
+  ],
+  "ore": [
+   "stone_piece",
+   "raw_stone",
+   "iron_ore",
+   "copper_ore",
+   "whetstone",
+   "brick",
+   "spirit_stone"
+  ],
+  "herb": [
+   "herb",
+   "dandelion",
+   "qingsui_grass",
+   "fangfeng_grass",
+   "dried_flower",
+   "lingzhi",
+   "ginseng",
+   "poison_mushroom"
+  ],
+  "hide": [
+   "animal_hide",
+   "gray_wolf_pelt",
+   "wolf_fang",
+   "wolf_bone"
+  ],
+  "cord": [
+   "rope"
+  ],
+  "food": [
+   "wild_veg",
+   "mushroom",
+   "chestnut",
+   "purple_yam",
+   "carrot",
+   "potato"
+  ],
+  "fish": [
+   "crucian_carp",
+   "grass_carp",
+   "yellow_catfish",
+   "silver_bream"
+  ]
+ },
+ "FAMILY_LABEL": {
+  "wood": "木材",
+  "ore": "矿石",
+  "herb": "药材",
+  "hide": "皮毛",
+  "cord": "绳索",
+  "food": "食材",
+  "fish": "水产"
+ },
+ "RECIPE_LIST": {
+  "wooden_sword": {
+   "skill": "forge",
+   "tier": 0,
+   "req_lv": 0,
+   "need": [
+    {
+     "fam": "wood",
+     "n": 3
+    }
+   ]
+  },
+  "wooden_gloves": {
+   "skill": "tailor",
+   "tier": 0,
+   "req_lv": 0,
+   "need": [
+    {
+     "fam": "wood",
+     "n": 2
+    },
+    {
+     "id": "rope",
+     "n": 1
+    }
+   ]
+  },
+  "veg_soup": {
+   "skill": "cook",
+   "tier": 0,
+   "req_lv": 0,
+   "need": [
+    {
+     "id": "wild_veg",
+     "n": 2
+    },
+    {
+     "id": "mushroom",
+     "n": 1
+    }
+   ]
+  },
+  "yam_cake": {
+   "skill": "cook",
+   "tier": 0,
+   "req_lv": 0,
+   "need": [
+    {
+     "id": "purple_yam",
+     "n": 2
+    },
+    {
+     "id": "chestnut",
+     "n": 1
+    }
+   ]
+  },
+  "wolf_stew": {
+   "skill": "cook",
+   "tier": 0,
+   "req_lv": 0,
+   "need": [
+    {
+     "id": "wolf_meat",
+     "n": 1
+    },
+    {
+     "id": "potato",
+     "n": 1
+    },
+    {
+     "id": "bird_egg",
+     "n": 1
+    }
+   ]
+  },
+  "honey_snake": {
+   "skill": "cook",
+   "tier": 1,
+   "req_lv": 2,
+   "need": [
+    {
+     "id": "snake_meat",
+     "n": 1
+    },
+    {
+     "id": "honeycomb",
+     "n": 1
+    },
+    {
+     "id": "carrot",
+     "n": 1
+    }
+   ]
+  },
+  "fish_soup": {
+   "skill": "cook",
+   "tier": 0,
+   "req_lv": 0,
+   "need": [
+    {
+     "id": "crucian_carp",
+     "n": 1
+    },
+    {
+     "id": "wild_veg",
+     "n": 1
+    }
+   ]
+  },
+  "braised_fish": {
+   "skill": "cook",
+   "tier": 1,
+   "req_lv": 2,
+   "need": [
+    {
+     "id": "grass_carp",
+     "n": 1
+    },
+    {
+     "id": "carrot",
+     "n": 1
+    }
+   ]
+  }
+ }
+}

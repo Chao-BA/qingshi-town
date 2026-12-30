@@ -1,0 +1,802 @@
+{
+  "DEFS": {
+    "bandit": {
+      "name": "山贼",
+      "tier": "mob",
+      "level": 15,
+      "weapon": "blade",
+      "role": "bruiser",
+      "scaling": "fixed",
+      "skills": [
+        "lanshan_ban"
+      ],
+      "loot": [
+        {
+          "id": "copper_coin",
+          "min": 8,
+          "max": 15,
+          "chance": 1.0
+        },
+        {
+          "id": "dry_ration",
+          "min": 1,
+          "max": 1,
+          "chance": 0.2
+        },
+        {
+          "id": "spirit_dust",
+          "min": 1,
+          "max": 1,
+          "chance": 0.25
+        },
+        {
+          "id": "wood_chip",
+          "min": 1,
+          "max": 2,
+          "chance": 0.4
+        },
+        {
+          "id": "woodcutter_knife",
+          "min": 1,
+          "max": 1,
+          "chance": 0.2
+        }
+      ],
+      "element": "earth",
+      "elem_resist": {
+        "wood": -25,
+        "water": 20
+      },
+      "desc": "青石镇外拦路的散兵，一把豁口柴刀，全靠人多。",
+      "region": "houshan"
+    },
+    "snake": {
+      "name": "青蛇",
+      "tier": "mob",
+      "level": 1,
+      "weapon": "fist",
+      "role": "skirmisher",
+      "scaling": "player",
+      "move_add": 1,
+      "basic": "snake_bite",
+      "skills": [],
+      "loot": [
+        {
+          "id": "snake_meat",
+          "min": 1,
+          "max": 1,
+          "chance": 0.7
+        },
+        {
+          "id": "snake_fang",
+          "min": 1,
+          "max": 1,
+          "chance": 0.35
+        },
+        {
+          "id": "copper_coin",
+          "min": 3,
+          "max": 8,
+          "chance": 1.0
+        },
+        {
+          "id": "spirit_dust",
+          "min": 1,
+          "max": 1,
+          "chance": 0.2
+        },
+        {
+          "id": "wood_chip",
+          "min": 1,
+          "max": 2,
+          "chance": 0.35
+        }
+      ],
+      "element": "wood",
+      "elem_resist": {
+        "metal": -30,
+        "water": 20
+      },
+      "desc": "后山草丛里的青蛇，咬一口带毒；打怕了会往远处游。",
+      "region": "houshan"
+    },
+    "stray_dog": {
+      "name": "野狗",
+      "tier": "mob",
+      "level": 1,
+      "weapon": "fist",
+      "role": "skirmisher",
+      "scaling": "player",
+      "move_add": 1,
+      "skills": [],
+      "loot": [
+        {
+          "id": "animal_hide",
+          "min": 1,
+          "max": 1,
+          "chance": 0.6
+        },
+        {
+          "id": "spirit_dust",
+          "min": 1,
+          "max": 1,
+          "chance": 0.2
+        },
+        {
+          "id": "wood_chip",
+          "min": 1,
+          "max": 1,
+          "chance": 0.3
+        }
+      ],
+      "element": "earth",
+      "elem_resist": {
+        "wood": -25,
+        "fire": 20
+      },
+      "desc": "饿急了的野狗，只会扑咬，落单反而好打。",
+      "region": "houshan"
+    },
+    "caobang_thug": {
+      "name": "漕帮打手",
+      "tier": "mob",
+      "level": 15,
+      "weapon": "short",
+      "role": "controller",
+      "scaling": "fixed",
+      "skills": [
+        "punch",
+        "langli_tuiquan",
+        "entangle",
+        "armor_break_strike"
+      ],
+      "loot": [
+        {
+          "id": "copper_coin",
+          "min": 20,
+          "max": 35,
+          "chance": 1.0
+        },
+        {
+          "id": "rope",
+          "min": 1,
+          "max": 1,
+          "chance": 0.3
+        },
+        {
+          "id": "spirit_shard",
+          "min": 1,
+          "max": 1,
+          "chance": 0.3
+        },
+        {
+          "id": "dried_sinew",
+          "min": 1,
+          "max": 2,
+          "chance": 0.4
+        },
+        {
+          "id": "soaked_hemp",
+          "min": 1,
+          "max": 1,
+          "chance": 0.35
+        }
+      ],
+      "element": "water",
+      "elem_resist": {
+        "earth": -30,
+        "water": 20
+      },
+      "desc": "漕帮码头上的老手，分水短刀配浪里推拳，会使缠丝手绊人，再补一记破甲。",
+      "region": "dock"
+    },
+    "quarry_foreman": {
+      "name": "石大夯",
+      "tier": "elite",
+      "level": 25,
+      "weapon": "long",
+      "role": "tank",
+      "scaling": "fixed",
+      "skills": [
+        "punch",
+        "lieshi_chuifa",
+        "banshan_jin"
+      ],
+      "loot": [
+        {
+          "id": "stone_piece",
+          "min": 2,
+          "max": 3,
+          "chance": 1.0
+        },
+        {
+          "id": "copper_coin",
+          "min": 30,
+          "max": 50,
+          "chance": 1.0
+        },
+        {
+          "id": "spirit_shard",
+          "min": 1,
+          "max": 1,
+          "chance": 0.35
+        },
+        {
+          "id": "quenched_sand",
+          "min": 1,
+          "max": 2,
+          "chance": 0.45
+        },
+        {
+          "id": "panshi_zhuang",
+          "min": 1,
+          "max": 1,
+          "chance": 0.12
+        }
+      ],
+      "element": "earth",
+      "elem_resist": {
+        "wood": -30,
+        "earth": 25
+      },
+      "desc": "采石场把头石大夯：一身粗鞣皮，开山铁锤配裂石锤法，近身还有五重搬山劲，站起磐石桩稳如山。",
+      "region": "quarry"
+    },
+    "caobang_helmsman": {
+      "name": "沈观澜",
+      "tier": "boss",
+      "level": 40,
+      "weapon": "blade",
+      "role": "boss",
+      "scaling": "fixed",
+      "skills": [
+        "duanshui_dao",
+        "langli_tuiquan",
+        "hengjiang_duandu"
+      ],
+      "loot": [
+        {
+          "id": "copper_coin",
+          "min": 80,
+          "max": 120,
+          "chance": 1.0
+        },
+        {
+          "id": "silver",
+          "min": 1,
+          "max": 1,
+          "chance": 0.5
+        },
+        {
+          "id": "heifeng_token",
+          "min": 1,
+          "max": 1,
+          "chance": 1.0
+        },
+        {
+          "id": "spirit_chunk",
+          "min": 1,
+          "max": 1,
+          "chance": 0.5
+        },
+        {
+          "id": "soaked_hemp",
+          "min": 1,
+          "max": 1,
+          "chance": 0.4
+        },
+        {
+          "id": "hebang_zhuxie",
+          "min": 1,
+          "max": 2,
+          "chance": 0.65
+        },
+        {
+          "id": "duanshui_dao",
+          "min": 1,
+          "max": 1,
+          "chance": 0.12
+        },
+        {
+          "id": "qianhe_xi",
+          "min": 1,
+          "max": 1,
+          "chance": 0.12
+        },
+        {
+          "id": "jiangxing_chenxiang",
+          "min": 1,
+          "max": 1,
+          "chance": 1.0
+        }
+      ],
+      "element": "water",
+      "elem_resist": {
+        "earth": -25,
+        "water": 25
+      },
+      "desc": "漕帮舵主沈观澜，一柄分水连鞘刀配六重断水刀，七重浪身步避实击虚，五重潜河息护住真气；血到一半改使五重横江断渡，破防绝式专治硬扛。",
+      "region": "dock"
+    },
+    "wolf": {
+      "name": "野狼",
+      "tier": "mob",
+      "level": 10,
+      "weapon": "fist",
+      "role": "skirmisher",
+      "scaling": "fixed",
+      "move_add": 1,
+      "basic": "wolf_bite",
+      "skills": [],
+      "loot": [
+        {
+          "id": "wolf_meat",
+          "min": 1,
+          "max": 1,
+          "chance": 0.7
+        },
+        {
+          "id": "gray_wolf_pelt",
+          "min": 1,
+          "max": 1,
+          "chance": 0.5
+        },
+        {
+          "id": "copper_coin",
+          "min": 4,
+          "max": 9,
+          "chance": 1.0
+        },
+        {
+          "id": "spirit_dust",
+          "min": 1,
+          "max": 1,
+          "chance": 0.22
+        },
+        {
+          "id": "dried_sinew",
+          "min": 1,
+          "max": 1,
+          "chance": 0.3
+        },
+        {
+          "id": "wood_chip",
+          "min": 1,
+          "max": 1,
+          "chance": 0.3
+        }
+      ],
+      "element": "metal",
+      "elem_resist": {
+        "fire": -30,
+        "metal": 20
+      },
+      "desc": "后山林间的野狼，成群游荡，扑咬凶狠但皮毛不厚。",
+      "region": "houshan"
+    },
+    "heidadafeng": {
+      "name": "黑大风",
+      "tier": "elite",
+      "level": 20,
+      "weapon": "blade",
+      "role": "bruiser",
+      "scaling": "fixed",
+      "skills": [
+        "fupishanmen",
+        "lanshan_ban"
+      ],
+      "loot": [
+        {
+          "id": "copper_coin",
+          "min": 30,
+          "max": 50,
+          "chance": 1.0
+        },
+        {
+          "id": "silver",
+          "min": 1,
+          "max": 1,
+          "chance": 0.25
+        },
+        {
+          "id": "spirit_shard",
+          "min": 1,
+          "max": 1,
+          "chance": 0.4
+        },
+        {
+          "id": "dried_sinew",
+          "min": 1,
+          "max": 2,
+          "chance": 0.5
+        },
+        {
+          "id": "rope",
+          "min": 1,
+          "max": 1,
+          "chance": 0.3
+        },
+        {
+          "id": "bandit_cleaver",
+          "min": 1,
+          "max": 1,
+          "chance": 0.2
+        },
+        {
+          "id": "bandit_coat",
+          "min": 1,
+          "max": 1,
+          "chance": 0.2
+        },
+        {
+          "id": "bandit_pants",
+          "min": 1,
+          "max": 1,
+          "chance": 0.2
+        },
+        {
+          "id": "wood_chip",
+          "min": 1,
+          "max": 1,
+          "chance": 0.35
+        }
+      ],
+      "element": "metal",
+      "elem_resist": {
+        "fire": -30,
+        "metal": 25
+      },
+      "desc": "山贼三把手，使一柄厚背刀，斧劈山门势大力沉，搭一手拦山绊专绊过路客；守在后山深处。",
+      "region": "houshan"
+    },
+    "caobang_boatman": {
+      "name": "漕帮船手",
+      "tier": "mob",
+      "level": 15,
+      "weapon": "long",
+      "role": "bruiser",
+      "scaling": "fixed",
+      "skills": [
+        "punch",
+        "yaojiang_gunfa"
+      ],
+      "loot": [
+        {
+          "id": "copper_coin",
+          "min": 15,
+          "max": 25,
+          "chance": 1.0
+        },
+        {
+          "id": "rope",
+          "min": 1,
+          "max": 1,
+          "chance": 0.2
+        },
+        {
+          "id": "spirit_dust",
+          "min": 1,
+          "max": 1,
+          "chance": 0.25
+        },
+        {
+          "id": "boat_oar_staff",
+          "min": 1,
+          "max": 1,
+          "chance": 0.2
+        },
+        {
+          "id": "cloth_leg_wraps",
+          "min": 1,
+          "max": 1,
+          "chance": 0.2
+        },
+        {
+          "id": "soaked_hemp",
+          "min": 1,
+          "max": 1,
+          "chance": 0.3
+        }
+      ],
+      "element": "water",
+      "elem_resist": {
+        "earth": -25,
+        "water": 20
+      },
+      "desc": "漕帮船上撑篙的汉子，一柄船桨短棍抡得虎虎生风，上岸也照着摇桨棍法招呼人。",
+      "region": "dock"
+    }
+  },
+  "SKILLS": {
+    "punch": {
+      "name": "冲拳",
+      "power": 30.0,
+      "mul": 1.4,
+      "mp": 15,
+      "cd": 0,
+      "range": 1,
+      "effect": "",
+      "chance": 1.0,
+      "pierce": false
+    },
+    "crush": {
+      "name": "崩拳",
+      "power": 40.0,
+      "mul": 2.0,
+      "mp": 40,
+      "cd": 1,
+      "range": 1,
+      "effect": "armor_break",
+      "chance": 0.2,
+      "pierce": false
+    },
+    "rift": {
+      "name": "裂地拳",
+      "power": 55.0,
+      "mul": 2.8,
+      "mp": 80,
+      "cd": 3,
+      "range": 1,
+      "effect": "internal",
+      "chance": 1.0,
+      "pierce": true
+    },
+    "poison_palm": {
+      "name": "毒砂掌",
+      "power": 55.0,
+      "mul": 0.8,
+      "mp": 20,
+      "cd": 0,
+      "range": 1,
+      "effect": "poison",
+      "chance": 1.0,
+      "pierce": false
+    },
+    "entangle": {
+      "name": "缠丝手",
+      "power": 55.0,
+      "mul": 1.2,
+      "mp": 30,
+      "cd": 1,
+      "range": 2,
+      "effect": "slow",
+      "chance": 1.0,
+      "pierce": false
+    },
+    "armor_break_strike": {
+      "name": "破甲击",
+      "power": 55.0,
+      "mul": 1.5,
+      "mp": 35,
+      "cd": 1,
+      "range": 1,
+      "effect": "armor_break",
+      "chance": 1.0,
+      "pierce": false
+    },
+    "snake_bite": {
+      "name": "毒咬",
+      "power": 22.0,
+      "mul": 1.1,
+      "mp": 0,
+      "cd": 0,
+      "range": 1,
+      "effect": "poison",
+      "chance": 0.45,
+      "pierce": false
+    },
+    "wolf_bite": {
+      "name": "扑咬",
+      "power": 26.0,
+      "mul": 1.2,
+      "mp": 0,
+      "cd": 0,
+      "range": 1,
+      "effect": "",
+      "chance": 0.0,
+      "pierce": false
+    },
+    "langli_tuiquan": {
+      "name": "浪里推拳",
+      "power": 30.0,
+      "mul": 1.4,
+      "mp": 10,
+      "cd": 0,
+      "range": 1,
+      "effect": "",
+      "chance": 1.0,
+      "pierce": false
+    },
+    "yaojiang_gunfa": {
+      "name": "摇桨棍法",
+      "power": 30.0,
+      "mul": 1.4,
+      "mp": 10,
+      "cd": 0,
+      "range": 2,
+      "effect": "",
+      "chance": 1.0,
+      "pierce": false
+    },
+    "lieshi_chuifa": {
+      "name": "裂石锤法",
+      "power": 70.0,
+      "mul": 2.6,
+      "mp": 30,
+      "cd": 1,
+      "range": 2,
+      "effect": "",
+      "chance": 1.0,
+      "pierce": false
+    },
+    "banshan_jin": {
+      "name": "搬山劲",
+      "power": 58.0,
+      "mul": 2.1,
+      "mp": 22,
+      "cd": 0,
+      "range": 1,
+      "effect": "",
+      "chance": 1.0,
+      "pierce": false
+    },
+    "lanshan_ban": {
+      "name": "拦山绊",
+      "power": 30.0,
+      "mul": 1.4,
+      "mp": 10,
+      "cd": 0,
+      "range": 1,
+      "effect": "",
+      "chance": 1.0,
+      "pierce": false
+    },
+    "fupishanmen": {
+      "name": "斧劈山门",
+      "power": 40.0,
+      "mul": 2.0,
+      "mp": 18,
+      "cd": 0,
+      "range": 1,
+      "effect": "",
+      "chance": 1.0,
+      "pierce": false
+    },
+    "duanshui_dao": {
+      "name": "断水刀",
+      "power": 62.0,
+      "mul": 2.5,
+      "mp": 30,
+      "cd": 0,
+      "range": 2,
+      "effect": "",
+      "chance": 1.0,
+      "pierce": false
+    },
+    "hengjiang_duandu": {
+      "name": "横江断渡",
+      "power": 95.0,
+      "mul": 3.4,
+      "mp": 75,
+      "cd": 3,
+      "range": 3,
+      "effect": "armor_break",
+      "chance": 1.0,
+      "pierce": true
+    }
+  },
+  "ENCOUNTERS": {
+    "road_ambush": {
+      "name": "官道劫道",
+      "desc": "两个山贼堵住路口；打急了会再喊来一条野狗。",
+      "scale": "player",
+      "waves": [
+        [
+          "bandit",
+          "bandit"
+        ],
+        [
+          "bandit",
+          "bandit",
+          "stray_dog"
+        ]
+      ]
+    },
+    "quarry_shift": {
+      "name": "采石场工地",
+      "desc": "石大夯压阵，两条野狗在料堆间窜；此地盛产淬铁砂。",
+      "scale": "fixed",
+      "level": 25,
+      "waves": [
+        [
+          "stray_dog",
+          "stray_dog"
+        ],
+        [
+          "quarry_foreman",
+          "stray_dog"
+        ]
+      ]
+    },
+    "dock_clear": {
+      "name": "码头清场",
+      "desc": "两个打手带一个船手先上，舵主在船头看着；码头上到处是水浸麻絮。",
+      "scale": "fixed",
+      "level": 40,
+      "waves": [
+        [
+          "caobang_thug",
+          "caobang_thug",
+          "caobang_boatman"
+        ],
+        [
+          "caobang_helmsman"
+        ]
+      ]
+    },
+    "bandit_camp": {
+      "name": "山寨前哨",
+      "desc": "三层人堆：先散兵、再打手带狗、最后把头堵门。",
+      "scale": "fixed",
+      "level": 15,
+      "waves": [
+        [
+          "bandit",
+          "bandit",
+          "bandit"
+        ],
+        [
+          "bandit",
+          "caobang_thug",
+          "stray_dog"
+        ],
+        [
+          "quarry_foreman"
+        ]
+      ]
+    }
+  },
+  "DUNGEONS": {
+    "bandit_trail": {
+      "name": "山寨后山",
+      "level": 15,
+      "encounters": [
+        "bandit_camp"
+      ],
+      "desc": "山贼运货的小道，三层人堆，越往里越挤。"
+    },
+    "old_quarry": {
+      "name": "废弃矿洞",
+      "level": 25,
+      "encounters": [
+        "quarry_shift"
+      ],
+      "desc": "塌了半边的采石场，把头带着狗还在守。"
+    },
+    "dock_warehouse": {
+      "name": "码头货栈",
+      "level": 40,
+      "encounters": [
+        "dock_clear"
+      ],
+      "desc": "漕帮堆货的仓房，打手看门，舵主在里间。"
+    }
+  },
+  "REGIONS": {
+    "houshan": {
+      "name": "后山·山贼地界",
+      "specialty": "wood_chip",
+      "desc": "山贼盘踞的后山，砍木扎营留下的粗木碎屑随处可见。"
+    },
+    "quarry": {
+      "name": "废弃采石场",
+      "specialty": "quenched_sand",
+      "desc": "铁钎凿石迸出的淬铁砂，颗粒沉实，采石场随处可见。"
+    },
+    "dock": {
+      "name": "漕帮码头",
+      "specialty": "soaked_hemp",
+      "desc": "河水泡透的旧船缆麻絮，漕帮地界俯拾皆是。"
+    }
+  }
+}

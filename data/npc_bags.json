@@ -1,0 +1,61 @@
+{
+  "wangshe": [
+    {"id": "fine_wine", "count": 2},
+    {"id": "coin_pouch", "count": 2},
+    {"id": "coin_string", "count": 2},
+    {"id": "dried_flower", "count": 3},
+    {"id": "baozi", "count": 3},
+    {"id": "dry_ration", "count": 2},
+    {"id": "bowl", "count": 1}
+  ],
+  "chenpopo": [
+    {"id": "lingzhi", "count": 1},
+    {"id": "healing_salve", "count": 2},
+    {"id": "qingsui_grass", "count": 10},
+    {"id": "coin_string", "count": 2},
+    {"id": "coin_pouch", "count": 1}
+  ],
+  "laozhe": [
+    {"id": "yellow_scroll", "count": 2},
+    {"id": "writing_brush", "count": 1},
+    {"id": "bronze_mirror", "count": 1},
+    {"id": "old_letter", "count": 1}
+  ],
+  "wufu": [
+    {"id": "dagger", "count": 1},
+    {"id": "iron_gloves", "count": 1},
+    {"id": "wooden_sword", "count": 1},
+    {"id": "animal_hide", "count": 2},
+    {"id": "coin_string", "count": 2},
+    {"id": "coin_pouch", "count": 1},
+    {"id": "water_flask", "count": 1},
+    {"id": "dry_ration", "count": 1}
+  ],
+  "leinning": [
+    {"id": "jade_pendant", "count": 1},
+    {"id": "coin_string", "count": 2},
+    {"id": "bundle", "count": 1},
+    {"id": "spirit_dust", "count": 3}
+  ],
+  "shifu": [
+    {"id": "whetstone", "count": 2},
+    {"id": "iron_ore", "count": 3},
+    {"id": "raw_stone", "count": 10},
+    {"id": "refine_stone", "count": 1},
+    {"id": "coin_string", "count": 2},
+    {"id": "coin_pouch", "count": 1},
+    {"id": "firewood", "count": 2},
+    {"id": "defect", "count": 1}
+  ],
+  "chenDashan": [
+    {"id": "wolf_meat", "count": 5},
+    {"id": "bird_egg", "count": 3},
+    {"id": "honeycomb", "count": 1},
+    {"id": "wolf_fang", "count": 2},
+    {"id": "dried_sinew", "count": 2},
+    {"id": "coin_string", "count": 2},
+    {"id": "coin_pouch", "count": 1},
+    {"id": "rope", "count": 1},
+    {"id": "water_flask", "count": 1}
+  ]
+}

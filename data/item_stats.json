@@ -1,0 +1,654 @@
+{
+ "STATS": {
+  "wooden_sword": {
+   "atk": 15,
+   "combo": 1
+  },
+  "dagger": {
+   "atk": 22,
+   "speed": 12
+  },
+  "woodcutter_knife": {
+   "atk": 18,
+   "crit": 2
+  },
+  "oil_paper_umbrella": {
+   "atk": 18,
+   "speed": 12
+  },
+  "writing_brush": {
+   "atk": 15,
+   "speed": 6
+  },
+  "folding_fan": {
+   "atk": 15,
+   "speed": 6
+  },
+  "long_whip": {
+   "atk": 15,
+   "slow": 10
+  },
+  "bandit_cleaver": {
+   "atk": 25,
+   "crit": 2
+  },
+  "wooden_bow": {
+   "atk": 15,
+   "hit": 1
+  },
+  "beast_fork": {
+   "atk": 22,
+   "parry": 2
+  },
+  "firestarter": {
+   "atk": 8,
+   "light": 1
+  },
+  "oil_lamp": {
+   "atk": 10,
+   "light": 2
+  },
+  "bamboo_hat": {
+   "def": 5
+  },
+  "cloth_shirt": {
+   "def": 9
+  },
+  "straw_cape": {
+   "def": 9
+  },
+  "cloth_pants": {
+   "def": 5
+  },
+  "straw_shoes": {
+   "dodge": 3
+  },
+  "cloth_gloves": {
+   "atk": 6
+  },
+  "wooden_gloves": {
+   "atk": 6
+  },
+  "bandit_coat": {
+   "def": 9
+  },
+  "bandit_pants": {
+   "def": 5
+  },
+  "iron_gloves": {
+   "atk": 10
+  },
+  "blue_soft_armor": {
+   "hp": 78
+  },
+  "hide_coat": {
+   "def": 9
+  },
+  "jade": {
+   "speed": 12
+  },
+  "cord_pendant": {
+   "mp": 15
+  },
+  "jade_pendant": {
+   "hp": 43
+  },
+  "white_jade": {
+   "atk": 3
+  },
+  "basket": {
+   "bag": 6
+  },
+  "pouch_space": {
+   "bag": 12
+  },
+  "bamboo_basket": {
+   "bag": 6
+  },
+  "healing_salve": {
+   "hp_restore": 60,
+   "cure": "bleeding"
+  },
+  "qi_pill": {
+   "mp_restore": 30
+  },
+  "dry_ration": {
+   "stamina": 15
+  },
+  "water_flask": {
+   "stamina": 15
+  },
+  "baozi": {
+   "stamina": 15,
+   "mood": 2
+  },
+  "wine": {
+   "stamina": 25,
+   "mood": 6,
+   "buff": {
+    "id": "tipsy",
+    "name": "微醺",
+    "stat": "atk",
+    "value": 8.0,
+    "is_percent": true,
+    "duration": 2,
+    "unit": "round"
+   }
+  },
+  "medicinal_wine": {
+   "stamina": 25,
+   "cure": "chill"
+  },
+  "fine_wine": {
+   "stamina": 30,
+   "mood": 10
+  },
+  "coin_pouch": {
+   "money_min": 20,
+   "money_max": 30
+  },
+  "coin_string": {
+   "money": 10
+  },
+  "bundle": {
+   "bundle_min": 2,
+   "bundle_max": 3
+  },
+  "manual": {
+   "learn": "内功·养元诀",
+   "require": "真气上限≥40",
+   "time": 1,
+   "passive_mp": 20,
+   "passive_hp": 30,
+   "passive_def": 15,
+   "passive_knowledge": 10,
+   "passive_mp_regen": 2
+  },
+  "external_manual": {
+   "learn": "拳掌武学·青石拳",
+   "require": "拳掌熟练≥10",
+   "time": 1,
+   "skill_mp": 10,
+   "skill_cd": 0
+  },
+  "internal_manual": {
+   "learn": "内功·踏草步",
+   "require": "真气上限≥40",
+   "time": 1,
+   "passive_mp": 20,
+   "passive_hp": 30,
+   "passive_def": 15,
+   "passive_knowledge": 10,
+   "passive_move": 1
+  },
+  "yellow_scroll": {
+   "learn": "剑法武学·碎石剑法",
+   "require": "剑法熟练≥30",
+   "time": 1,
+   "skill_mp": 20,
+   "skill_cd": 0
+  },
+  "poison_palm": {
+   "learn": "拳掌武学·毒砂掌",
+   "require": "拳掌熟练≥50",
+   "time": 1,
+   "skill_mp": 35,
+   "skill_cd": 1
+  },
+  "entangle": {
+   "learn": "拳掌武学·缠丝手",
+   "require": "拳掌熟练≥50",
+   "time": 1,
+   "skill_mp": 35,
+   "skill_cd": 1
+  },
+  "armor_break_strike": {
+   "learn": "刀法武学·破甲击",
+   "require": "刀法熟练≥50",
+   "time": 1,
+   "skill_mp": 35,
+   "skill_cd": 1
+  },
+  "jinli_fire": {
+   "learn": "内功·金离火心法",
+   "require": "真气上限≥90",
+   "time": 1,
+   "passive_mp": 45,
+   "passive_hp": 70,
+   "passive_def": 32,
+   "passive_knowledge": 20,
+   "passive_crit": 5
+  },
+  "youxu_ice": {
+   "learn": "内功·幽墟冰元录",
+   "require": "真气上限≥90",
+   "time": 1,
+   "passive_mp": 45,
+   "passive_hp": 70,
+   "passive_def": 32,
+   "passive_knowledge": 20,
+   "passive_resist": 10
+  },
+  "stone_mortar": {
+   "recipe": "研磨"
+  },
+  "bronze_mirror": {
+   "reduce": 2,
+   "resist": 5
+  },
+  "bronze_censer": {
+   "reduce": 3,
+   "resist": 8
+  },
+  "gourd": {
+   "speed": 12
+  },
+  "flying_dagger": {
+   "thrown": true,
+   "thrown_kind": "physical",
+   "thrown_effect": "armor_break",
+   "thrown_chance": 0.5,
+   "thrown_fixed": 6,
+   "thrown_power": 23
+  },
+  "poison_needle": {
+   "thrown": true,
+   "thrown_kind": "physical",
+   "thrown_effect": "poison",
+   "thrown_chance": 0.5,
+   "thrown_fixed": 4,
+   "thrown_power": 20
+  },
+  "bind_talisman": {
+   "thrown": true,
+   "thrown_kind": "control",
+   "thrown_effect": "stun",
+   "thrown_chance": 1.0,
+   "thrown_fixed": 0,
+   "thrown_power": 0
+  },
+  "fire_talisman": {
+   "thrown": true,
+   "thrown_kind": "elem",
+   "thrown_elem": "fire",
+   "thrown_effect": "burn",
+   "thrown_chance": 1.0,
+   "thrown_fixed": 0,
+   "thrown_power": 22
+  },
+  "thunder_talisman": {
+   "thrown": true,
+   "thrown_kind": "elem",
+   "thrown_elem": "thunder",
+   "thrown_effect": "slow",
+   "thrown_chance": 1.0,
+   "thrown_fixed": 0,
+   "thrown_power": 22
+  },
+  "vine_talisman": {
+   "thrown": true,
+   "thrown_kind": "control",
+   "thrown_effect": "root",
+   "thrown_chance": 1.0,
+   "thrown_fixed": 0,
+   "thrown_power": 0
+  },
+  "refine_stone": {
+   "reroll": true
+  },
+  "breakthrough_pill": {
+   "martial_exp": 200
+  },
+  "veg_soup": {
+   "stamina": 15,
+   "mp_restore": 10,
+   "mood": 3
+  },
+  "yam_cake": {
+   "stamina": 15,
+   "mood": 4
+  },
+  "wolf_stew": {
+   "stamina": 15,
+   "hp_restore": 15
+  },
+  "honey_snake": {
+   "stamina": 25,
+   "hp_restore": 15,
+   "mood": 6,
+   "buff": {
+    "id": "full",
+    "name": "饱腹",
+    "stat": "atk",
+    "value": 8.0,
+    "is_percent": true,
+    "duration": 2,
+    "unit": "round"
+   }
+  },
+  "meat_cake": {
+   "stamina": 25,
+   "hp_restore": 10,
+   "mood": 3
+  },
+  "pill_heal_0": {
+   "hp_restore": 30,
+   "mp_restore": 30
+  },
+  "pill_guard_0": {
+   "cure": "bleeding",
+   "buff": {
+    "id": "guard",
+    "name": "固元",
+    "stat": "def",
+    "value": 8.0,
+    "is_percent": true,
+    "duration": 3,
+    "unit": "action"
+   }
+  },
+  "pill_atk_0": {
+   "buff": {
+    "id": "war_ardor",
+    "name": "战意",
+    "stat": "atk",
+    "value": 8.0,
+    "is_percent": true,
+    "duration": 3,
+    "unit": "action"
+   }
+  },
+  "pill_break_0": {
+   "buff": {
+    "id": "armor_break",
+    "name": "破甲",
+    "stat": "armor_break",
+    "value": 8.0,
+    "is_percent": true,
+    "duration": 2,
+    "unit": "action"
+   }
+  },
+  "pill_poison_0": {
+   "poison_chance": 0.55
+  },
+  "pill_heal_1": {
+   "hp_restore": 50,
+   "mp_restore": 50
+  },
+  "pill_guard_1": {
+   "cure": "bleeding",
+   "buff": {
+    "id": "guard",
+    "name": "固元",
+    "stat": "def",
+    "value": 12.0,
+    "is_percent": true,
+    "duration": 3,
+    "unit": "action"
+   }
+  },
+  "pill_atk_1": {
+   "buff": {
+    "id": "war_ardor",
+    "name": "战意",
+    "stat": "atk",
+    "value": 12.0,
+    "is_percent": true,
+    "duration": 3,
+    "unit": "action"
+   }
+  },
+  "pill_break_1": {
+   "buff": {
+    "id": "armor_break",
+    "name": "破甲",
+    "stat": "armor_break",
+    "value": 12.0,
+    "is_percent": true,
+    "duration": 2,
+    "unit": "action"
+   }
+  },
+  "pill_poison_1": {
+   "poison_chance": 0.6
+  },
+  "pill_heal_2": {
+   "hp_restore": 80,
+   "mp_restore": 80
+  },
+  "pill_guard_2": {
+   "cure": "bleeding",
+   "buff": {
+    "id": "guard",
+    "name": "固元",
+    "stat": "def",
+    "value": 16.0,
+    "is_percent": true,
+    "duration": 3,
+    "unit": "action"
+   }
+  },
+  "pill_atk_2": {
+   "buff": {
+    "id": "war_ardor",
+    "name": "战意",
+    "stat": "atk",
+    "value": 16.0,
+    "is_percent": true,
+    "duration": 3,
+    "unit": "action"
+   }
+  },
+  "pill_break_2": {
+   "buff": {
+    "id": "armor_break",
+    "name": "破甲",
+    "stat": "armor_break",
+    "value": 16.0,
+    "is_percent": true,
+    "duration": 2,
+    "unit": "action"
+   }
+  },
+  "pill_poison_2": {
+   "poison_chance": 0.65
+  },
+  "pill_heal_3": {
+   "hp_restore": 120,
+   "mp_restore": 120
+  },
+  "pill_guard_3": {
+   "cure": "bleeding",
+   "buff": {
+    "id": "guard",
+    "name": "固元",
+    "stat": "def",
+    "value": 20.0,
+    "is_percent": true,
+    "duration": 3,
+    "unit": "action"
+   }
+  },
+  "pill_atk_3": {
+   "buff": {
+    "id": "war_ardor",
+    "name": "战意",
+    "stat": "atk",
+    "value": 20.0,
+    "is_percent": true,
+    "duration": 3,
+    "unit": "action"
+   }
+  },
+  "pill_break_3": {
+   "buff": {
+    "id": "armor_break",
+    "name": "破甲",
+    "stat": "armor_break",
+    "value": 20.0,
+    "is_percent": true,
+    "duration": 2,
+    "unit": "action"
+   }
+  },
+  "pill_poison_3": {
+   "poison_chance": 0.7
+  },
+  "pill_cure_0": {
+   "cure": "poison"
+  },
+  "cloth_short_coat": {
+   "def": 7
+  },
+  "cloth_leg_wraps": {
+   "def": 4
+  },
+  "cloth_waist_belt": {
+   "hp": 18
+  },
+  "fen_shui_dagger": {
+   "atk": 20,
+   "speed": 6
+  },
+  "boat_oar_staff": {
+   "atk": 16,
+   "hit": 1
+  },
+  "langli_tuiquan": {
+   "learn": "拳掌武学·浪里推拳",
+   "require": "拳掌熟练≥10",
+   "time": 1,
+   "skill_mp": 10,
+   "skill_cd": 0
+  },
+  "yaojiang_gunfa": {
+   "learn": "长兵武学·摇桨棍法",
+   "require": "长兵熟练≥10",
+   "time": 1,
+   "skill_mp": 10,
+   "skill_cd": 0
+  },
+  "tanned_leather_vest": {
+   "def": 13,
+   "hp": 28
+  },
+  "tanned_leather_pants": {
+   "def": 9,
+   "hp": 16
+  },
+  "thick_leather_gloves": {
+   "def": 5,
+   "atk": 6
+  },
+  "iron_sledgehammer": {
+   "atk": 38,
+   "hit": 2
+  },
+  "small_chisel": {
+   "atk": 4,
+   "mine_crit": 8
+  },
+  "lieshi_chuifa": {
+   "learn": "长兵武学·裂石锤法",
+   "require": "长兵熟练≥40",
+   "time": 1,
+   "skill_mp": 30,
+   "skill_cd": 1
+  },
+  "banshan_jin": {
+   "learn": "拳掌武学·搬山劲",
+   "require": "拳掌熟练≥40",
+   "time": 1,
+   "skill_mp": 22,
+   "skill_cd": 0
+  },
+  "panshi_zhuang": {
+   "learn": "内功·磐石桩",
+   "require": "真气上限≥110",
+   "time": 1,
+   "passive_mp": 25,
+   "passive_hp": 130,
+   "passive_def": 38,
+   "passive_resist": 8,
+   "passive_knowledge": 16
+  },
+  "lanshan_ban": {
+   "learn": "拳掌武学·拦山绊",
+   "require": "拳掌熟练≥0",
+   "time": 1,
+   "skill_mp": 10,
+   "skill_cd": 0
+  },
+  "fupishanmen": {
+   "learn": "刀法武学·斧劈山门",
+   "require": "刀法熟练≥35",
+   "time": 1,
+   "skill_mp": 18,
+   "skill_cd": 0
+  },
+  "kuanglan_jin": {
+   "learn": "内功·狂岚劲",
+   "require": "真气上限≥75",
+   "time": 1,
+   "passive_mp": 25,
+   "passive_hp": 55,
+   "passive_def": 20,
+   "passive_crit": 3,
+   "passive_resist": 6
+  },
+  "qinghui_sailor_robe": {
+   "hp": 150,
+   "def": 10,
+   "resist": 6
+  },
+  "cable_shoulder_guard": {
+   "def": 11
+  },
+  "watersnake_bracer": {
+   "def": 7,
+   "atk": 9,
+   "parry": 3
+  },
+  "fenshui_sheathed_blade": {
+   "atk": 52,
+   "crit": 6,
+   "speed": 8
+  },
+  "duanshui_dao": {
+   "learn": "刀法武学·断水刀",
+   "require": "刀法熟练≥50",
+   "time": 2,
+   "skill_mp": 30,
+   "skill_cd": 0
+  },
+  "langshen_bu": {
+   "learn": "内功·浪身步",
+   "require": "真气上限≥90",
+   "time": 1,
+   "passive_mp": 30,
+   "passive_knowledge": 18,
+   "passive_move": 1,
+   "passive_mp_regen": 3
+  },
+  "qianhe_xi": {
+   "learn": "内功·潜河息",
+   "require": "真气上限≥140",
+   "time": 1,
+   "passive_mp": 60,
+   "passive_hp": 180,
+   "passive_def": 35,
+   "passive_resist": 12,
+   "passive_knowledge": 20
+  },
+  "hengjiang_duandu": {
+   "learn": "刀法武学·横江断渡",
+   "require": "刀法熟练≥70",
+   "time": 3,
+   "skill_mp": 75,
+   "skill_cd": 3
+  },
+  "hebang_zhuxie": {},
+  "jiangxing_chenxiang": {}
+ }
+}

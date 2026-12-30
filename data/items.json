@@ -1,0 +1,1859 @@
+{
+ "refine_stone": {
+  "name": "洗练石",
+  "buy": 60,
+  "sell": 18,
+  "desc": "一块温润的灰白石子，握在掌心微微发凉。以它摩挲器身，旧痕尽去、锋芒重铸——只是重铸成什么，全凭运气。",
+  "px": [
+   "..wwww..",
+   ".wWWWWw.",
+   "wWwwwwWw",
+   "wWwwwwWw",
+   "wWwwwwWw",
+   "wWwwwwWw",
+   ".wWWWWw.",
+   "..wwww.."
+  ]
+ },
+ "stone_piece": {
+  "name": "青石碎片",
+  "sell": 3,
+  "buy": 6,
+  "desc": "路边的碎青石，棱角还算齐整，能垫门槛也能当投石。",
+  "px": [
+   "..gGGg..",
+   ".gGGGGg.",
+   "gGGggGGg",
+   "gGgggGGg",
+   "gGGgGGGg",
+   "gGGGGGGg",
+   ".gGGGGg.",
+   "..gggg.."
+  ]
+ },
+ "herb": {
+  "name": "止血草",
+  "sell": 8,
+  "buy": 16,
+  "harvest": true,
+  "desc": "镇外随处可见的野草，嚼碎敷在伤口上能止血。",
+  "px": [
+   "...A....",
+   "..AaA...",
+   ".AaAAa..",
+   "AaAAAAa.",
+   ".AaAAa..",
+   "..AaA...",
+   "...a....",
+   "...a...."
+  ]
+ },
+ "dandelion": {
+  "name": "蒲公英",
+  "buy": 4,
+  "sell": 2,
+  "harvest": true,
+  "desc": "顶着黄花的小草，风一吹白絮就散了。晒干泡水，清火。",
+  "px": [
+   "yyyyyyyy",
+   "yyyyyyyy",
+   "yyyyyyyy",
+   "yyyyyyyy",
+   "yyyyyyyy",
+   "yyyyyyyy",
+   "yyyyyyyy",
+   "yyyyyyyy"
+  ]
+ },
+ "qingsui_grass": {
+  "name": "青穗草",
+  "buy": 4,
+  "sell": 2,
+  "harvest": true,
+  "desc": "穗子泛青的野草，茎细而韧。镇上药铺收它做药引。",
+  "px": [
+   "AAAAAAAA",
+   "AAAAAAAA",
+   "AAAAAAAA",
+   "AAAAAAAA",
+   "AAAAAAAA",
+   "AAAAAAAA",
+   "AAAAAAAA",
+   "AAAAAAAA"
+  ]
+ },
+ "fangfeng_grass": {
+  "name": "防风草",
+  "buy": 16,
+  "sell": 8,
+  "harvest": true,
+  "desc": "根须粗壮的草药，闻着有股辛香。老辈人说能祛风。",
+  "px": [
+   "iiiiiiii",
+   "iiiiiiii",
+   "iiiiiiii",
+   "iiiiiiii",
+   "iiiiiiii",
+   "iiiiiiii",
+   "iiiiiiii",
+   "iiiiiiii"
+  ]
+ },
+ "healing_salve": {
+  "name": "金疮药",
+  "sell": 7,
+  "buy": 25,
+  "desc": "陈婆婆按老方子调的伤药，瓷瓶封口，揭开一股浓重的药香。",
+  "px": [
+   "...YY...",
+   "..yYYy..",
+   ".wwwwww.",
+   "wppppppw",
+   "wpiiiipw",
+   "wpiiiipw",
+   ".wppppw.",
+   "..wwww.."
+  ]
+ },
+ "dry_ration": {
+  "name": "干粮",
+  "sell": 3,
+  "buy": 10,
+  "desc": "硬得硌牙的饼子，走远路时顶一顿。",
+  "px": [
+   "..YYYY..",
+   ".YwwwwY.",
+   "YwwwwwwY",
+   "YwwwwwwY",
+   "YwwwwwwY",
+   "YwwwwwwY",
+   ".YwwwwY.",
+   "..YYYY.."
+  ]
+ },
+ "copper_coin": {
+  "name": "铜钱",
+  "desc": "镇里通行的零钱，方孔圆钱，一串一百文。",
+  "px": [
+   "..yyyy..",
+   ".yYYYYy.",
+   "yYYYYYYy",
+   "yYY..YYy",
+   "yYY..YYy",
+   "yYYYYYYy",
+   ".yYYYYy.",
+   "..yyyy.."
+  ]
+ },
+ "baozi": {
+  "name": "包子",
+  "sell": 3,
+  "buy": 10,
+  "desc": "刚出锅的肉包子，还冒着热气。",
+  "px": [
+   "..wwww..",
+   ".wwwwww.",
+   "wwiwwiww",
+   "wwwwwwww",
+   "wwiwwiww",
+   "wwwwwwww",
+   ".pwwwwp.",
+   "..pppp.."
+  ]
+ },
+ "old_letter": {
+  "name": "旧信",
+  "desc": "边角发脆的信纸，字迹被水洇开了一半，落款只剩一个「陈」字。",
+  "px": [
+   ".pppppp.",
+   ".piiipp.",
+   ".pppppp.",
+   ".piiipp.",
+   ".pppppp.",
+   ".piipp..",
+   ".pppppp.",
+   "........"
+  ]
+ },
+ "wild_veg": {
+  "name": "野菜",
+  "desc": "镇外草地里随手就能掐一把的嫩叶，回去焯水就能上桌。",
+  "sell": 3,
+  "harvest": true,
+  "px": [
+   "A....A..",
+   "AA..AA..",
+   ".AA.AA..",
+   "..AAA...",
+   "..AaA...",
+   ".AAaAA..",
+   "...i....",
+   "...i...."
+  ]
+ },
+ "firewood": {
+  "name": "柴火",
+  "buy": 4,
+  "desc": "干透的松枝，掰断时有股清苦的香气，灶上正缺这个。",
+  "sell": 2,
+  "harvest": true,
+  "px": [
+   "iy....yi",
+   ".iy..yi.",
+   "..iyyi..",
+   "...yy...",
+   "..iyyi..",
+   ".iy..yi.",
+   "iy....yi",
+   "........"
+  ]
+ },
+ "wood": {
+  "name": "木头",
+  "buy": 4,
+  "desc": "刚伐下的一节圆木，断面还是湿的白茬，得晾些日子才能用。",
+  "sell": 2,
+  "harvest": true
+ },
+ "mushroom": {
+  "name": "山菇",
+  "desc": "老树根下冒出来的伞菇，肉厚味浓，配肉馅最香。",
+  "sell": 3,
+  "harvest": true,
+  "px": [
+   "..YYYY..",
+   ".YYYYYY.",
+   "YYYYYYYY",
+   "YYYYYYYY",
+   "yyyyyyyy",
+   "...pp...",
+   "..pppp..",
+   "........"
+  ]
+ },
+ "straw_shoes": {
+  "name": "草鞋",
+  "sell": 15,
+  "desc": "新编的稻草鞋，轻便合脚。",
+  "buy": 50,
+  "wear": true,
+  "px": [
+   "........",
+   "........",
+   ".yyyyyy.",
+   "yYYYYYYy",
+   "yYwwwwYy",
+   "yYYYYYYy",
+   ".yyyyyy.",
+   "........"
+  ]
+ },
+ "basket": {
+  "name": "背篓",
+  "desc": "竹篾编的背篓，能多装不少东西。",
+  "buy": 5,
+  "wear": true,
+  "px": [
+   "..y..y..",
+   ".y.YY.y.",
+   "yYYYYYYy",
+   "YyYyYyYY",
+   "YyyyyyyY",
+   ".YyyyyY.",
+   "..YyyY..",
+   "........"
+  ]
+ },
+ "pouch_space": {
+  "name": "劣质储物袋",
+  "desc": "灰绿粗麻缝的抽绳袋，袋口的绳结打得歪歪扭扭。往里塞东西时总觉得它比看上去能装——大概是因为袋底那片补丁。",
+  "buy": 16,
+  "wear": true
+ },
+ "manual": {
+  "name": "养元诀",
+  "desc": "线装旧卷，纸页泛黄。至于里面写的什么，得静下心慢慢参。",
+  "buy": 0,
+  "px": [
+   "........",
+   ".pppppp.",
+   ".piiipp.",
+   ".pppppp.",
+   ".piiipp.",
+   ".pppppp.",
+   ".pppppp.",
+   "........"
+  ]
+ },
+ "map": {
+  "name": "折叠地图",
+  "desc": "手绘的青石镇一带山川图，边角磨得起了毛。",
+  "buy": 8,
+  "px": [
+   ".pppppp.",
+   ".piiipp.",
+   ".pppppp.",
+   ".piiipp.",
+   ".pppppp.",
+   ".piiipp.",
+   ".pppppp.",
+   "........"
+  ]
+ },
+ "bundle": {
+  "name": "布包袱",
+  "desc": "蓝布包的包袱，系了个死结。解开一看，里面零零碎碎装着些山货。",
+  "buy": 0,
+  "px": [
+   "..yyyy..",
+   ".yYYYYy.",
+   "yYYYYYYy",
+   "YyYYYYyY",
+   "YYYYYYYY",
+   ".YyyyyY.",
+   "..yyyy..",
+   "........"
+  ]
+ },
+ "firestarter": {
+  "name": "火折子",
+  "sell": 15,
+  "desc": "竹筒装的火折，吹一口就着。",
+  "buy": 50,
+  "px": [
+   "..yyyy..",
+   ".yYYYYy.",
+   "yYyyyyYy",
+   "yYyyYyYy",
+   "yYyyyyYy",
+   "yYYYYYYy",
+   ".yyyyyy.",
+   "........"
+  ]
+ },
+ "bowl": {
+  "name": "粗瓷碗",
+  "desc": "青边粗瓷碗，碗底有个小豁口。镇上人家吃饭都使这个。",
+  "buy": 7,
+  "px": [
+   "..GGGG..",
+   ".GwwwwG.",
+   "GwwwwwwG",
+   "GwwwwwwG",
+   "GwwwwwwG",
+   ".GwwwwG.",
+   "..GGGG..",
+   "........"
+  ]
+ },
+ "wooden_sword": {
+  "name": "木剑",
+  "sell": 22,
+  "desc": "整块木头削的练习剑，剑脊还留着刀痕。",
+  "buy": 75
+ },
+ "wooden_gloves": {
+  "name": "木制手套",
+  "sell": 15,
+  "desc": "木片串成的护手，绑在掌上沉甸甸的。",
+  "buy": 50
+ },
+ "defect": {
+  "name": "残次品",
+  "sell": 4,
+  "desc": "锤偏了、缝歪了的坯子，勉强还算件东西。收废料的肯给几文。",
+  "px": [
+   "..dddd..",
+   ".diggid.",
+   "dig..gid",
+   "di.gi.gd",
+   "digg..id",
+   ".dggiid.",
+   "..dddd..",
+   "........"
+  ]
+ },
+ "dagger": {
+  "name": "铁匕首",
+  "sell": 54,
+  "desc": "短刃寸许，刃口泛着冷光。",
+  "buy": 180
+ },
+ "jade": {
+  "name": "白玦佩",
+  "sell": 36,
+  "desc": "温白玉环，系着红绳。",
+  "buy": 120
+ },
+ "external_manual": {
+  "name": "青石拳",
+  "desc": "手绘的拳谱，一路路拳架都画着人形小图，旁注「沉肩、坠肘」。页角被人翻得起了毛。",
+  "buy": 0
+ },
+ "internal_manual": {
+  "name": "踏草步",
+  "desc": "羊皮卷轴，画着落脚换步的图样，一张接一张，像在草尖上踩出的路。看不懂，但看着就值钱。",
+  "buy": 0
+ },
+ "purple_yam": {
+  "name": "紫薯",
+  "sell": 3,
+  "desc": "蒸熟了又香又面，掰开是紫心。赶路时揣一个顶饿。",
+  "buy": 6
+ },
+ "carrot": {
+  "name": "胡萝卜",
+  "sell": 3,
+  "desc": "带着缨子的新鲜胡萝卜，生吃脆甜。",
+  "buy": 5
+ },
+ "potato": {
+  "name": "土豆",
+  "sell": 3,
+  "desc": "从土里刨出来的疙瘩，烤熟了喷香。镇上的主食。",
+  "buy": 5
+ },
+ "water_flask": {
+  "name": "水壶",
+  "sell": 3,
+  "desc": "粗陶带盖的水壶，灌满能喝一路。走远路少不了。",
+  "buy": 10
+ },
+ "rope": {
+  "name": "绳子",
+  "desc": "搓得结实的麻绳，捆柴绑行李都用得上。",
+  "buy": 6,
+  "sell": 2,
+  "harvest": true
+ },
+ "dead_branch": {
+  "name": "枯树枝",
+  "desc": "风干的老枝，一折就断。拿回去当柴烧正好。",
+  "buy": 5,
+  "sell": 2,
+  "harvest": true
+ },
+ "poison_mushroom": {
+  "name": "毒蘑菇",
+  "desc": "伞盖鲜红带白点，越好看越碰不得。王婶说这玩意儿她不收。",
+  "buy": 7,
+  "sell": 0,
+  "harvest": true
+ },
+ "gold_ingot": {
+  "name": "金元宝",
+  "desc": "沉甸甸的金元宝，元宝底下刻着银楼的记号。发财了。",
+  "buy": 30
+ },
+ "silver": {
+  "name": "碎银子",
+  "desc": "几块剪开的碎银，买东西时按分量花。比铜钱值钱多了。",
+  "buy": 15
+ },
+ "windmill": {
+  "name": "风车",
+  "desc": "竹纸糊的小风车，插在杆上呼呼转。孩子见了走不动道。",
+  "buy": 10
+ },
+ "cloth_shirt": {
+  "name": "粗布上衣",
+  "sell": 22,
+  "desc": "厚实的粗布短褂，斜襟束腰。",
+  "buy": 75
+ },
+ "cloth_pants": {
+  "name": "粗布裤子",
+  "sell": 15,
+  "desc": "同色粗布裁的裤子，裤脚束紧。",
+  "buy": 50
+ },
+ "lingzhi": {
+  "name": "灵芝",
+  "desc": "赤褐色的扇盖，边缘一圈米白。山里的老辈说，这东西长在背阴的石缝里。",
+  "harvest": true,
+  "sell": 50
+ },
+ "ginseng": {
+  "name": "老山参",
+  "desc": "有个人形的根，须子长得像胡须。真参要长十几年，挖的时候得用竹签一点点剔土。",
+  "harvest": true,
+  "sell": 120
+ },
+ "qi_pill": {
+  "name": "回气丹",
+  "sell": 3,
+  "desc": "赭红的丸药装在一只粗陶小瓶里，塞子是旧布卷的。跑远路的人揣一瓶在怀里，撑不住时倒一颗含着。",
+  "buy": 10,
+  "px": [
+   "........",
+   "..yyyy..",
+   ".yYYYYy.",
+   "yYYwwYYy",
+   "yYYwwYYy",
+   ".yYYYYy.",
+   "..yyyy..",
+   "........"
+  ]
+ },
+ "medicinal_wine": {
+  "name": "药酒",
+  "sell": 7,
+  "desc": "陶坛封着红布，泡的是祛风的草药。抿一口从喉咙烧到胃里，寒气散得快。",
+  "buy": 25
+ },
+ "wine": {
+  "name": "望禾酒",
+  "desc": "青石镇自家酿的米酒，坛口扎着红布。酒色微浑，回甘里带一点新米的甜，赶山路前喝一碗，胆气壮些。",
+  "buy": 25,
+  "sell": 7
+ },
+ "animal_hide": {
+  "name": "兽皮",
+  "buy": 12,
+  "desc": "灰褐色的短毛皮子，里子是浅褐的鞣革。做鞋面、补裤子都用得上。",
+  "harvest": true,
+  "sell": 6
+ },
+ "honeycomb": {
+  "name": "蜂巢",
+  "buy": 6,
+  "desc": "掰下来的一块野蜂巢，巢房里还挂着蜜。甜得发齁，就是容易招蚂蚁。",
+  "harvest": true,
+  "sell": 3
+ },
+ "chestnut": {
+  "name": "山栗",
+  "desc": "深褐色的壳，底面平平的。搁在火塘边烤到裂口，剥出来是金黄的。",
+  "harvest": true,
+  "sell": 3
+ },
+ "bird_egg": {
+  "name": "鸟蛋",
+  "buy": 6,
+  "desc": "蛋壳上带着细褐色斑点，还温着。掏鸟窝这事，老人说损阴德。",
+  "harvest": true,
+  "sell": 3
+ },
+ "bamboo_tube": {
+  "name": "竹筒",
+  "sell": 2,
+  "desc": "一节青竹，木塞封口，麻绳一提就能走。装水装米都成，比陶罐经摔。",
+  "buy": 6
+ },
+ "bamboo_hat": {
+  "name": "竹编斗笠",
+  "sell": 15,
+  "desc": "竹篾编的锥形宽檐帽。",
+  "buy": 50
+ },
+ "straw_cape": {
+  "name": "蓑衣",
+  "sell": 22,
+  "desc": "草茎一层压一层编的披肩，雨天背上不渗水。",
+  "buy": 75
+ },
+ "woodcutter_knife": {
+  "name": "柴刀",
+  "sell": 45,
+  "desc": "厚背短刃，砍柴劈竹都靠它。",
+  "buy": 153
+ },
+ "oil_paper_umbrella": {
+  "name": "油纸伞",
+  "sell": 45,
+  "desc": "竹骨撑起来的油纸伞，米黄的伞面上过桐油。",
+  "buy": 153
+ },
+ "prescription": {
+  "name": "金疮药方",
+  "desc": "一张发黄的方子，竖排的墨字已经淡了，右下角盖着朱印。陈婆婆说，是老先生年轻时教她的。",
+  "buy": 50
+ },
+ "iron_key": {
+  "name": "铁钥匙",
+  "desc": "老式铁钥匙，齿口磨圆了。不知道开哪把锁——反正镇上锁着的门不多。"
+ },
+ "fine_wine": {
+  "name": "佳酿",
+  "buy": 28,
+  "sell": 8,
+  "harvest": true,
+  "desc": "品质优良的好酒，酒色清亮，入口绵长，寻常浊酒比不得。（优良品质·绿）"
+ },
+ "gourd": {
+  "name": "普通葫芦",
+  "sell": 36,
+  "buy": 120,
+  "desc": "晒干的葫芦，掏空了能盛水盛酒，系在腰间轻快不坠手。"
+ },
+ "bronze_mirror": {
+  "name": "菱花铜镜",
+  "buy": 15,
+  "sell": 5,
+  "harvest": true,
+  "desc": "背面铸着菱花纹的铜镜，镜面磨得温润。贴身带着，镜面清明，邪祟近不了身——更有说法，能照破瘴气，驱散一身毒秽。"
+ },
+ "blue_soft_armor": {
+  "name": "青布软甲",
+  "sell": 62,
+  "buy": 207,
+  "desc": "靛青细布纳的软甲，贴身穿不压人。",
+  "px": [
+   "........",
+   "..gGGg..",
+   ".gGGGGg.",
+   "gGGwwGGg",
+   "gGGwwGGg",
+   ".gGGGGg.",
+   "..gGGg..",
+   "........"
+  ]
+ },
+ "cord_pendant": {
+  "name": "安绳佩链",
+  "sell": 15,
+  "buy": 50,
+  "desc": "老绳结上系着一枚小玉，贴胸挂着。",
+  "px": [
+   "........",
+   "..yyyy..",
+   ".yyGGyy.",
+   ".yGwwGy.",
+   ".yGwwGy.",
+   "..yyyy..",
+   "...yy...",
+   "........"
+  ]
+ },
+ "coin_pouch": {
+  "name": "布钱袋",
+  "buy": 0,
+  "desc": "鼓囊囊的粗布钱袋，扎着口。打开能抖出二三十文钱——打开可得 20~30 文。"
+ },
+ "jade_pendant": {
+  "name": "玉平安扣",
+  "buy": 138,
+  "sell": 41,
+  "harvest": true,
+  "desc": "一枚温润的玉环，中心圆孔。"
+ },
+ "writing_brush": {
+  "name": "毛笔",
+  "sell": 22,
+  "buy": 75,
+  "desc": "狼毫小楷笔，笔杆是旧竹的。"
+ },
+ "bronze_censer": {
+  "name": "古纹三足铜熏",
+  "buy": 18,
+  "sell": 6,
+  "harvest": true,
+  "desc": "三足铜熏炉，炉身錾着古纹，铜绿斑驳。点一炷香，烟气袅袅，闻之凝神静气，于内功修行大有裨益。"
+ },
+ "coin_string": {
+  "name": "铜钱串",
+  "buy": 0,
+  "desc": "麻绳穿着一串铜钱，方孔对得齐齐整整。使用可得 10 文钱。"
+ },
+ "cloth_gloves": {
+  "name": "粗布手套",
+  "sell": 15,
+  "buy": 50,
+  "desc": "厚布缝的护手，掌心纳了密线。"
+ },
+ "yellow_scroll": {
+  "name": "碎石剑法",
+  "buy": 0,
+  "sell": 5,
+  "harvest": true,
+  "desc": "青石村一位武夫留下的剑谱，写在黄纸上，一路路剑式画得歪斜，字迹潦草。"
+ },
+ "bamboo_basket": {
+  "name": "竹编筐",
+  "buy": 8,
+  "desc": "竹篾编的敞口筐，编得密实。装菜装柴都使得，比布袋挺括。"
+ },
+ "stone_mortar": {
+  "name": "石臼与杵",
+  "buy": 16,
+  "desc": "石臼配一根木杵，臼底磨得发亮。有了它才能把草药捣成粉——炼丹、制药都使得。"
+ },
+ "oil_lamp": {
+  "name": "煤油马灯",
+  "buy": 102,
+  "sell": 30,
+  "harvest": true,
+  "desc": "带玻璃罩的马灯，捻亮灯芯能照一屋子。"
+ },
+ "dried_flower": {
+  "name": "干花枝",
+  "sell": 2,
+  "buy": 6,
+  "desc": "风干的野花枝，花瓣还留着一点残色。插在瓶里能摆一整个冬天。"
+ },
+ "bronze_lock": {
+  "name": "古铜锁",
+  "buy": 12,
+  "desc": "老式铜锁，锁梁上锈得发绿。配的钥匙早不知丢哪儿去了。"
+ },
+ "folding_fan": {
+  "name": "折扇",
+  "buy": 75,
+  "sell": 22,
+  "harvest": true,
+  "desc": "竹骨纸面的折扇，收起一握，抖开一片清凉。"
+ },
+ "twig_branch": {
+  "name": "树枝",
+  "sell": 2,
+  "harvest": true,
+  "desc": "带几片叶子的细枝，一折就断。引火、扎篱笆都使得。"
+ },
+ "raw_stone": {
+  "name": "石头",
+  "buy": 6,
+  "sell": 3,
+  "harvest": true,
+  "desc": "路边随手捡的石块，青灰里带白点。压纸、垫脚、砸核桃都行。"
+ },
+ "pine_wood": {
+  "name": "一节松木",
+  "sell": 2,
+  "harvest": true,
+  "desc": "纹理里浸着松脂的一节木料，凑近有股清苦的香。烧起来火旺，还耐烧。"
+ },
+ "brick": {
+  "name": "一块板砖",
+  "buy": 6,
+  "sell": 3,
+  "harvest": true,
+  "desc": "灰扑扑的青砖，边上磕掉一个角。垫床脚、堵墙洞，急眼了也能抡——砖就是砖。"
+ },
+ "iron_ore": {
+  "name": "灰铁矿",
+  "buy": 24,
+  "sell": 12,
+  "harvest": true,
+  "desc": "沉手的一块矿石，断口泛着铁青的光。镇上铁匠看了两眼，说是好料。"
+ },
+ "copper_ore": {
+  "name": "杂铜矿",
+  "buy": 24,
+  "sell": 12,
+  "harvest": true,
+  "desc": "石头缝里夹着铜锈，绿斑斑的一层。炼出来能打铜器。"
+ },
+ "spirit_stone": {
+  "name": "青石矿",
+  "sell": 80,
+  "harvest": true,
+  "desc": "青石镇的稀有特产，只有青石后山深处的秘境里才有。通体透青，里头像封着一缕光，握久了掌心发热。"
+ },
+ "whetstone": {
+  "name": "磨石",
+  "buy": 6,
+  "sell": 3,
+  "harvest": true,
+  "desc": "长条青石，中间磨得凹下去一道。刀钝了在上头蹭两下，刃口就回来了。"
+ },
+ "gray_wolf_pelt": {
+  "name": "狼皮",
+  "buy": 12,
+  "sell": 6,
+  "harvest": true,
+  "desc": "整张剥下来的灰狼皮，毛还竖着。鞣过之后能缝皮袄，也能包刀柄。"
+ },
+ "wolf_fang": {
+  "name": "狼牙",
+  "buy": 12,
+  "sell": 6,
+  "harvest": true,
+  "desc": "一枚弯尖的狼牙，齿根发黄。山民拿来串成项圈，说能压邪。"
+ },
+ "wolf_bone": {
+  "name": "狼骨",
+  "buy": 12,
+  "sell": 6,
+  "harvest": true,
+  "desc": "半截狼腿骨，骨腔里还带髓。熬汤能顶一天，磨粉是味药引。"
+ },
+ "bandit_coat": {
+  "name": "山贼外衣",
+  "sell": 22,
+  "harvest": true,
+  "desc": "粗麻裁的对襟短褂，袖口磨出毛边。"
+ },
+ "bandit_pants": {
+  "name": "山贼裤子",
+  "sell": 15,
+  "harvest": true,
+  "desc": "裤脚扎带、膝盖加了一层补丁的粗布裤。"
+ },
+ "long_whip": {
+  "name": "长鞭",
+  "sell": 22,
+  "harvest": true,
+  "desc": "牛皮编的长鞭，鞭梢缠着红布条。"
+ },
+ "white_jade": {
+  "name": "白玉玉牌",
+  "sell": 15,
+  "harvest": true,
+  "desc": "一枚素面白玉牌，边角磨得温润。"
+ },
+ "bandit_cleaver": {
+  "name": "山贼刀",
+  "sell": 62,
+  "harvest": true,
+  "desc": "山贼腰间挂的宽刃刀，刃口崩了两个豁。"
+ },
+ "flying_dagger": {
+  "name": "小型飞刀",
+  "buy": 28,
+  "sell": 8,
+  "harvest": true,
+  "desc": "巴掌长的薄刃，握在手里趁手，甩出去更趁手。暗器，能在回合里额外掷一次。"
+ },
+ "poison_needle": {
+  "name": "毒液针管",
+  "buy": 25,
+  "sell": 7,
+  "harvest": true,
+  "desc": "细竹管接一枚淬毒的针，针尖泛着绿。放出后见血封喉，是江湖上不入流的手段。"
+ },
+ "bind_talisman": {
+  "name": "符纸（定）",
+  "buy": 60,
+  "sell": 18,
+  "harvest": true,
+  "desc": "黄纸上朱砂画着定字符。贴上便如钉在原地，动弹不得。消耗品。"
+ },
+ "fire_talisman": {
+  "name": "符纸（火）",
+  "buy": 51,
+  "sell": 15,
+  "harvest": true,
+  "desc": "黄纸朱砂画火纹，一捏就自燃。掷出去是一团火，烧得人跳脚。消耗品。"
+ },
+ "thunder_talisman": {
+  "name": "符纸（雷电）",
+  "buy": 51,
+  "sell": 15,
+  "harvest": true,
+  "desc": "黄纸上雷纹扭曲，掷出时炸出一声脆响。阴邪之物最怕这个。消耗品。"
+ },
+ "vine_talisman": {
+  "name": "符纸（藤蔓）",
+  "buy": 51,
+  "sell": 15,
+  "harvest": true,
+  "desc": "黄纸画的缠藤纹，落地生出青藤绊人。消耗品。"
+ },
+ "iron_gloves": {
+  "name": "铁制拳套",
+  "buy": 138,
+  "sell": 41,
+  "harvest": true,
+  "desc": "熟铁片铆在厚皮上，戴上出拳沉了几分。"
+ },
+ "wine_barrel": {
+  "name": "大酒桶",
+  "buy": 0,
+  "sell": 0,
+  "harvest": true,
+  "desc": "整木箍的大酒桶，滚起来隆隆响。镇上酒坊常拿来暂存新酿。"
+ },
+ "wooden_bow": {
+  "name": "木制弓",
+  "buy": 75,
+  "sell": 22,
+  "harvest": true,
+  "desc": "一张素木弓，弓臂还带着木纹。"
+ },
+ "breakthrough_pill": {
+  "name": "普通突破丹",
+  "sell": 6,
+  "buy": 21,
+  "harvest": true,
+  "desc": "药铺配的普通丹丸，服下后气机松动，修行时能进一小步。"
+ },
+ "withered_vine": {
+  "name": "枯藤枝",
+  "sell": 2,
+  "harvest": true,
+  "desc": "风干了的老藤条，弯弯曲曲。编筐或引火都能用。"
+ },
+ "snake_meat": {
+  "name": "蛇肉",
+  "sell": 3,
+  "harvest": true,
+  "desc": "一段白嫩的蛇肉，清炖最鲜，就是收拾起来费事。"
+ },
+ "wolf_meat": {
+  "name": "狼肉",
+  "sell": 3,
+  "harvest": true,
+  "desc": "剥下来的一扇狼肉，腥气重，得下重料去膻。"
+ },
+ "beast_fork": {
+  "name": "捕兽叉",
+  "buy": 180,
+  "sell": 54,
+  "harvest": true,
+  "desc": "短木柄的铁叉，叉头磨得发黑。设陷阱、搏野兽都靠它，山民进山常带一把。"
+ },
+ "snake_fang": {
+  "name": "蛇牙",
+  "sell": 6,
+  "harvest": true,
+  "desc": "一枚细弯的蛇牙，齿根带小沟。磨碎是味药，也能串成饰。"
+ },
+ "hide_coat": {
+  "name": "兽皮外衣",
+  "sell": 22,
+  "harvest": true,
+  "desc": "整张兽皮鞣软了裁的外衣，毛面向里，挡风又耐磨。"
+ },
+ "glove_recipe": {
+  "name": "木制手套配方",
+  "desc": "一张米白纸，像素纹印着一副护手的轮廓和针脚记号。看懂了就能缝木制手套。"
+ },
+ "sword_recipe": {
+  "name": "木剑配方",
+  "buy": 30,
+  "desc": "一张米白纸，画着一柄木剑的削法与尺寸记号。照着做，谁都能削出一把练习剑。"
+ },
+ "poison_palm": {
+  "name": "毒砂掌",
+  "desc": "墨绿掌印的拳谱，掌心画着细密毒砂。练成了掌风带毒，中人浑身溃烂。"
+ },
+ "entangle": {
+  "name": "缠丝手",
+  "desc": "一本旧拳册，画着双手缠丝的擒拿路子。丝劲绕处，人被绊得动弹不得。"
+ },
+ "armor_break_strike": {
+  "name": "破甲击",
+  "desc": "刀谱残页，一记直劈正落在甲片裂纹上。专破重甲，寻常铜铁挡不住。"
+ },
+ "jinli_fire": {
+  "name": "金离火心法",
+  "desc": "赭石色旧书，封面烫着暗金火焰纹。行的是至阳一路，炼到深处，掌心能起火。"
+ },
+ "youxu_ice": {
+  "name": "幽墟冰元录",
+  "desc": "一卷米白卷轴，两端灰绿，面上结着淡冰蓝的冰晶纹。修炼后周身寒气萦绕。"
+ },
+ "veg_soup": {
+  "name": "野菜汤",
+  "sell": 6,
+  "desc": "野菜和山菇焯的一锅清汤，热乎乎下肚，浑身舒坦。"
+ },
+ "yam_cake": {
+  "name": "紫薯山栗饼",
+  "sell": 6,
+  "desc": "紫薯和山栗蒸熟捣成泥，压成小饼烙得两面微焦。"
+ },
+ "wolf_stew": {
+  "name": "狼肉土豆煲",
+  "sell": 6,
+  "desc": "狼肉去膻后和土豆、鸟蛋一锅炖，肉香压过了腥气。"
+ },
+ "honey_snake": {
+  "name": "蜜汁蛇肉",
+  "sell": 15,
+  "desc": "蛇肉片配蜂巢蜜和胡萝卜同炖，甜鲜不腻，是猎人待客的硬菜。"
+ },
+ "recipe_veg_soup": {
+  "name": "野菜汤食谱",
+  "buy": 20,
+  "desc": "一张油纸，画着野菜与山菇配伍的分量。看懂了就能煮一锅热汤。"
+ },
+ "recipe_yam_cake": {
+  "name": "紫薯山栗饼食谱",
+  "buy": 20,
+  "desc": "一张油纸，记着紫薯和山栗蒸捣压饼的手法。照着做，烙得两面微焦。"
+ },
+ "recipe_wolf_stew": {
+  "name": "狼肉土豆煲食谱",
+  "buy": 20,
+  "desc": "一张油纸，写着狼肉去膻与土豆鸟蛋同炖的火候。猎人待客的家常菜。"
+ },
+ "recipe_honey_snake": {
+  "name": "蜜汁蛇肉食谱",
+  "buy": 50,
+  "desc": "一张厚纸，细记蛇肉片配蜂巢蜜与胡萝卜同炖的诀窍，是猎人的压箱底硬菜。"
+ },
+ "meat_cake": {
+  "name": "肉蛋饼",
+  "sell": 12,
+  "desc": "肉糜裹着鸟蛋煎成的金黄小饼，外焦里嫩。猎户上山揣几张，顶饿又补气力。"
+ },
+ "earth_ore": {
+  "name": "土石矿",
+  "sell": 3,
+  "buy": 6,
+  "desc": "红褐色的粗矿石，裂纹里嵌着土。寻常铁匠拿来垫炉膛，也能炼出些粗铁。"
+ },
+ "rift_stone": {
+  "name": "裂熔石",
+  "sell": 15,
+  "buy": 30,
+  "desc": "青灰石面上爬着暗红的熔纹，入手温热。据说是地火烤过的，拿来锻造能出上好的器胚。"
+ },
+ "pill_heal_0": {
+  "name": "回元丹·下品",
+  "desc": "温养气血的褐色丹丸，入口微苦回甘。跑伤了气力时含一颗，气血与真气一同缓缓回满。"
+ },
+ "pill_heal_1": {
+  "name": "回元丹·中品",
+  "desc": "温养气血的褐色丹丸，入口微苦回甘。跑伤了气力时含一颗，气血与真气一同缓缓回满。"
+ },
+ "pill_heal_2": {
+  "name": "回元丹·上品",
+  "desc": "温养气血的褐色丹丸，入口微苦回甘。跑伤了气力时含一颗，气血与真气一同缓缓回满。"
+ },
+ "pill_heal_3": {
+  "name": "回元丹·极品",
+  "desc": "温养气血的褐色丹丸，入口微苦回甘。跑伤了气力时含一颗，气血与真气一同缓缓回满。"
+ },
+ "pill_guard_0": {
+  "name": "固元丹·下品",
+  "desc": "土黄丹丸，表面刻着一枚盾纹。服下后筋骨像添了一层甲，皮肉上的血流也能止住。"
+ },
+ "pill_guard_1": {
+  "name": "固元丹·中品",
+  "desc": "土黄丹丸，表面刻着一枚盾纹。服下后筋骨像添了一层甲，皮肉上的血流也能止住。"
+ },
+ "pill_guard_2": {
+  "name": "固元丹·上品",
+  "desc": "土黄丹丸，表面刻着一枚盾纹。服下后筋骨像添了一层甲，皮肉上的血流也能止住。"
+ },
+ "pill_guard_3": {
+  "name": "固元丹·极品",
+  "desc": "土黄丹丸，表面刻着一枚盾纹。服下后筋骨像添了一层甲，皮肉上的血流也能止住。"
+ },
+ "pill_atk_0": {
+  "name": "战意丹·下品",
+  "desc": "赤红丹丸，隐隐烫手，丸心一枚火纹。咽下去胸腔里像点了把火，出手更狠。"
+ },
+ "pill_atk_1": {
+  "name": "战意丹·中品",
+  "desc": "赤红丹丸，隐隐烫手，丸心一枚火纹。咽下去胸腔里像点了把火，出手更狠。"
+ },
+ "pill_atk_2": {
+  "name": "战意丹·上品",
+  "desc": "赤红丹丸，隐隐烫手，丸心一枚火纹。咽下去胸腔里像点了把火，出手更狠。"
+ },
+ "pill_atk_3": {
+  "name": "战意丹·极品",
+  "desc": "赤红丹丸，隐隐烫手，丸心一枚火纹。咽下去胸腔里像点了把火，出手更狠。"
+ },
+ "pill_break_0": {
+  "name": "破甲丹·下品",
+  "desc": "金白丹丸，裂纹纵横。服后拳锋剑刃仿佛无坚不摧，专破敌人的硬甲。"
+ },
+ "pill_break_1": {
+  "name": "破甲丹·中品",
+  "desc": "金白丹丸，裂纹纵横。服后拳锋剑刃仿佛无坚不摧，专破敌人的硬甲。"
+ },
+ "pill_break_2": {
+  "name": "破甲丹·上品",
+  "desc": "金白丹丸，裂纹纵横。服后拳锋剑刃仿佛无坚不摧，专破敌人的硬甲。"
+ },
+ "pill_break_3": {
+  "name": "破甲丹·极品",
+  "desc": "金白丹丸，裂纹纵横。服后拳锋剑刃仿佛无坚不摧，专破敌人的硬甲。"
+ },
+ "pill_poison_0": {
+  "name": "毒丹·下品",
+  "desc": "墨绿丹丸，凑近能闻到一股子腥苦。咬碎含在舌下，寻常人不敢碰的毒物。"
+ },
+ "pill_poison_1": {
+  "name": "毒丹·中品",
+  "desc": "墨绿丹丸，凑近能闻到一股子腥苦。咬碎含在舌下，寻常人不敢碰的毒物。"
+ },
+ "pill_poison_2": {
+  "name": "毒丹·上品",
+  "desc": "墨绿丹丸，凑近能闻到一股子腥苦。咬碎含在舌下，寻常人不敢碰的毒物。"
+ },
+ "pill_poison_3": {
+  "name": "毒丹·极品",
+  "desc": "墨绿丹丸，凑近能闻到一股子腥苦。咬碎含在舌下，寻常人不敢碰的毒物。"
+ },
+ "pill_cure_0": {
+  "name": "清毒丹·下品",
+  "desc": "雪白丹丸，旋纹如涡。中招时化开服下，能把体内的毒性或灼烧压下去。"
+ },
+ "waste_pill": {
+  "name": "废丹",
+  "sell": 4,
+  "desc": "黑乎乎的药渣饼，硬邦邦发苦。炼坏了的丹只剩这个，只能当废料卖掉。"
+ },
+ "xuanqi_ding": {
+  "name": "玄炁鼎",
+  "sell": 150,
+  "desc": "青铜小鼎，三足两耳，鼎身刻着吞吐云气的纹路。真气一催，鼎底便隐隐透出火光。炼丹与炼药都使得，比石臼能成更高阶。"
+ },
+ "qi_pill_formula": {
+  "name": "回气丹方",
+  "buy": 20,
+  "desc": "一张裁得齐整的方笺，墨字写着青穗草与蒲公英的配法。陈婆婆抄的，说回气丹得先学方子才能炼。"
+ },
+ "heifeng_token": {
+  "name": "黑风腰牌",
+  "sell": 0,
+  "desc": "周疤脸当兵时留下的旧腰牌，背面被他自己磨出一道浅槽。",
+  "px": [
+   "iiiiiiii",
+   "iiiiiiii",
+   "iiiiiiii",
+   "iiiiiiii",
+   "iiiiiiii",
+   "iiiiiiii",
+   "iiiiiiii",
+   "iiiiiiii"
+  ]
+ },
+ "shanxiao_heart": {
+  "name": "山魈石心",
+  "sell": 0,
+  "desc": "山魈胸口结的那团石核，垫在掌心导气。",
+  "px": [
+   "aaaaaaaa",
+   "aaaaaaaa",
+   "aaaaaaaa",
+   "aaaaaaaa",
+   "aaaaaaaa",
+   "aaaaaaaa",
+   "aaaaaaaa",
+   "aaaaaaaa"
+  ]
+ },
+ "kuishi_thread": {
+  "name": "傀师魂线",
+  "sell": 0,
+  "desc": "老傀师牵木傀的那根魂丝，能把散开的罡气捆住。",
+  "px": [
+   "gggggggg",
+   "gggggggg",
+   "gggggggg",
+   "gggggggg",
+   "gggggggg",
+   "gggggggg",
+   "gggggggg",
+   "gggggggg"
+  ]
+ },
+ "shuangyuan_tendon": {
+  "name": "霜猿筋",
+  "sell": 0,
+  "desc": "灵猿后颈最韧的一条筋。",
+  "px": [
+   "pppppppp",
+   "pppppppp",
+   "pppppppp",
+   "pppppppp",
+   "pppppppp",
+   "pppppppp",
+   "pppppppp",
+   "pppppppp"
+  ]
+ },
+ "xuanchi_core": {
+  "name": "玄螭灵核",
+  "sell": 0,
+  "desc": "地脉里长出来的东西，窥境这一档只有它压得住。",
+  "px": [
+   "yyyyyyyy",
+   "yyyyyyyy",
+   "yyyyyyyy",
+   "yyyyyyyy",
+   "yyyyyyyy",
+   "yyyyyyyy",
+   "yyyyyyyy",
+   "yyyyyyyy"
+  ]
+ },
+ "qingming_tassel": {
+  "name": "青冥剑穗",
+  "sell": 0,
+  "desc": "青冥长老的剑穗，可替代玄螭灵核突破窥境。",
+  "px": [
+   "AAAAAAAA",
+   "AAAAAAAA",
+   "AAAAAAAA",
+   "AAAAAAAA",
+   "AAAAAAAA",
+   "AAAAAAAA",
+   "AAAAAAAA",
+   "AAAAAAAA"
+  ]
+ },
+ "jiaoxin_scale": {
+  "name": "蛟心鳞",
+  "sell": 0,
+  "desc": "毒鳞蛟的心鳞，可替代玄螭灵核突破窥境。",
+  "px": [
+   "GGGGGGGG",
+   "GGGGGGGG",
+   "GGGGGGGG",
+   "GGGGGGGG",
+   "GGGGGGGG",
+   "GGGGGGGG",
+   "GGGGGGGG",
+   "GGGGGGGG"
+  ]
+ },
+ "spirit_dust": {
+  "name": "精魄碎屑",
+  "sell": 2,
+  "desc": "散碎的精魄残屑，三枚可合成一枚精魄碎片。",
+  "px": [
+   "pppppppp",
+   "pppppppp",
+   "pppppppp",
+   "pppppppp",
+   "pppppppp",
+   "pppppppp",
+   "pppppppp",
+   "pppppppp"
+  ]
+ },
+ "spirit_shard": {
+  "name": "精魄碎片",
+  "sell": 6,
+  "desc": "凝起的精魄碎片，三枚可合成一枚精魄碎块。",
+  "px": [
+   "GGGGGGGG",
+   "GGGGGGGG",
+   "GGGGGGGG",
+   "GGGGGGGG",
+   "GGGGGGGG",
+   "GGGGGGGG",
+   "GGGGGGGG",
+   "GGGGGGGG"
+  ]
+ },
+ "spirit_chunk": {
+  "name": "精魄碎块",
+  "sell": 15,
+  "desc": "成形的精魄碎块，三枚可合成一枚精魄玉。",
+  "px": [
+   "gggggggg",
+   "gggggggg",
+   "gggggggg",
+   "gggggggg",
+   "gggggggg",
+   "gggggggg",
+   "gggggggg",
+   "gggggggg"
+  ]
+ },
+ "spirit_jade": {
+  "name": "精魄玉",
+  "sell": 40,
+  "desc": "通灵润泽的精魄玉，突破高阶境界的至宝。",
+  "px": [
+   "YYYYYYYY",
+   "YYYYYYYY",
+   "YYYYYYYY",
+   "YYYYYYYY",
+   "YYYYYYYY",
+   "YYYYYYYY",
+   "YYYYYYYY",
+   "YYYYYYYY"
+  ]
+ },
+ "wood_chip": {
+  "name": "粗木碎屑",
+  "sell": 2,
+  "desc": "粗木劈下的碎屑，淬体档突破所需。",
+  "px": [
+   "iiiiiiii",
+   "iiiiiiii",
+   "iiiiiiii",
+   "iiiiiiii",
+   "iiiiiiii",
+   "iiiiiiii",
+   "iiiiiiii",
+   "iiiiiiii"
+  ]
+ },
+ "dried_sinew": {
+  "name": "风干兽筋",
+  "sell": 6,
+  "desc": "风干的兽筋，坚韧耐拉，通脉档突破所需。",
+  "px": [
+   "aaaaaaaa",
+   "aaaaaaaa",
+   "aaaaaaaa",
+   "aaaaaaaa",
+   "aaaaaaaa",
+   "aaaaaaaa",
+   "aaaaaaaa",
+   "aaaaaaaa"
+  ]
+ },
+ "quenched_sand": {
+  "name": "淬铁砂",
+  "sell": 15,
+  "desc": "采石场铁钎凿石迸出的淬铁砂，颗粒沉实，是打铁淬炼的好料。",
+  "px": [
+   "dddddddd",
+   "dddddddd",
+   "dddddddd",
+   "dddddddd",
+   "dddddddd",
+   "dddddddd",
+   "dddddddd",
+   "dddddddd"
+  ]
+ },
+ "cold_steel_ingot": {
+  "name": "寒钢锭",
+  "sell": 40,
+  "desc": "寒气未散的钢锭，登堂档突破所需。",
+  "px": [
+   "gggggggg",
+   "gggggggg",
+   "gggggggg",
+   "gggggggg",
+   "gggggggg",
+   "gggggggg",
+   "gggggggg",
+   "gggggggg"
+  ]
+ },
+ "starwood": {
+  "name": "星纹玄木",
+  "sell": 100,
+  "desc": "带星纹的玄木，坚逾精钢，窥境档突破所需。",
+  "px": [
+   "yyyyyyyy",
+   "yyyyyyyy",
+   "yyyyyyyy",
+   "yyyyyyyy",
+   "yyyyyyyy",
+   "yyyyyyyy",
+   "yyyyyyyy",
+   "yyyyyyyy"
+  ]
+ },
+ "qingcui_grass": {
+  "name": "青萃草",
+  "sell": 8,
+  "harvest": true,
+  "desc": "叶色青翠的一丛小草，掐断有清苦的汁液。药铺常见，捣碎了能清热。"
+ },
+ "vein_ore": {
+  "name": "纹岩矿",
+  "sell": 20,
+  "harvest": true,
+  "desc": "石面天然生着一圈圈水纹的矿石，敲开里头是层层的纹路。匠人喜欢拿它做摆件。"
+ },
+ "ancient_cypress": {
+  "name": "古柏残片",
+  "sell": 30,
+  "harvest": true,
+  "desc": "老柏树上剥落的一块残木，纹理扭曲，年轮细密。数百年才长成这样的料。"
+ },
+ "frost_reishi": {
+  "name": "玄霜灵芝",
+  "sell": 85,
+  "harvest": true,
+  "desc": "崖壁阴面长出的灵芝，菌盖凝着一层白霜。服之神清气爽，是难得的灵药。"
+ },
+ "cloth_short_coat": {
+  "name": "粗布短褂",
+  "buy": 60,
+  "sell": 18,
+  "wear": true,
+  "desc": "漕帮号衣似的土黄短褂，窄袖束腰，撑篙抬货不碍手。",
+  "px": [
+   ".yy..yy.",
+   "yYYyyYYy",
+   "yYYYYYYy",
+   "yYyYYyYy",
+   "yYYYYYYy",
+   "yYYYYYYy",
+   "yYYYYYYy",
+   ".yyyyyy."
+  ]
+ },
+ "cloth_leg_wraps": {
+  "name": "布绑腿",
+  "buy": 40,
+  "sell": 12,
+  "wear": true,
+  "desc": "厚布条一圈圈缠紧小腿，走跳时不易磕碰。",
+  "px": [
+   ".yy..yy.",
+   ".YY..YY.",
+   ".yY..Yy.",
+   ".YY..YY.",
+   ".yY..Yy.",
+   ".YY..YY.",
+   ".yy..yy.",
+   "........"
+  ]
+ },
+ "cloth_waist_belt": {
+  "name": "布腰带",
+  "buy": 35,
+  "sell": 10,
+  "wear": true,
+  "desc": "宽布腰带，扎紧了衣摆，顺手能别些零碎。",
+  "px": [
+   "........",
+   "........",
+   ".yyyyyy.",
+   ".yYYYYy.",
+   ".yYGGYy.",
+   ".yYYYYy.",
+   ".yyyyyy.",
+   "........"
+  ]
+ },
+ "fen_shui_dagger": {
+  "name": "分水短刀",
+  "buy": 110,
+  "sell": 33,
+  "harvest": true,
+  "desc": "漕帮水手随身短刀，刃薄背直，劈缆绳、拨水草都利落。",
+  "px": [
+   ".......G",
+   "......GG",
+   ".....GGg",
+   "....GGg.",
+   "...GGg..",
+   "..yy....",
+   ".yy.....",
+   "yy......"
+  ]
+ },
+ "boat_oar_staff": {
+  "name": "船桨短棍",
+  "buy": 70,
+  "sell": 21,
+  "harvest": true,
+  "desc": "旧船桨锯短了改的木棍，桨叶还留着水泡的深色。",
+  "px": [
+   ".....yy.",
+   "....yYYy",
+   "....yYYy",
+   "...yYYy.",
+   "..yy....",
+   ".yy.....",
+   "yy......",
+   "y......."
+  ]
+ },
+ "langli_tuiquan": {
+  "name": "浪里推拳",
+  "buy": 0,
+  "desc": "漕帮岸上徒手搏斗的拳路，借腰胯发力往前推，讲究稳扎稳打。"
+ },
+ "yaojiang_gunfa": {
+  "name": "摇桨棍法",
+  "buy": 0,
+  "desc": "船工抡桨扫杆的路数，一记横扫能逼退半船人，水里岸上都用得。"
+ },
+ "tanned_leather_vest": {
+  "name": "粗鞣皮坎肩",
+  "buy": 190,
+  "sell": 57,
+  "wear": true,
+  "desc": "石大夯身上那件粗鞣牛皮坎肩，厚实耐磨，抡锤时护得住肩背。",
+  "px": [
+   "d......d",
+   "dYYYYYYd",
+   "dYyyyyYd",
+   ".dyyyyd.",
+   ".dYyyYd.",
+   ".dyyyyd.",
+   ".dddddd.",
+   "........"
+  ]
+ },
+ "tanned_leather_pants": {
+  "name": "粗鞣皮裤子",
+  "buy": 130,
+  "sell": 39,
+  "wear": true,
+  "desc": "厚牛皮裁的短裤，膝头另垫了一层，碎石堆里蹲一天也不磨。",
+  "px": [
+   ".dddddd.",
+   ".dYYYYd.",
+   ".dYyyYd.",
+   ".dyyyyd.",
+   ".dY..Yd.",
+   ".dy..yd.",
+   ".dd..dd.",
+   "........"
+  ]
+ },
+ "thick_leather_gloves": {
+  "name": "厚皮手套",
+  "buy": 95,
+  "sell": 28,
+  "wear": true,
+  "desc": "双层牛皮缝的护手，掌心加了硬衬，攥铁锤不震裂虎口。",
+  "px": [
+   ".dd..dd.",
+   ".dY..Yd.",
+   ".dy..yd.",
+   ".dYYYYd.",
+   ".dYyyYd.",
+   ".dyyyyd.",
+   ".dddddd.",
+   "........"
+  ]
+ },
+ "iron_sledgehammer": {
+  "name": "开山铁锤",
+  "buy": 420,
+  "sell": 126,
+  "wear": true,
+  "desc": "整块熟铁锻的八角大锤，锤头沉甸甸，一记能砸开半人高的岩块。",
+  "px": [
+   "..dddd..",
+   ".dGGGGd.",
+   "dGGggGGd",
+   "dGggggGd",
+   ".dGGGGd.",
+   "...yy...",
+   "...yy...",
+   "...yy..."
+  ]
+ },
+ "small_chisel": {
+  "name": "小凿子",
+  "buy": 45,
+  "sell": 13,
+  "wear": true,
+  "desc": "石匠随手别在副手的小铁凿，采矿时顺手一撬常能多崩出一块矿。",
+  "px": [
+   "......dd",
+   ".....dGd",
+   "....dGd.",
+   "...dGd..",
+   "..dGd...",
+   ".dyy....",
+   "dyy.....",
+   "d......."
+  ]
+ },
+ "soaked_hemp": {
+  "name": "水浸麻絮",
+  "sell": 4,
+  "desc": "漕帮船缆泡透后的旧麻絮，搓绳补帆都使得，带着一股河水气。",
+  "px": [
+   "yyyyyyyy",
+   "yYyyYyyY",
+   "yyyyyyyy",
+   "yYyyyyYy",
+   "yyyyyyyy",
+   "yYYyyYyy",
+   "yyyyyyyy",
+   "yYyyYyyy"
+  ]
+ },
+ "lieshi_chuifa": {
+  "name": "裂石锤法",
+  "buy": 0,
+  "desc": "石匠开山传下的重锤路子，四重发力全落在锤头，一记能砸裂岩脉。"
+ },
+ "banshan_jin": {
+  "name": "搬山劲",
+  "buy": 0,
+  "desc": "采石场搬石练出的蛮劲，五重蓄力于腰胯，近身一推连人带石一并掀翻。"
+ },
+ "panshi_zhuang": {
+  "name": "磐石桩",
+  "buy": 0,
+  "desc": "采石场把头站桩养气的内功，四重如磐石落地，稳得住气血也扛得住震伤。"
+ },
+ "lanshan_ban": {
+  "name": "拦山绊",
+  "buy": 0,
+  "desc": "山贼拦路放倒过路人的下盘绊法，贴身一勾一摔，讲究快准不讲究花哨。"
+ },
+ "fupishanmen": {
+  "name": "斧劈山门",
+  "buy": 0,
+  "desc": "黑大风自创的劈刀势，起手如开山斧落，一记重劈逼得人不敢硬接。"
+ },
+ "kuanglan_jin": {
+  "name": "狂岚劲",
+  "buy": 0,
+  "desc": "黑大风行气养力的内功，聚气成岚，越打越起势。"
+ },
+ "qinghui_sailor_robe": {
+  "name": "青灰水手短袍",
+  "buy": 0,
+  "desc": "漕帮舵主贴身穿的青灰细布短袍，浸过桐油，水里泡久了也不贴身。",
+  "px": [
+   "........",
+   "..gGGg..",
+   ".gGGGGg.",
+   "gGGwwGGg",
+   "gGGwwGGg",
+   ".gGGGGg.",
+   "..gGGg..",
+   "........"
+  ]
+ },
+ "cable_shoulder_guard": {
+  "name": "缆绳护肩",
+  "buy": 0,
+  "desc": "旧船缆拆开盘成厚垫缝在肩头，挡得住劈砍，分量却轻。",
+  "px": [
+   ".yyyyyy.",
+   "yYYYYYYy",
+   "yYyYYyYy",
+   ".yYYYYy.",
+   "..yyyy..",
+   "........",
+   "........",
+   "........"
+  ]
+ },
+ "watersnake_bracer": {
+  "name": "水蟒护腕",
+  "buy": 0,
+  "desc": "水蟒皮鞣的护腕，鳞纹细密，握刀时不打滑也不磨腕子。",
+  "px": [
+   "........",
+   "........",
+   ".aaaaaa.",
+   ".aAaaAa.",
+   ".aAAAAa.",
+   ".aaaaaa.",
+   "........",
+   "........"
+  ]
+ },
+ "fenshui_sheathed_blade": {
+  "name": "分水连鞘刀",
+  "buy": 0,
+  "desc": "沈观澜的佩刀，刀身狭长带微弧，连鞘束在腰间，出鞘分水不开声。",
+  "px": [
+   ".......G",
+   "......GG",
+   ".....GGg",
+   "....GGg.",
+   "...GGg..",
+   "..yy....",
+   ".yy.....",
+   "yy......"
+  ]
+ },
+ "duanshui_dao": {
+  "name": "断水刀",
+  "buy": 0,
+  "desc": "断水刀秘籍（乙·中，刀法，六重）：一刀横掠如截断江流，是漕帮舵主的看家刀势。"
+ },
+ "langshen_bu": {
+  "name": "浪身步",
+  "buy": 0,
+  "desc": "浪身步秘籍（乙·中，内功，七重）：步法随波起伏，借力卸力，越走越轻。"
+ },
+ "qianhe_xi": {
+  "name": "潜河息",
+  "buy": 0,
+  "desc": "潜河息秘籍（甲·下，主内功，五重）：闭息沉气如潜深河，护住一口真气不散。"
+ },
+ "hengjiang_duandu": {
+  "name": "横江断渡",
+  "buy": 0,
+  "desc": "横江断渡秘籍（甲·中，刀法，五重）：横刀一斩截断江面渡口，破防专治硬扛。"
+ },
+ "hebang_zhuxie": {
+  "name": "河蚌珠屑",
+  "sell": 8,
+  "desc": "河蚌壳里磨下的细碎珠屑，凡品药材，入药、炼丹都使得。",
+  "px": [
+   "........",
+   "..wwww..",
+   ".wWWWWw.",
+   "wWWWWWWw",
+   "wWWWWWWw",
+   ".wWWWWw.",
+   "..wwww..",
+   "........"
+  ]
+ },
+ "jiangxing_chenxiang": {
+  "name": "江腥沉香",
+  "sell": 0,
+  "desc": "沉在江底多年的沉香，带着淡淡水腥，是冲破瓶颈的珍品材料。",
+  "px": [
+   "........",
+   "...dd...",
+   "..dDDd..",
+   ".dDDDDd.",
+   "..dDDd..",
+   "...dd...",
+   "........",
+   "........"
+  ]
+ },
+ "fishing_rod": {
+  "name": "竹钓鱼竿",
+  "buy": 120,
+  "sell": 36,
+  "desc": "一截韧竹配麻线鱼钩，轻巧趁手。只要拿着它站到河边就能垂钓，不必再费鱼饵。",
+  "px": [
+   "......Aa",
+   ".....Aa.",
+   "....Aa..",
+   "...Aa...",
+   "..Aa..w.",
+   ".Aa...w.",
+   "Aa....w.",
+   "......gw"
+  ]
+ },
+ "crucian_carp": {
+  "name": "河鲫鱼",
+  "sell": 12,
+  "harvest": true,
+  "desc": "清河里最常见的鲫鱼，鳞细肉嫩，熬汤最鲜。",
+  "px": [
+   "........",
+   "..bbb...",
+   ".sbBBb.s",
+   "sbBBBBss",
+   "sbBBBBss",
+   ".sbBBb.s",
+   "..bbb...",
+   "........"
+  ]
+ },
+ "grass_carp": {
+  "name": "青草鱼",
+  "sell": 24,
+  "harvest": true,
+  "desc": "喜啃水草的青背大鱼，肉质紧实，红烧或清炖皆宜。",
+  "px": [
+   "........",
+   "..aaa...",
+   ".saAAa.s",
+   "saAAAAss",
+   "saAAAAss",
+   ".saAAa.s",
+   "..aaa...",
+   "........"
+  ]
+ },
+ "yellow_catfish": {
+  "name": "黄颡鱼",
+  "sell": 40,
+  "harvest": true,
+  "desc": "颌下带两根细须的黄鱼，藏在河底石缝里，出水时爱挣钩。",
+  "px": [
+   "........",
+   ".yyy....",
+   "syYYy.ys",
+   "yYYYYyss",
+   "yYYYYyss",
+   ".yYYy.ys",
+   ".y.y....",
+   "........"
+  ]
+ },
+ "silver_bream": {
+  "name": "银鲂鱼",
+  "sell": 64,
+  "harvest": true,
+  "desc": "鳞泛银光的扁身鱼，只在深水回湾现身，老渔翁也说难得一遇。",
+  "px": [
+   "........",
+   "..ppp...",
+   ".spPPP.s",
+   "spPPPPPs",
+   "spPPPPPs",
+   ".spPPP.s",
+   "..ppp...",
+   "........"
+  ]
+ },
+ "fish_soup": {
+  "name": "鲫鱼汤",
+  "sell": 14,
+  "desc": "河鲫鱼配野菜慢熬的一锅奶白清汤，热乎下肚，浑身舒展。",
+  "px": [
+   "........",
+   "..BB....",
+   ".cBBc...",
+   "cccccccc",
+   "wwwwwwww",
+   ".wwwwww.",
+   "..wwww..",
+   "........"
+  ]
+ },
+ "braised_fish": {
+  "name": "红烧青鱼",
+  "sell": 30,
+  "desc": "青草鱼先煎后焖，酱汁收得浓稠，鱼肉入味。",
+  "px": [
+   "........",
+   "..rrrr..",
+   ".rBBBBr.",
+   "rBBBBBBr",
+   ".rBBBBr.",
+   "wwwwwwww",
+   ".wwwwww.",
+   "........"
+  ]
+ },
+ "fishing_rod_green": {
+  "name": "青竹钓竿",
+  "buy": 380,
+  "sell": 114,
+  "desc": "选三年青竹加上铜箍细缠，腰力比竹竿韧得多，寻常良品水货都能稳稳提起。",
+  "px": [
+   "......Aa",
+   ".....Aa.",
+   "....Aa..",
+   "...Aa...",
+   "..Aa..w.",
+   ".Aa...w.",
+   "Aa....w.",
+   "......gw"
+  ]
+ },
+ "fishing_rod_blue": {
+  "name": "乌木钓竿",
+  "buy": 900,
+  "sell": 270,
+  "desc": "乌木杆身配蓝丝缠柄，入水深而不颤，常有人拿它在回湾里守罕见大鱼。",
+  "px": [
+   "......Aa",
+   ".....Aa.",
+   "....Aa..",
+   "...Aa...",
+   "..Aa..w.",
+   ".Aa...w.",
+   "Aa....w.",
+   "......gw"
+  ]
+ },
+ "fishing_rod_purple": {
+  "name": "银丝钓竿",
+  "buy": 2200,
+  "sell": 660,
+  "desc": "细银丝嵌进竿骨，线细而劲足，深潭里的珍品鱼也逃不过这一提。",
+  "px": [
+   "......Aa",
+   ".....Aa.",
+   "....Aa..",
+   "...Aa...",
+   "..Aa..w.",
+   ".Aa...w.",
+   "Aa....w.",
+   "......gw"
+  ]
+ }
+}

@@ -1,0 +1,41 @@
+{
+  "refine_stone": {
+    "name": "洗练石",
+    "buy": 60, "sell": 18,
+    "desc": "一块温润的灰白石子，握在掌心微微发凉。以它摩挲器身，旧痕尽去、锋芒重铸——只是重铸成什么，全凭运气。",
+    "px": ["..wwww..", ".wWWWWw.", "wWwwwwWw", "wWwwwwWw", "wWwwwwWw", "wWwwwwWw", ".wWWWWw.", "..wwww.."]
+  },
+  "herb": {
+    "name": "止血草",
+    "sell": 8, "buy": 16, "harvest": true,
+    "desc": "镇外随处可见的野草，嚼碎敷在伤口上能止血。",
+    "px": ["...A....", "..AaA...", ".AaAAa..", "AaAAAAa.", ".AaAAa..", "..AaA...", "...a....", "...a...."]
+  },
+  "healing_salve": {
+    "name": "金疮药",
+    "sell": 7, "buy": 25,
+    "desc": "陈婆婆按老方子调的伤药，瓷瓶封口，揭开一股浓重的药香。",
+    "px": ["...YY...", "..yYYy..", ".wwwwww.", "wppppppw", "wpiiiipw", "wpiiiipw", ".wppppw.", "..wwww.."]
+  },
+  "copper_coin": {
+    "name": "铜钱",
+    "desc": "镇里通行的零钱，方孔圆钱，一串一百文。",
+    "px": ["..yyyy..", ".yYYYYy.", "yYYYYYYy", "yYY..YYy", "yYY..YYy", "yYYYYYYy", ".yYYYYy.", "..yyyy.."]
+  },
+  "wood": {
+    "name": "木头",
+    "buy": 4, "sell": 2, "harvest": true,
+    "desc": "刚伐下的一节圆木，断面还是湿的白茬，得晾些日子才能用。"
+  },
+  "qi_pill": {
+    "name": "回气丹",
+    "sell": 3, "buy": 10,
+    "desc": "赭红的丸药装在一只粗陶小瓶里，塞子是旧布卷的。跑远路的人揣一瓶在怀里，撑不住时倒一颗含着。",
+    "px": ["........", "..yyyy..", ".yYYYYy.", "yYYwwYYy", "yYYwwYYy", ".yYYYYy.", "..yyyy..", "........"]
+  },
+  "external_manual": {
+    "name": "青石拳",
+    "buy": 0,
+    "desc": "手绘的拳谱，一路路拳架都画着人形小图，旁注「沉肩、坠肘」。页角被人翻得起了毛。"
+  }
+}

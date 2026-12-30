@@ -1,0 +1,904 @@
+{
+  "_doc": "分档人物属性模板（2026-12-19 定）：敌人/NPC 与主角走同一条『等级+六维+二级属性+天赋+武学+装备』口径。TIERS 是分档默认值，ENEMIES/NPCS 是按 id 覆写；未写字段继承所属档。2026-12-19 起杂兵也走六维公式（build_unit），全档接入等级成长/装备/武学被动/天赋，面板与战斗结算同源。",
+  "TIERS": {
+    "mob": {
+      "label": "杂兵",
+      "six_base": 8.0,
+      "six_per_level": 1.0,
+      "boss_mul": 1.0,
+      "talents": [],
+      "equipment": {},
+      "martials": [],
+      "main_internal": "",
+      "skill1": "",
+      "mastery": 20.0,
+      "practice": 30
+    },
+    "elite": {
+      "label": "精英",
+      "six_base": 10.0,
+      "six_per_level": 2.0,
+      "boss_mul": 1.0,
+      "talents": [
+        "natural_strength",
+        "iron_skin"
+      ],
+      "equipment": {
+        "weapon": "bandit_cleaver",
+        "outer": "bandit_coat",
+        "pants": "bandit_pants"
+      },
+      "martials": [
+        "manual"
+      ],
+      "main_internal": "",
+      "skill1": "external_manual",
+      "mastery": 45.0,
+      "practice": 200
+    },
+    "boss": {
+      "label": "头目",
+      "six_base": 10.0,
+      "six_per_level": 2.0,
+      "boss_mul": 1.5,
+      "talents": [
+        "natural_strength",
+        "iron_skin",
+        "strong_blood"
+      ],
+      "equipment": {
+        "weapon": "bandit_cleaver",
+        "outer": "hide_coat",
+        "pants": "cloth_pants",
+        "necklace": "jade"
+      },
+      "martials": [
+        "manual"
+      ],
+      "main_internal": "",
+      "skill1": "armor_break_strike",
+      "mastery": 60.0,
+      "practice": 800
+    },
+    "villager": {
+      "label": "村民",
+      "six_base": 6.0,
+      "six_per_level": 1.0,
+      "boss_mul": 1.0,
+      "talents": [
+        "gentle_voice"
+      ],
+      "equipment": {
+        "outer": "cloth_shirt",
+        "pants": "cloth_pants",
+        "shoes": "straw_shoes"
+      },
+      "martials": [
+        "manual"
+      ],
+      "main_internal": "",
+      "skill1": "",
+      "mastery": 10.0,
+      "practice": 0
+    },
+    "elder": {
+      "label": "长者",
+      "six_base": 8.0,
+      "six_per_level": 1.0,
+      "boss_mul": 1.0,
+      "talents": [
+        "clear_mind",
+        "steady_hand"
+      ],
+      "equipment": {
+        "outer": "cloth_shirt",
+        "pants": "cloth_pants",
+        "necklace": "cord_pendant"
+      },
+      "martials": [
+        "manual"
+      ],
+      "main_internal": "",
+      "skill1": "",
+      "mastery": 15.0,
+      "practice": 40
+    },
+    "artisan": {
+      "label": "匠人",
+      "six_base": 9.0,
+      "six_per_level": 1.0,
+      "boss_mul": 1.0,
+      "talents": [
+        "natural_strength",
+        "hard_worker"
+      ],
+      "equipment": {
+        "weapon": "iron_gloves",
+        "outer": "cloth_shirt",
+        "pants": "cloth_pants"
+      },
+      "martials": [
+        "manual"
+      ],
+      "main_internal": "",
+      "skill1": "external_manual",
+      "mastery": 40.0,
+      "practice": 80
+    },
+    "hunter": {
+      "label": "猎户",
+      "six_base": 9.0,
+      "six_per_level": 1.0,
+      "boss_mul": 1.0,
+      "talents": [
+        "keen_eyes",
+        "steady_hand"
+      ],
+      "equipment": {
+        "weapon": "woodcutter_knife",
+        "outer": "hide_coat",
+        "pants": "cloth_pants"
+      },
+      "martials": [
+        "manual",
+        "external_manual"
+      ],
+      "main_internal": "",
+      "skill1": "external_manual",
+      "mastery": 45.0,
+      "practice": 90
+    },
+    "fighter": {
+      "label": "武人",
+      "six_base": 10.0,
+      "six_per_level": 1.0,
+      "boss_mul": 1.0,
+      "talents": [
+        "natural_strength",
+        "rough_fists"
+      ],
+      "equipment": {
+        "weapon": "iron_gloves",
+        "outer": "cloth_shirt",
+        "pants": "cloth_pants",
+        "shoes": "straw_shoes"
+      },
+      "martials": [
+        "manual",
+        "external_manual"
+      ],
+      "main_internal": "",
+      "skill1": "external_manual",
+      "mastery": 50.0,
+      "practice": 120
+    },
+    "companion": {
+      "label": "同伴",
+      "six_base": 10.0,
+      "six_per_level": 1.0,
+      "boss_mul": 1.0,
+      "talents": [],
+      "equipment": {},
+      "martials": [],
+      "main_internal": "",
+      "skill1": "",
+      "mastery": 55.0,
+      "practice": 0
+    }
+  },
+  "ENEMIES": {
+ "bandit": {
+  "tier": "mob",
+  "equipment": {
+   "weapon": "woodcutter_knife",
+   "outer": "bandit_coat",
+   "pants": "bandit_pants"
+  },
+  "martials": [
+   "lanshan_ban"
+  ],
+  "skill1": "lanshan_ban",
+      "six_table": {
+        "1": {
+          "strength": 4,
+          "agility": 2,
+          "constitution": 4,
+          "wisdom": 2,
+          "fortune": 2,
+          "will": 1
+        },
+        "5": {
+          "strength": 5,
+          "agility": 3,
+          "constitution": 5,
+          "wisdom": 2,
+          "fortune": 2,
+          "will": 2
+        },
+        "10": {
+          "strength": 6,
+          "agility": 3,
+          "constitution": 6,
+          "wisdom": 3,
+          "fortune": 3,
+          "will": 3
+        },
+        "15": {
+          "strength": 7,
+          "agility": 4,
+          "constitution": 7,
+          "wisdom": 4,
+          "fortune": 4,
+          "will": 3
+        },
+        "20": {
+          "strength": 8,
+          "agility": 5,
+          "constitution": 8,
+          "wisdom": 4,
+          "fortune": 5,
+          "will": 4
+        }
+      }
+    },
+    "snake": {
+      "tier": "mob",
+      "six_add": {
+        "agility": 2,
+        "constitution": -1
+      },
+      "mastery": 0,
+      "six_table": {
+        "1": {
+          "strength": 2,
+          "agility": 4,
+          "constitution": 1,
+          "wisdom": 1,
+          "fortune": 1,
+          "will": 1
+        },
+        "5": {
+          "strength": 2,
+          "agility": 6,
+          "constitution": 2,
+          "wisdom": 2,
+          "fortune": 1,
+          "will": 1
+        },
+        "10": {
+          "strength": 2,
+          "agility": 6,
+          "constitution": 4,
+          "wisdom": 3,
+          "fortune": 1,
+          "will": 1
+        },
+        "15": {
+          "strength": 3,
+          "agility": 6,
+          "constitution": 6,
+          "wisdom": 4,
+          "fortune": 1,
+          "will": 1
+        },
+        "16": {
+          "strength": 4,
+          "agility": 6,
+          "constitution": 6,
+          "wisdom": 5,
+          "fortune": 1,
+          "will": 1
+        },
+        "20": {
+          "strength": 5,
+          "agility": 6,
+          "constitution": 6,
+          "wisdom": 6,
+          "fortune": 2,
+          "will": 2
+        }
+      }
+    },
+   "stray_dog": {
+      "tier": "mob",
+      "mastery": 0,
+      "six_add": {
+         "agility": 2,
+         "strength": -1
+      }
+   },
+   "wolf": {
+      "tier": "mob",
+      "mastery": 0,
+      "six_table": {
+        "1": {
+          "strength": 3,
+          "agility": 4,
+          "constitution": 2,
+          "wisdom": 1,
+          "fortune": 1,
+          "will": 1
+        },
+        "5": {
+          "strength": 4,
+          "agility": 5,
+          "constitution": 3,
+          "wisdom": 1,
+          "fortune": 2,
+          "will": 1
+        },
+        "10": {
+          "strength": 5,
+          "agility": 6,
+          "constitution": 4,
+          "wisdom": 2,
+          "fortune": 3,
+          "will": 1
+        },
+        "15": {
+          "strength": 6,
+          "agility": 7,
+          "constitution": 5,
+          "wisdom": 2,
+          "fortune": 4,
+          "will": 2
+        },
+        "20": {
+          "strength": 7,
+          "agility": 8,
+          "constitution": 6,
+          "wisdom": 3,
+          "fortune": 5,
+          "will": 2
+        }
+      }
+    },
+    "caobang_thug": {
+      "tier": "elite",
+      "six_table": {
+        "1": {
+          "strength": 3,
+          "agility": 3,
+          "constitution": 3,
+          "wisdom": 3,
+          "fortune": 1,
+          "will": 2
+        },
+        "5": {
+          "strength": 4,
+          "agility": 3,
+          "constitution": 4,
+          "wisdom": 3,
+          "fortune": 2,
+          "will": 3
+        },
+        "10": {
+          "strength": 5,
+          "agility": 4,
+          "constitution": 5,
+          "wisdom": 4,
+          "fortune": 2,
+          "will": 4
+        },
+        "15": {
+          "strength": 6,
+          "agility": 5,
+          "constitution": 6,
+          "wisdom": 5,
+          "fortune": 2,
+          "will": 5
+        },
+        "20": {
+          "strength": 7,
+          "agility": 6,
+          "constitution": 7,
+          "wisdom": 6,
+          "fortune": 2,
+          "will": 6
+        },
+        "25": {
+          "strength": 8,
+          "agility": 7,
+          "constitution": 8,
+          "wisdom": 7,
+          "fortune": 2,
+          "will": 7
+        },
+        "30": {
+          "strength": 9,
+          "agility": 8,
+          "constitution": 9,
+          "wisdom": 8,
+          "fortune": 3,
+          "will": 7
+        },
+        "40": {
+          "strength": 11,
+          "agility": 10,
+          "constitution": 11,
+          "wisdom": 9,
+          "fortune": 4,
+          "will": 9
+        }
+      },
+      "equipment": {
+        "outer": "cloth_short_coat",
+        "pants": "cloth_leg_wraps",
+        "waist": "cloth_waist_belt",
+        "weapon": "fen_shui_dagger"
+      },
+      "martials": [
+        "langli_tuiquan"
+      ],
+      "skill1": "langli_tuiquan"
+    },
+    "quarry_foreman": {
+      "tier": "elite",
+      "six_table": {
+        "1": {
+          "strength": 3,
+          "agility": 2,
+          "constitution": 4,
+          "wisdom": 2,
+          "fortune": 1,
+          "will": 3
+        },
+        "5": {
+          "strength": 4,
+          "agility": 2,
+          "constitution": 5,
+          "wisdom": 2,
+          "fortune": 2,
+          "will": 4
+        },
+        "10": {
+          "strength": 6,
+          "agility": 3,
+          "constitution": 6,
+          "wisdom": 2,
+          "fortune": 2,
+          "will": 5
+        },
+        "15": {
+          "strength": 7,
+          "agility": 3,
+          "constitution": 7,
+          "wisdom": 3,
+          "fortune": 3,
+          "will": 6
+        },
+        "20": {
+          "strength": 8,
+          "agility": 4,
+          "constitution": 9,
+          "wisdom": 3,
+          "fortune": 3,
+          "will": 7
+        },
+        "25": {
+          "strength": 9,
+          "agility": 4,
+          "constitution": 10,
+          "wisdom": 4,
+          "fortune": 4,
+          "will": 8
+        },
+        "30": {
+          "strength": 10,
+          "agility": 5,
+          "constitution": 11,
+          "wisdom": 5,
+          "fortune": 4,
+          "will": 9
+        },
+        "40": {
+          "strength": 12,
+          "agility": 6,
+          "constitution": 14,
+          "wisdom": 6,
+          "fortune": 5,
+          "will": 11
+        }
+      },
+      "talents": [
+        "natural_strength",
+        "strong_blood"
+      ],
+      "skill1": "lieshi_chuifa",
+      "equipment": {
+        "outer": "tanned_leather_vest",
+        "pants": "tanned_leather_pants",
+        "gloves": "thick_leather_gloves",
+        "weapon": "iron_sledgehammer",
+        "offhand": "small_chisel"
+      },
+      "martials": [
+        "lieshi_chuifa",
+        "banshan_jin",
+        "panshi_zhuang"
+      ],
+      "martial_levels": {
+        "lieshi_chuifa": 4,
+        "banshan_jin": 5,
+        "panshi_zhuang": 4
+      },
+      "main_internal": "panshi_zhuang"
+    },
+    "caobang_helmsman": {
+      "tier": "boss",
+      "six_table": {
+        "1": {
+          "strength": 3,
+          "agility": 2,
+          "constitution": 3,
+          "wisdom": 2,
+          "fortune": 2,
+          "will": 3
+        },
+        "5": {
+          "strength": 4,
+          "agility": 2,
+          "constitution": 4,
+          "wisdom": 3,
+          "fortune": 2,
+          "will": 4
+        },
+        "10": {
+          "strength": 5,
+          "agility": 3,
+          "constitution": 5,
+          "wisdom": 3,
+          "fortune": 3,
+          "will": 5
+        },
+        "15": {
+          "strength": 6,
+          "agility": 3,
+          "constitution": 7,
+          "wisdom": 4,
+          "fortune": 3,
+          "will": 6
+        },
+        "20": {
+          "strength": 7,
+          "agility": 4,
+          "constitution": 8,
+          "wisdom": 4,
+          "fortune": 4,
+          "will": 7
+        },
+        "25": {
+          "strength": 8,
+          "agility": 4,
+          "constitution": 9,
+          "wisdom": 5,
+          "fortune": 4,
+          "will": 9
+        },
+        "30": {
+          "strength": 9,
+          "agility": 5,
+          "constitution": 10,
+          "wisdom": 5,
+          "fortune": 5,
+          "will": 10
+        },
+        "40": {
+          "strength": 11,
+          "agility": 6,
+          "constitution": 12,
+          "wisdom": 7,
+          "fortune": 6,
+          "will": 12
+        }
+      },
+      "equipment": {
+        "inner": "qinghui_sailor_robe",
+        "outer": "cable_shoulder_guard",
+        "gloves": "watersnake_bracer",
+        "pants": "cloth_leg_wraps",
+        "head": "bamboo_hat",
+        "weapon": "fenshui_sheathed_blade"
+      },
+      "martials": [
+        "duanshui_dao",
+        "langshen_bu",
+        "langli_tuiquan",
+        "qianhe_xi",
+        "hengjiang_duandu"
+      ],
+      "martial_levels": {
+        "duanshui_dao": 6,
+        "langshen_bu": 7,
+        "langli_tuiquan": 7,
+        "qianhe_xi": 5,
+        "hengjiang_duandu": 5
+      },
+      "main_internal": "qianhe_xi",
+      "skill1": "duanshui_dao",
+      "mastery": 80.0,
+      "practice": 300
+    },
+    "heidadafeng": {
+      "tier": "elite",
+      "six_table": {
+        "1": {
+          "strength": 4,
+          "agility": 2,
+          "constitution": 4,
+          "wisdom": 2,
+          "fortune": 1,
+          "will": 2
+        },
+        "5": {
+          "strength": 5,
+          "agility": 3,
+          "constitution": 5,
+          "wisdom": 2,
+          "fortune": 2,
+          "will": 2
+        },
+        "10": {
+          "strength": 6,
+          "agility": 3,
+          "constitution": 6,
+          "wisdom": 3,
+          "fortune": 3,
+          "will": 3
+        },
+        "15": {
+          "strength": 7,
+          "agility": 4,
+          "constitution": 7,
+          "wisdom": 4,
+          "fortune": 3,
+          "will": 4
+        },
+        "20": {
+          "strength": 8,
+          "agility": 4,
+          "constitution": 8,
+          "wisdom": 4,
+          "fortune": 5,
+          "will": 5
+        }
+      },
+      "talents": [
+        "strong_body",
+        "keen_eyes"
+      ],
+      "equipment": {
+        "weapon": "bandit_cleaver",
+        "outer": "bandit_coat",
+        "pants": "bandit_pants"
+      },
+  "martials": [
+   "fupishanmen",
+   "lanshan_ban",
+   "kuanglan_jin"
+  ],
+  "main_internal": "kuanglan_jin",
+  "martial_levels": {
+   "fupishanmen": 3,
+   "lanshan_ban": 3,
+   "kuanglan_jin": 3
+  },
+  "skill1": "fupishanmen",
+  "mastery": 55.0,
+      "practice": 200
+    },
+    "caobang_boatman": {
+      "tier": "mob",
+      "six_table": {
+        "1": {
+          "strength": 3,
+          "agility": 3,
+          "constitution": 4,
+          "wisdom": 1,
+          "fortune": 1,
+          "will": 3
+        },
+        "5": {
+          "strength": 4,
+          "agility": 3,
+          "constitution": 5,
+          "wisdom": 2,
+          "fortune": 2,
+          "will": 3
+        },
+        "10": {
+          "strength": 5,
+          "agility": 4,
+          "constitution": 6,
+          "wisdom": 3,
+          "fortune": 2,
+          "will": 4
+        },
+        "15": {
+          "strength": 6,
+          "agility": 5,
+          "constitution": 7,
+          "wisdom": 3,
+          "fortune": 3,
+          "will": 5
+        },
+        "20": {
+          "strength": 7,
+          "agility": 6,
+          "constitution": 8,
+          "wisdom": 4,
+          "fortune": 3,
+          "will": 6
+        },
+        "25": {
+          "strength": 8,
+          "agility": 7,
+          "constitution": 9,
+          "wisdom": 4,
+          "fortune": 4,
+          "will": 7
+        },
+        "30": {
+          "strength": 9,
+          "agility": 8,
+          "constitution": 11,
+          "wisdom": 4,
+          "fortune": 4,
+          "will": 8
+        },
+        "40": {
+          "strength": 11,
+          "agility": 9,
+          "constitution": 13,
+          "wisdom": 6,
+          "fortune": 6,
+          "will": 9
+        }
+      },
+      "equipment": {
+        "outer": "cloth_short_coat",
+        "pants": "cloth_leg_wraps",
+        "waist": "cloth_waist_belt",
+        "weapon": "boat_oar_staff"
+      },
+      "martials": [
+        "yaojiang_gunfa"
+      ],
+      "skill1": "yaojiang_gunfa"
+    }
+  },
+  "NPCS": {
+    "wangshe": {
+      "tier": "villager",
+      "level": 5,
+      "six_table": {
+        "5": {
+          "strength": 3,
+          "agility": 3,
+          "constitution": 4,
+          "wisdom": 3,
+          "fortune": 4,
+          "will": 2
+        }
+      },
+      "equipment": {
+        "outer": "cloth_shirt",
+        "pants": "cloth_pants",
+        "shoes": "straw_shoes",
+        "bag": "bamboo_basket"
+      }
+    },
+    "chenpopo": {
+      "tier": "elder",
+      "level": 5,
+      "six_table": {
+        "5": {
+          "strength": 2,
+          "agility": 1,
+          "constitution": 4,
+          "wisdom": 5,
+          "fortune": 3,
+          "will": 4
+        }
+      },
+      "equipment": {
+        "outer": "cloth_shirt",
+        "pants": "cloth_pants",
+        "shoes": "straw_shoes",
+        "necklace": "cord_pendant",
+        "bag": "pouch_space"
+      },
+      "talents": [
+        "clear_mind"
+      ]
+    },
+    "laozhe": {
+      "tier": "elder",
+      "level": 8,
+      "six_add": {
+        "wisdom": 3,
+        "will": 3
+      },
+      "equipment": {
+        "outer": "cloth_shirt",
+        "pants": "cloth_pants",
+        "necklace": "jade"
+      },
+      "talents": [
+        "clear_mind",
+        "steady_hand"
+      ],
+      "martials": [
+        "manual",
+        "jinli_fire"
+      ],
+      "main_internal": "jinli_fire"
+    },
+    "shifu": {
+      "tier": "artisan",
+      "level": 10,
+      "six_table": {
+        "10": {
+          "strength": 6,
+          "agility": 3,
+          "constitution": 6,
+          "wisdom": 3,
+          "fortune": 3,
+          "will": 3
+        }
+      },
+      "equipment": {
+        "weapon": "iron_gloves",
+        "outer": "hide_coat",
+        "pants": "cloth_pants",
+        "bag": "bamboo_basket"
+      }
+    },
+    "chenDashan": {
+      "tier": "hunter",
+      "level": 20,
+      "six_table": {
+        "20": {
+          "strength": 8,
+          "agility": 8,
+          "constitution": 7,
+          "wisdom": 3,
+          "fortune": 5,
+          "will": 3
+        }
+      },
+      "equipment": {
+        "weapon": "woodcutter_knife",
+        "outer": "hide_coat",
+        "pants": "cloth_pants",
+        "bag": "basket"
+      }
+    },
+    "wufu": {
+      "tier": "fighter",
+      "level": 20,
+      "six_table": {
+        "20": {
+          "strength": 9,
+          "agility": 7,
+          "constitution": 8,
+          "wisdom": 3,
+          "fortune": 3,
+          "will": 4
+        }
+      },
+      "equipment": {
+        "weapon": "iron_gloves",
+        "inner": "blue_soft_armor",
+        "outer": "cloth_shirt",
+        "pants": "cloth_pants",
+        "shoes": "straw_shoes",
+        "bag": "basket"
+      }
+    },
+    "leinning": {
+      "tier": "companion",
+      "source": "companion_db"
+    }
+  }
+}

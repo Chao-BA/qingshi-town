@@ -1,0 +1,106 @@
+{
+  "wangshe": {
+    "name": "王婶",
+    "org": "普通居民",
+    "portrait": "res://assets/portraits/wangshe.png",
+    "likes": [
+      "baozi",
+      "wine",
+      "fine_wine"
+    ],
+    "note": "包子铺掌柜，爱听镇上的闲话。",
+    "identity": [
+      "青石镇包子铺掌柜"
+    ]
+  },
+  "chenpopo": {
+    "name": "陈婆婆",
+    "org": "普通居民",
+    "portrait": "res://assets/portraits/chenpopo.png",
+    "likes": [
+      "medicinal_wine",
+      "qi_pill",
+      "herb"
+    ],
+    "note": "镇西头养老，腿脚不便，懂些药理。",
+    "identity": [
+      "青石镇医者，替人抓药看诊"
+    ]
+  },
+  "laozhe": {
+    "name": "树下老者",
+    "org": "普通居民",
+    "portrait": "",
+    "likes": [
+      "dried_flower",
+      "fine_wine",
+      "bronze_mirror"
+    ],
+    "note": "常在古树下坐着，说些没头没尾的话。",
+    "identity": [
+      "常坐古树下的老者",
+      "隐居的武林故人（身份已明）"
+    ]
+  },
+  "wufu": {
+    "name": "武夫",
+    "org": "江湖武人",
+    "portrait": "",
+    "likes": [
+      "medicinal_wine",
+      "fine_wine",
+      "dry_ration"
+    ],
+    "note": "早年走镖多年，如今退隐青石镇，常在镇南空地扎马步练拳，见人就想切磋，下手点到为止。",
+    "identity": [
+      "青石镇的退役镖师"
+    ]
+  },
+  "leinning": {
+    "name": "乐绾宁",
+    "org": "江湖武人",
+    "age": "十八",
+    "portrait": "res://assets/portraits/leinning.png",
+    "likes": [
+      "baozi",
+      "wine",
+      "fine_wine",
+      "jade_pendant",
+      "cord_pendant"
+    ],
+    "note": "寄居青石镇的双马尾女子，性子开朗、爱笑，出手利落。使拳掌，一身刚猛火功。",
+    "identity": [
+      "青石镇的江湖女子",
+      "乐绾宁 · 同行的伙伴"
+    ]
+  },
+  "shifu": {
+    "name": "老师傅",
+    "org": "普通居民",
+    "portrait": "res://assets/portraits/shifu.png",
+    "likes": [
+      "iron_ore",
+      "copper_ore",
+      "spirit_stone"
+    ],
+    "note": "村东铁匠铺的老师傅，认材料不认人，最看不起花架子。",
+    "identity": [
+      "青石镇铁匠铺的老师傅"
+    ]
+  },
+  "chenDashan": {
+    "name": "陈大山",
+    "org": "普通居民",
+    "portrait": "",
+    "likes": [
+      "wolf_meat",
+      "dried_sinew",
+      "fine_wine",
+      "dry_ration"
+    ],
+    "note": "村东的猎户，常年进山，背篓里总带着猎物和风干兽筋。",
+    "identity": [
+      "青石镇猎户"
+    ]
+  }
+}

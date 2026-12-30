@@ -1,0 +1,191 @@
+{
+ "wangshe": {
+  "intro": "村口杂货铺的老板娘，嗓门大、爱说闲话，却从不短斤少两。镇上消息最灵通的人，谁家丢鸡、谁家添丁，她第一个知道。",
+  "intro_late": "",
+  "perks": [
+   {
+    "at": 20,
+    "tier": "友好",
+    "label": "镇上的新鲜事，她第一个讲给你听",
+    "reward": "",
+    "count": 0
+   },
+   {
+    "at": 60,
+    "tier": "信赖",
+    "label": "赶路前会悄悄塞给你一包干粮",
+    "reward": "dry_ration",
+    "count": 1
+   },
+   {
+    "at": 80,
+    "tier": "至交",
+    "label": "压箱底的佳酿，也舍得分你一杯",
+    "reward": "fine_wine",
+    "count": 1
+   }
+  ]
+ },
+ "chenpopo": {
+  "intro": "村中医馆的坐馆，寡言少语，手上总沾着一股药味。儿子陈大山在山里打猎。对熟客会悄悄多塞一包药。",
+  "intro_late": "",
+  "perks": [
+   {
+    "at": 20,
+    "tier": "友好",
+    "label": "抓药时悄悄多塞一包止血草",
+    "reward": "herb",
+    "count": 1
+   },
+   {
+    "at": 60,
+    "tier": "信赖",
+    "label": "把珍藏的药酒拿出来与你分享",
+    "reward": "medicinal_wine",
+    "count": 1
+   },
+   {
+    "at": 80,
+    "tier": "至交",
+    "label": "将养元诀的入门口诀细细说与你听",
+    "reward": "",
+    "count": 0
+   }
+  ]
+ },
+ "shifu": {
+  "intro": "村东铁匠铺的老师傅，脾气倔，认材料不认人，最看不起花架子。一手打铁的本事，是年轻时走南闯北攒下的。",
+  "intro_late": "",
+  "perks": [
+   {
+    "at": 20,
+    "tier": "友好",
+    "label": "打铁时顺手替你磨一磨兵器",
+    "reward": "",
+    "count": 0
+   },
+   {
+    "at": 60,
+    "tier": "信赖",
+    "label": "挑一块好铁矿塞给你练手",
+    "reward": "iron_ore",
+    "count": 1
+   },
+   {
+    "at": 80,
+    "tier": "至交",
+    "label": "愿意把压箱底的锻造门道教给你",
+    "reward": "",
+    "count": 0
+   }
+  ]
+ },
+ "laozhe": {
+  "intro": "常在村口老槐树下乘凉的老者，来历成谜，不买不卖，只偶尔指点几句。似乎藏着什么身份。",
+  "intro_late": "后来你才知道，这位老者原是隐居的武林故人，只是不愿提当年。",
+  "perks": [
+   {
+    "at": 20,
+    "tier": "友好",
+    "label": "乘凉时随口指点你几句拳脚",
+    "reward": "",
+    "count": 0
+   },
+   {
+    "at": 60,
+    "tier": "信赖",
+    "label": "递给你一束晒干的花枝",
+    "reward": "dried_flower",
+    "count": 1
+   },
+   {
+    "at": 80,
+    "tier": "至交",
+    "label": "愿意跟你说说当年的旧事",
+    "reward": "",
+    "count": 0
+   }
+  ]
+ },
+ "wufu": {
+  "intro": "在镇南空地扎马步的江湖武人，见人就想切磋，下手点到为止。他总说，挨打比看书学得快。",
+  "intro_late": "",
+  "perks": [
+   {
+    "at": 20,
+    "tier": "友好",
+    "label": "切磋时更有分寸，战后多讲几句经验",
+    "reward": "",
+    "count": 0
+   },
+   {
+    "at": 60,
+    "tier": "信赖",
+    "label": "比武过后请你喝一壶望禾酒",
+    "reward": "wine",
+    "count": 1
+   },
+   {
+    "at": 80,
+    "tier": "至交",
+    "label": "愿意把压箱底的招式拆开讲给你",
+    "reward": "",
+    "count": 0
+   }
+  ]
+ },
+ "leinning": {
+  "intro": "寄居青石镇的双马尾女子，性子开朗、爱笑，出手利落。使拳掌，一身刚猛火功。",
+  "intro_late": "如今她已与你同行，路上遇险时从不会袖手旁观。",
+  "perks": [
+   {
+    "at": 20,
+    "tier": "友好",
+    "label": "顺手分你一块刚出炉的包子",
+    "reward": "baozi",
+    "count": 1
+   },
+   {
+    "at": 60,
+    "tier": "信赖",
+    "label": "可邀请同行，战斗中为你助战",
+    "reward": "",
+    "count": 0
+   },
+   {
+    "at": 80,
+    "tier": "至交",
+    "label": "她答应在战斗中替你留意破绽",
+    "reward": "",
+    "count": 0
+   }
+  ]
+ },
+ "chenDashan": {
+  "intro": "村东的猎户，常年进山，一身短打精瘦结实。话不多，手上有道旧箭疤。他那里收山货，也藏着几张压箱底的菜谱。",
+  "intro_late": "",
+  "perks": [
+   {
+    "at": 20,
+    "tier": "友好",
+    "label": "打猎时多带了一只野兔",
+    "reward": "wolf_meat",
+    "count": 1
+   },
+   {
+    "at": 60,
+    "tier": "信赖",
+    "label": "塞给你一蜂巢野蜜",
+    "reward": "honeycomb",
+    "count": 1
+   },
+   {
+    "at": 80,
+    "tier": "至交",
+    "label": "把珍藏的蜜汁蛇肉菜谱抄给你",
+    "reward": "recipe_honey_snake",
+    "count": 1
+   }
+  ]
+ }
+}

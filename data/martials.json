@@ -1,0 +1,113 @@
+{
+  "manual": {
+    "kind": "passive",
+    "kind_label": "内功",
+    "effect": "调息养气，行路之间缓缓回气"
+  },
+  "external_manual": {
+    "kind": "skill",
+    "kind_label": "拳掌",
+    "effect": "无附加效果（丙档固定威力）"
+  },
+  "internal_manual": {
+    "kind": "passive",
+    "kind_label": "内功",
+    "effect": "步法轻灵，落脚如踩草尖"
+  },
+  "yellow_scroll": {
+    "kind": "skill",
+    "kind_label": "剑法",
+    "effect": "无附加效果（乙档固定威力）"
+  },
+  "poison_palm": {
+    "kind": "skill",
+    "kind_label": "拳掌",
+    "effect": "中毒（60%）",
+    "status": "poison",
+    "chance": 0.6
+  },
+  "entangle": {
+    "kind": "skill",
+    "kind_label": "拳掌",
+    "effect": "减速（60%）",
+    "status": "slow",
+    "chance": 0.6
+  },
+  "armor_break_strike": {
+    "kind": "skill",
+    "kind_label": "刀法",
+    "effect": "破甲（50%）",
+    "status": "armor_break",
+    "chance": 0.5
+  },
+  "jinli_fire": {
+    "kind": "passive",
+    "kind_label": "内功",
+    "effect": "会心率 +5%；主内功：火伤 +50%"
+  },
+  "youxu_ice": {
+    "kind": "passive",
+    "kind_label": "内功",
+    "effect": "状态抗性 +10%；主内功：冰伤 +50%"
+  },
+  "langli_tuiquan": {
+    "kind": "skill",
+    "kind_label": "拳掌",
+    "effect": "无附加效果（丙档固定威力）"
+  },
+  "yaojiang_gunfa": {
+    "kind": "skill",
+    "kind_label": "长兵",
+    "effect": "无附加效果（丙档固定威力）"
+  },
+  "lieshi_chuifa": {
+    "kind": "skill",
+    "kind_label": "长兵",
+    "effect": "无附加效果（乙·上四重威力）"
+  },
+  "banshan_jin": {
+    "kind": "skill",
+    "kind_label": "拳掌",
+    "effect": "无附加效果（乙·下五重威力）"
+  },
+  "panshi_zhuang": {
+    "kind": "passive",
+    "kind_label": "内功",
+    "effect": "磐石般稳固；主内功：状态抗性 +8%"
+  },
+  "lanshan_ban": {
+    "kind": "skill",
+    "kind_label": "拳掌",
+    "effect": "无附加效果（丙档固定威力）"
+  },
+  "fupishanmen": {
+    "kind": "skill",
+    "kind_label": "刀法",
+    "effect": "无附加效果（乙·中威力）"
+  },
+  "kuanglan_jin": {
+    "kind": "passive",
+    "kind_label": "内功",
+    "effect": "狂岚护体；主内功：状态抗性 +6%"
+  },
+  "duanshui_dao": {
+    "kind": "skill",
+    "kind_label": "刀法",
+    "effect": "无附加效果（乙·中六重威力）"
+  },
+  "langshen_bu": {
+    "kind": "passive",
+    "kind_label": "内功",
+    "effect": "步法随波卸力，真气回复 +3（乙·中七重）"
+  },
+  "qianhe_xi": {
+    "kind": "passive",
+    "kind_label": "内功",
+    "effect": "潜息护气；主内功：状态抗性 +12%"
+  },
+  "hengjiang_duandu": {
+    "kind": "skill",
+    "kind_label": "刀法",
+    "effect": "破甲并无视防御（甲·中五重威力）"
+  }
+}

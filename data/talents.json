@@ -1,0 +1,751 @@
+{
+  "strong_body": {
+    "name": "身强体健",
+    "category": "stat",
+    "rarity": "fan",
+    "effects": {
+      "hp_pct": 5.0
+    },
+    "desc": "气血上限 +5%"
+  },
+  "keen_eyes": {
+    "name": "耳聪目明",
+    "category": "stat",
+    "rarity": "fan",
+    "effects": {
+      "hit_pct": 2.0
+    },
+    "desc": "命中率 +2%"
+  },
+  "steady_hand": {
+    "name": "稳手",
+    "category": "stat",
+    "rarity": "fan",
+    "effects": {
+      "normal_hit_pct": 2.0
+    },
+    "desc": "普攻命中率 +2%"
+  },
+  "calm_heart": {
+    "name": "心不慌",
+    "category": "stat",
+    "rarity": "fan",
+    "effects": {
+      "crit_res_pct": 3.0
+    },
+    "desc": "会心抗性 +3%"
+  },
+  "natural_strength": {
+    "name": "天生神力",
+    "category": "stat",
+    "rarity": "you",
+    "effects": {
+      "atk_pct": 10.0
+    },
+    "desc": "攻击 +10%"
+  },
+  "iron_skin": {
+    "name": "铜皮铁骨",
+    "category": "stat",
+    "rarity": "you",
+    "effects": {
+      "def_pct": 10.0
+    },
+    "desc": "防御 +10%"
+  },
+  "swift_wind": {
+    "name": "疾风",
+    "category": "stat",
+    "rarity": "you",
+    "effects": {
+      "qi_speed_pct": 15.0
+    },
+    "desc": "集气速度 +15%"
+  },
+  "strong_blood": {
+    "name": "铁骨",
+    "category": "stat",
+    "rarity": "you",
+    "effects": {
+      "hp_pct": 10.0
+    },
+    "desc": "气血上限 +10%"
+  },
+  "clear_mind": {
+    "name": "灵台清明",
+    "category": "stat",
+    "rarity": "liang",
+    "effects": {
+      "status_res_pct": 10.0
+    },
+    "desc": "状态抗性 +10%"
+  },
+  "divine_speed": {
+    "name": "神行",
+    "category": "stat",
+    "rarity": "liang",
+    "effects": {
+      "move_flat": 1.0
+    },
+    "desc": "移动力 +1"
+  },
+  "root_metal_0": {
+    "name": "下品金灵根",
+    "category": "affinity",
+    "rarity": "liang",
+    "effects": {
+      "affinity": {
+        "metal": 0.2
+      }
+    },
+    "desc": "金系额外伤害 +20%"
+  },
+  "root_metal_1": {
+    "name": "中品金灵根",
+    "category": "affinity",
+    "rarity": "you",
+    "effects": {
+      "affinity": {
+        "metal": 0.3
+      }
+    },
+    "desc": "金系额外伤害 +30%"
+  },
+  "root_metal_2": {
+    "name": "上品金灵根",
+    "category": "affinity",
+    "rarity": "zhen",
+    "effects": {
+      "affinity": {
+        "metal": 0.4
+      }
+    },
+    "desc": "金系额外伤害 +40%"
+  },
+  "root_metal_3": {
+    "name": "极品金灵根",
+    "category": "affinity",
+    "rarity": "ji",
+    "effects": {
+      "affinity": {
+        "metal": 0.5
+      }
+    },
+    "desc": "金系额外伤害 +50%"
+  },
+  "root_wood_0": {
+    "name": "下品木灵根",
+    "category": "affinity",
+    "rarity": "liang",
+    "effects": {
+      "affinity": {
+        "wood": 0.2
+      }
+    },
+    "desc": "木系额外伤害 +20%"
+  },
+  "root_wood_1": {
+    "name": "中品木灵根",
+    "category": "affinity",
+    "rarity": "you",
+    "effects": {
+      "affinity": {
+        "wood": 0.3
+      }
+    },
+    "desc": "木系额外伤害 +30%"
+  },
+  "root_wood_2": {
+    "name": "上品木灵根",
+    "category": "affinity",
+    "rarity": "zhen",
+    "effects": {
+      "affinity": {
+        "wood": 0.4
+      }
+    },
+    "desc": "木系额外伤害 +40%"
+  },
+  "root_wood_3": {
+    "name": "极品木灵根",
+    "category": "affinity",
+    "rarity": "ji",
+    "effects": {
+      "affinity": {
+        "wood": 0.5
+      }
+    },
+    "desc": "木系额外伤害 +50%"
+  },
+  "root_water_0": {
+    "name": "下品水灵根",
+    "category": "affinity",
+    "rarity": "liang",
+    "effects": {
+      "affinity": {
+        "water": 0.2
+      }
+    },
+    "desc": "水系额外伤害 +20%"
+  },
+  "root_water_1": {
+    "name": "中品水灵根",
+    "category": "affinity",
+    "rarity": "you",
+    "effects": {
+      "affinity": {
+        "water": 0.3
+      }
+    },
+    "desc": "水系额外伤害 +30%"
+  },
+  "root_water_2": {
+    "name": "上品水灵根",
+    "category": "affinity",
+    "rarity": "zhen",
+    "effects": {
+      "affinity": {
+        "water": 0.4
+      }
+    },
+    "desc": "水系额外伤害 +40%"
+  },
+  "root_water_3": {
+    "name": "极品水灵根",
+    "category": "affinity",
+    "rarity": "ji",
+    "effects": {
+      "affinity": {
+        "water": 0.5
+      }
+    },
+    "desc": "水系额外伤害 +50%"
+  },
+  "root_fire_0": {
+    "name": "下品火灵根",
+    "category": "affinity",
+    "rarity": "liang",
+    "effects": {
+      "affinity": {
+        "fire": 0.2
+      }
+    },
+    "desc": "火系额外伤害 +20%"
+  },
+  "root_fire_1": {
+    "name": "中品火灵根",
+    "category": "affinity",
+    "rarity": "you",
+    "effects": {
+      "affinity": {
+        "fire": 0.3
+      }
+    },
+    "desc": "火系额外伤害 +30%"
+  },
+  "root_fire_2": {
+    "name": "上品火灵根",
+    "category": "affinity",
+    "rarity": "zhen",
+    "effects": {
+      "affinity": {
+        "fire": 0.4
+      }
+    },
+    "desc": "火系额外伤害 +40%"
+  },
+  "root_fire_3": {
+    "name": "极品火灵根",
+    "category": "affinity",
+    "rarity": "ji",
+    "effects": {
+      "affinity": {
+        "fire": 0.5
+      }
+    },
+    "desc": "火系额外伤害 +50%"
+  },
+  "root_earth_0": {
+    "name": "下品土灵根",
+    "category": "affinity",
+    "rarity": "liang",
+    "effects": {
+      "affinity": {
+        "earth": 0.2
+      }
+    },
+    "desc": "土系额外伤害 +20%"
+  },
+  "root_earth_1": {
+    "name": "中品土灵根",
+    "category": "affinity",
+    "rarity": "you",
+    "effects": {
+      "affinity": {
+        "earth": 0.3
+      }
+    },
+    "desc": "土系额外伤害 +30%"
+  },
+  "root_earth_2": {
+    "name": "上品土灵根",
+    "category": "affinity",
+    "rarity": "zhen",
+    "effects": {
+      "affinity": {
+        "earth": 0.4
+      }
+    },
+    "desc": "土系额外伤害 +40%"
+  },
+  "root_earth_3": {
+    "name": "极品土灵根",
+    "category": "affinity",
+    "rarity": "ji",
+    "effects": {
+      "affinity": {
+        "earth": 0.5
+      }
+    },
+    "desc": "土系额外伤害 +50%"
+  },
+  "root_ice_0": {
+    "name": "下品冰灵根",
+    "category": "affinity",
+    "rarity": "liang",
+    "effects": {
+      "affinity": {
+        "ice": 0.2
+      }
+    },
+    "desc": "冰系额外伤害 +20%"
+  },
+  "root_ice_1": {
+    "name": "中品冰灵根",
+    "category": "affinity",
+    "rarity": "you",
+    "effects": {
+      "affinity": {
+        "ice": 0.3
+      }
+    },
+    "desc": "冰系额外伤害 +30%"
+  },
+  "root_ice_2": {
+    "name": "上品冰灵根",
+    "category": "affinity",
+    "rarity": "zhen",
+    "effects": {
+      "affinity": {
+        "ice": 0.4
+      }
+    },
+    "desc": "冰系额外伤害 +40%"
+  },
+  "root_ice_3": {
+    "name": "极品冰灵根",
+    "category": "affinity",
+    "rarity": "ji",
+    "effects": {
+      "affinity": {
+        "ice": 0.5
+      }
+    },
+    "desc": "冰系额外伤害 +50%"
+  },
+  "root_thunder_0": {
+    "name": "下品雷灵根",
+    "category": "affinity",
+    "rarity": "liang",
+    "effects": {
+      "affinity": {
+        "thunder": 0.2
+      }
+    },
+    "desc": "雷系额外伤害 +20%"
+  },
+  "root_thunder_1": {
+    "name": "中品雷灵根",
+    "category": "affinity",
+    "rarity": "you",
+    "effects": {
+      "affinity": {
+        "thunder": 0.3
+      }
+    },
+    "desc": "雷系额外伤害 +30%"
+  },
+  "root_thunder_2": {
+    "name": "上品雷灵根",
+    "category": "affinity",
+    "rarity": "zhen",
+    "effects": {
+      "affinity": {
+        "thunder": 0.4
+      }
+    },
+    "desc": "雷系额外伤害 +40%"
+  },
+  "root_thunder_3": {
+    "name": "极品雷灵根",
+    "category": "affinity",
+    "rarity": "ji",
+    "effects": {
+      "affinity": {
+        "thunder": 0.5
+      }
+    },
+    "desc": "雷系额外伤害 +50%"
+  },
+  "root_wind_0": {
+    "name": "下品风灵根",
+    "category": "affinity",
+    "rarity": "liang",
+    "effects": {
+      "affinity": {
+        "wind": 0.2
+      }
+    },
+    "desc": "风系额外伤害 +20%"
+  },
+  "root_wind_1": {
+    "name": "中品风灵根",
+    "category": "affinity",
+    "rarity": "you",
+    "effects": {
+      "affinity": {
+        "wind": 0.3
+      }
+    },
+    "desc": "风系额外伤害 +30%"
+  },
+  "root_wind_2": {
+    "name": "上品风灵根",
+    "category": "affinity",
+    "rarity": "zhen",
+    "effects": {
+      "affinity": {
+        "wind": 0.4
+      }
+    },
+    "desc": "风系额外伤害 +40%"
+  },
+  "root_wind_3": {
+    "name": "极品风灵根",
+    "category": "affinity",
+    "rarity": "ji",
+    "effects": {
+      "affinity": {
+        "wind": 0.5
+      }
+    },
+    "desc": "风系额外伤害 +50%"
+  },
+  "root_poison_0": {
+    "name": "下品毒灵根",
+    "category": "affinity",
+    "rarity": "liang",
+    "effects": {
+      "affinity": {
+        "poison": 0.2
+      }
+    },
+    "desc": "毒系额外伤害 +20%"
+  },
+  "root_poison_1": {
+    "name": "中品毒灵根",
+    "category": "affinity",
+    "rarity": "you",
+    "effects": {
+      "affinity": {
+        "poison": 0.3
+      }
+    },
+    "desc": "毒系额外伤害 +30%"
+  },
+  "root_poison_2": {
+    "name": "上品毒灵根",
+    "category": "affinity",
+    "rarity": "zhen",
+    "effects": {
+      "affinity": {
+        "poison": 0.4
+      }
+    },
+    "desc": "毒系额外伤害 +40%"
+  },
+  "root_poison_3": {
+    "name": "极品毒灵根",
+    "category": "affinity",
+    "rarity": "ji",
+    "effects": {
+      "affinity": {
+        "poison": 0.5
+      }
+    },
+    "desc": "毒系额外伤害 +50%"
+  },
+  "root_blood_0": {
+    "name": "下品血灵根",
+    "category": "affinity",
+    "rarity": "liang",
+    "effects": {
+      "affinity": {
+        "blood": 0.2
+      }
+    },
+    "desc": "血系额外伤害 +20%"
+  },
+  "root_blood_1": {
+    "name": "中品血灵根",
+    "category": "affinity",
+    "rarity": "you",
+    "effects": {
+      "affinity": {
+        "blood": 0.3
+      }
+    },
+    "desc": "血系额外伤害 +30%"
+  },
+  "root_blood_2": {
+    "name": "上品血灵根",
+    "category": "affinity",
+    "rarity": "zhen",
+    "effects": {
+      "affinity": {
+        "blood": 0.4
+      }
+    },
+    "desc": "血系额外伤害 +40%"
+  },
+  "root_blood_3": {
+    "name": "极品血灵根",
+    "category": "affinity",
+    "rarity": "ji",
+    "effects": {
+      "affinity": {
+        "blood": 0.5
+      }
+    },
+    "desc": "血系额外伤害 +50%"
+  },
+  "rough_fists": {
+    "name": "粗通拳脚",
+    "category": "mechanic",
+    "rarity": "fan",
+    "effects": {
+      "vs_weapon": {
+        "fist": 5.0
+      }
+    },
+    "desc": "用拳掌时伤害 +5%"
+  },
+  "poison_immunity": {
+    "name": "百毒不侵",
+    "category": "mechanic",
+    "rarity": "liang",
+    "effects": {
+      "immune": [
+        "poison"
+      ]
+    },
+    "desc": "免疫中毒"
+  },
+  "sword_heart": {
+    "name": "剑心通明",
+    "category": "mechanic",
+    "rarity": "zhen",
+    "effects": {
+      "mastery_flat": {
+        "sword": 10.0
+      },
+      "vs_weapon": {
+        "sword": 15.0
+      }
+    },
+    "desc": "剑法熟练度 +10、用剑时伤害 +15%"
+  },
+  "immovable": {
+    "name": "不动明王",
+    "category": "mechanic",
+    "rarity": "zhen",
+    "effects": {
+      "immune": [
+        "stun",
+        "fear"
+      ]
+    },
+    "desc": "免疫眩晕 / 恐惧"
+  },
+  "decisive": {
+    "name": "杀伐果断",
+    "category": "mechanic",
+    "rarity": "liang",
+    "effects": {
+      "on_kill_qi": 100.0
+    },
+    "desc": "击杀敌人后集气 +100"
+  },
+  "destroyer": {
+    "name": "破军",
+    "category": "mechanic",
+    "rarity": "liang",
+    "effects": {
+      "vs_status": {
+        "armor_break": 15.0
+      }
+    },
+    "desc": "对破甲目标伤害 +15%"
+  },
+  "never_hungry": {
+    "name": "耐饿",
+    "category": "life",
+    "rarity": "fan",
+    "effects": {
+      "life_tag": "stamina_cost_pct_-20"
+    },
+    "desc": "体力消耗 −20%"
+  },
+  "steady_step": {
+    "name": "步履平稳",
+    "category": "life",
+    "rarity": "fan",
+    "effects": {
+      "life_tag": "walk_time_pct_-10"
+    },
+    "desc": "探索走路耗时 −10%（下限 0.5）"
+  },
+  "herb_eye": {
+    "name": "粗识草药",
+    "category": "life",
+    "rarity": "fan",
+    "effects": {
+      "life_tag": "no_toxic_mushroom"
+    },
+    "desc": "采药不会采到毒蘑菇"
+  },
+  "good_drinker": {
+    "name": "善饮",
+    "category": "life",
+    "rarity": "fan",
+    "effects": {
+      "life_tag": "wine_buff_duration_+50"
+    },
+    "desc": "酒类道具增益持续时长 +50%"
+  },
+  "long_walker": {
+    "name": "惯走长路",
+    "category": "life",
+    "rarity": "fan",
+    "effects": {
+      "life_tag": "map_move_stamina_-20"
+    },
+    "desc": "世界地图移动体力消耗 −20%"
+  },
+  "medical_knowledge": {
+    "name": "粗晓医理",
+    "category": "life",
+    "rarity": "fan",
+    "effects": {
+      "life_tag": "self_pill_heal_+10"
+    },
+    "desc": "自身服用丹药回血/回真气 +10%"
+  },
+  "hard_worker": {
+    "name": "习于劳作",
+    "category": "life",
+    "rarity": "fan",
+    "effects": {
+      "life_tag": "bag_capacity_+3"
+    },
+    "desc": "背包每类容量 +3 格"
+  },
+  "gentle_voice": {
+    "name": "声线平和",
+    "category": "life",
+    "rarity": "fan",
+    "effects": {
+      "life_tag": "resident_favor_+20"
+    },
+    "desc": "对普通居民好感获取 +20%"
+  },
+  "heat_tolerant": {
+    "name": "耐暑",
+    "category": "life",
+    "rarity": "fan",
+    "effects": {
+      "life_tag": "hot_terrain_debuff_-30"
+    },
+    "desc": "炎热地形负面效果 −30%"
+  },
+  "knot_skilled": {
+    "name": "熟稔绳结",
+    "category": "life",
+    "rarity": "fan",
+    "effects": {
+      "life_tag": "trap_success_+15"
+    },
+    "desc": "布置简单陷阱成功率 +15%"
+  },
+  "dragon_blood": {
+    "name": "龙族血脉",
+    "category": "bloodline",
+    "rarity": "shen",
+    "effects": {
+      "affinity": {
+        "water": 0.4
+      },
+      "hp_pct": 20.0
+    },
+    "desc": "水伤 +40%、气血 +20%（觉醒「龙威」未接）"
+  },
+  "fox_blood": {
+    "name": "九尾狐血脉",
+    "category": "bloodline",
+    "rarity": "jue",
+    "effects": {
+      "dodge_pct": 15.0
+    },
+    "desc": "攻击有几率附加魅惑、闪避 +15%（魅惑/觉醒未接）"
+  },
+  "asura_blood": {
+    "name": "修罗血脉",
+    "category": "bloodline",
+    "rarity": "jue",
+    "effects": {
+      "affinity": {
+        "blood": 0.4
+      }
+    },
+    "desc": "血伤 +40%、吸血 +10%（吸血/觉醒未接）"
+  },
+  "half_demon_blood": {
+    "name": "半妖血脉",
+    "category": "bloodline",
+    "rarity": "zhen",
+    "effects": {},
+    "desc": "获得妖力 + 妖怪属性（高武阶段开放，暂无数值）"
+  },
+  "gold_fire": {
+    "name": "金离火",
+    "category": "exotic_fire",
+    "rarity": "shen",
+    "effects": {
+      "affinity": {
+        "fire": 1.0
+      }
+    },
+    "desc": "火伤 +100% + 焚炎（灼烧掉血/易伤翻倍）"
+  },
+  "dark_ice": {
+    "name": "幽墟冰",
+    "category": "exotic_fire",
+    "rarity": "shen",
+    "effects": {
+      "affinity": {
+        "ice": 1.0
+      }
+    },
+    "desc": "冰伤 +100% + 冰封（寒冷掉真气翻倍）"
+  }
+}
