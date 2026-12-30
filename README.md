@@ -99,8 +99,8 @@ HANDOFF.md             一页纸交接（最后同步 12-09，部分章节已落
 PROJECT_STATE.md       系统级状态与实现细节（最后同步 11-27，以 HANDOFF 与日志为准）
 ```
 
-有效源码共 99,481 行（GDScript 84,371 / JavaScript 10,537 / Python 4,503 / GDScript Shader 70，
-排除 `_bak_*`、`.bak`、`.git`、`.godot`、`render`、`assets`、`data`）。
+有效源码共 75,305 行（排除空行与纯注释；GDScript 60,478 / JavaScript 10,334 / Python 4,411 / GDScript Shader 82，
+对应已入库的 135 / 138 / 43 / 1 个源码文件；统计范围为 `git ls-files` 中的 `.gd` `.js` `.py` `.gdshader`，不含场景/配表/素材/备份/缓存）。
 
 ## 已实现
 

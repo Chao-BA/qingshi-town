@@ -43,7 +43,7 @@
 - `skills/`、`review/`、`.codebuddy/`：自编工作流、分模块评审规范、CodeBuddy 规则与命令白名单。
 - `render/`：运行截图与临时产物（`.gitignore` 排除）；README 展示图入库于 `docs/screenshots/`。
 
-有效源码合计 99,481 行（GDScript 84,371 / JavaScript 10,537 / Python 4,503 / GDScript Shader 70，按 `README.md` 统计口径排除备份、缓存与生成物）。
+有效源码合计 75,305 行（排除空行与纯注释；GDScript 60,478 / JavaScript 10,334 / Python 4,411 / GDScript Shader 82，按 `README.md` 统计口径，范围为 `git ls-files` 中已跟踪的源码文件，不含备份、缓存与生成物）。
 
 ## 3. 技术选型与理由
 
