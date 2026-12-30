@@ -16,7 +16,22 @@ assets/raw/
 _*_backup_*/
 *_backup/
 *_backup_*/
+/_bak_*/
 *.log
+
+# ── 根目录逐轮备份与一次性调试产物（保留本地，不入库）──
+save_backup_*.json
+save_debug_*.json
+__pycache__/
+*.pyc
+tools/*_backup.png*
+tools/_backup_*.png
+tools/_backup_*.png.import
+tools/_backup_*.tres
+tools/_layout_v2_before_*.json
+tools/_good10_cutcheck.png*
+tools/_wall_*.png.import
+tools/_*.gd.uid
 
 # ── 系统垃圾 ────────────────────────────────────────────────
 .DS_Store
