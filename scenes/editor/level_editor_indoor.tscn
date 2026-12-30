@@ -1,0 +1,290 @@
+[gd_scene format=4]
+
+[ext_resource type="Script" path="res://scenes/editor/level_editor.gd" id="1_editor"]
+[ext_resource type="TileSet" path="res://assets/ground_tileset.tres" id="2_tileset"]
+[ext_resource type="Script" path="res://scenes/editor/iso_grid_overlay.gd" id="3_frw7m"]
+[ext_resource type="Texture2D" path="res://assets/enemy_snake.png" id="7_jousg"]
+[ext_resource type="Texture2D" path="res://assets/deng_left.png" id="8_1fn65"]
+[ext_resource type="Texture2D" path="res://assets/signpost.png" id="9_2cpyp"]
+[ext_resource type="Texture2D" path="res://assets/deng_right.png" id="9_21m4c"]
+[ext_resource type="Shader" path="res://grass_noise.gdshader" id="13_grassnoise"]
+[ext_resource type="TileSet" path="res://assets/pebble_tileset.tres" id="14_pebbles"]
+[ext_resource type="Texture2D" path="res://assets/home_wall_left.png" id="20_homewall_l"]
+[ext_resource type="Texture2D" path="res://assets/home_wall_right.png" id="20_homewall_r"]
+[ext_resource type="Texture2D" path="res://assets/storage_chest.png" id="21_chest"]
+
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_grassnoise"]
+shader = ExtResource("13_grassnoise")
+shader_parameter/u_scale = 0.19
+shader_parameter/u_offset = Vector2(11.3, 7.7)
+shader_parameter/u_th_dark = 0.44
+shader_parameter/u_th_light = 0.6
+shader_parameter/u_base = Vector3(0.423529, 0.584314, 0.333333)
+shader_parameter/u_dark = Vector3(0.368627, 0.517647, 0.266667)
+shader_parameter/u_light = Vector3(0.470588, 0.623529, 0.372549)
+shader_parameter/u_fuse = 0.14
+shader_parameter/u_edge = 0.05
+
+[node name="LevelEditor" type="Node2D" unique_id=2022861538]
+script = ExtResource("1_editor")
+layout_path = "res://assets/layout_indoor.json"
+"显示网格" = false
+"后山模式" = true
+
+[node name="GroundTiles" type="TileMapLayer" parent="." unique_id=1397273497]
+texture_filter = 1
+material = SubResource("ShaderMaterial_grassnoise")
+position = Vector2(-32, -16)
+tile_map_data = PackedByteArray("AAAAAAAAAAAAAAMAAAABAAAAAAAAAAMAAAACAAAAAAAGAAMAAAADAAAAAAAGAAMAAAAEAAAAAAAAAAMAAAAFAAAAAAACAAMAAAAGAAAAAAADAAMAAAAHAAAAAAAEAAMAAAAIAAAAAAACAAMAAAAJAAAAAAAFAAMAAAAKAAAAAAACAAMAAAALAAAAAAAFAAMAAAAMAAAAAAACAAMAAAANAAAAAAABAAMAAAAOAAAAAAAEAAMAAAAPAAAAAAACAAMAAAAQAAAAAAAAAAMAAAARAAAAAAADAAMAAAASAAAAAAACAAMAAAATAAAAAAABAAMAAAAAAAEAAAADAAYAAAABAAEAAAADAAYAAAACAAEAAAADAAYAAAADAAEAAAADAAYAAAAEAAEAAAADAAYAAAAFAAEAAAADAAYAAAAGAAEAAAADAAYAAAAHAAEAAAADAAYAAAAIAAEAAAADAAYAAAAJAAEAAAADAAYAAAAKAAEAAAADAAYAAAALAAEAAAADAAYAAAAMAAEAAAADAAYAAAANAAEAAAADAAYAAAAOAAEAAAADAAYAAAAPAAEAAAAHAAYAAAAQAAEAAAAAAAMAAAARAAEAAAAGAAMAAAASAAEAAAABAAMAAAATAAEAAAAFAAMAAAAAAAIAAAAAAAYAAAABAAIAAAAAAAYAAAACAAIAAAAAAAYAAAADAAIAAAAAAAYAAAAEAAIAAAAAAAYAAAAFAAIAAAAAAAYAAAAGAAIAAAAAAAYAAAAHAAIAAAAAAAYAAAAIAAIAAAAAAAYAAAAJAAIAAAAAAAYAAAAKAAIAAAAAAAYAAAALAAIAAAAAAAYAAAAMAAIAAAAAAAYAAAANAAIAAAAAAAYAAAAOAAIAAAAAAAYAAAAPAAIAAAAGAAYAAAAQAAIAAAAGAAMAAAARAAIAAAAGAAMAAAASAAIAAAAFAAMAAAATAAIAAAAFAAMAAAAAAAMAAAAAAAYAAAABAAMAAAAAAAYAAAACAAMAAAAAAAYAAAADAAMAAAAAAAYAAAAEAAMAAAAAAAYAAAAFAAMAAAAAAAYAAAAGAAMAAAAAAAYAAAAHAAMAAAAAAAYAAAAIAAMAAAAAAAYAAAAJAAMAAAAAAAYAAAAKAAMAAAAAAAYAAAALAAMAAAAAAAYAAAAMAAMAAAAAAAYAAAANAAMAAAAAAAYAAAAOAAMAAAAAAAYAAAAPAAMAAAAGAAYAAAAQAAMAAAACAAMAAAARAAMAAAACAAMAAAASAAMAAAABAAMAAAATAAMAAAACAAMAAAAAAAQAAAAAAAYAAAABAAQAAAAAAAYAAAACAAQAAAAAAAYAAAADAAQAAAAAAAYAAAAEAAQAAAAAAAYAAAAFAAQAAAAAAAYAAAAGAAQAAAAAAAYAAAAHAAQAAAAAAAYAAAAIAAQAAAAAAAYAAAAJAAQAAAAAAAYAAAAKAAQAAAAAAAYAAAALAAQAAAAAAAYAAAAMAAQAAAAAAAYAAAANAAQAAAAAAAYAAAAOAAQAAAAAAAYAAAAPAAQAAAAGAAYAAAAQAAQAAAAAAAMAAAARAAQAAAAEAAMAAAASAAQAAAABAAMAAAATAAQAAAABAAMAAAAAAAUAAAAAAAYAAAABAAUAAAAAAAYAAAACAAUAAAAAAAYAAAADAAUAAAAAAAYAAAAEAAUAAAAAAAYAAAAFAAUAAAAEAAYAAAAGAAUAAAAEAAcAAAAHAAUAAAAEAAcAAAAIAAUAAAAEAAcAAAAJAAUAAAAEAAcAAAAKAAUAAAAEAAcAAAALAAUAAAAEAAcAAAAMAAUAAAAAAAcAAAANAAUAAAAAAAYAAAAOAAUAAAAAAAYAAAAPAAUAAAAGAAYAAAAQAAUAAAAEAAMAAAARAAUAAAAEAAMAAAASAAUAAAABAAMAAAATAAUAAAAGAAMAAAAAAAYAAAAAAAYAAAABAAYAAAAAAAYAAAACAAYAAAAAAAYAAAADAAYAAAAAAAYAAAAEAAYAAAAAAAYAAAAFAAYAAAAGAAYAAAAGAAYAAAABAAMAAAAHAAYAAAAAAAMAAAAIAAYAAAAGAAMAAAAJAAYAAAACAAMAAAAKAAYAAAAGAAMAAAALAAYAAAADAAMAAAAMAAYAAAABAAcAAAANAAYAAAAAAAYAAAAOAAYAAAAAAAYAAAAPAAYAAAAGAAYAAAAQAAYAAAACAAMAAAARAAYAAAAAAAMAAAASAAYAAAAFAAMAAAATAAYAAAAGAAMAAAAAAAcAAAAAAAYAAAABAAcAAAAAAAYAAAACAAcAAAAAAAYAAAADAAcAAAAAAAYAAAAEAAcAAAAAAAYAAAAFAAcAAAAGAAYAAAAGAAcAAAAGAAMAAAAHAAcAAAABAAMAAAAIAAcAAAAEAAMAAAAJAAcAAAAGAAMAAAAKAAcAAAAGAAMAAAALAAcAAAAGAAMAAAAMAAcAAAABAAcAAAANAAcAAAAAAAYAAAAOAAcAAAAAAAYAAAAPAAcAAAAGAAYAAAAQAAcAAAACAAMAAAARAAcAAAAEAAMAAAASAAcAAAAFAAMAAAATAAcAAAAGAAMAAAAAAAgAAAAAAAYAAAABAAgAAAAAAAYAAAACAAgAAAAAAAYAAAADAAgAAAAAAAYAAAAEAAgAAAAAAAYAAAAFAAgAAAAGAAYAAAAGAAgAAAAFAAMAAAAHAAgAAAAFAAMAAAAIAAgAAAADAAMAAAAJAAgAAAADAAMAAAAKAAgAAAAGAAMAAAALAAgAAAAAAAMAAAAMAAgAAAABAAcAAAANAAgAAAAAAAYAAAAOAAgAAAAAAAYAAAAPAAgAAAAGAAYAAAAQAAgAAAAEAAMAAAARAAgAAAAFAAMAAAASAAgAAAAAAAMAAAATAAgAAAAAAAMAAAAAAAkAAAAAAAYAAAABAAkAAAAAAAYAAAACAAkAAAAAAAYAAAADAAkAAAAAAAYAAAAEAAkAAAAAAAYAAAAFAAkAAAAGAAYAAAAGAAkAAAACAAMAAAAHAAkAAAAFAAMAAAAIAAkAAAADAAMAAAAJAAkAAAAFAAMAAAAKAAkAAAAFAAMAAAALAAkAAAAEAAMAAAAMAAkAAAABAAcAAAANAAkAAAAAAAYAAAAOAAkAAAAAAAYAAAAPAAkAAAAGAAYAAAAQAAkAAAAEAAMAAAARAAkAAAAGAAMAAAASAAkAAAAEAAMAAAATAAkAAAADAAMAAAAAAAoAAAAAAAYAAAABAAoAAAAAAAYAAAACAAoAAAAAAAYAAAADAAoAAAAAAAYAAAAEAAoAAAAAAAYAAAAFAAoAAAAGAAYAAAAGAAoAAAABAAMAAAAHAAoAAAAGAAMAAAAIAAoAAAAAAAMAAAAJAAoAAAADAAMAAAAKAAoAAAAGAAMAAAALAAoAAAADAAcAAAAMAAoAAAABAAYAAAANAAoAAAAAAAYAAAAOAAoAAAAAAAYAAAAPAAoAAAAGAAYAAAAQAAoAAAAGAAMAAAARAAoAAAAFAAMAAAASAAoAAAAFAAMAAAATAAoAAAABAAMAAAAAAAsAAAAAAAYAAAABAAsAAAAAAAYAAAACAAsAAAAAAAYAAAADAAsAAAAAAAYAAAAEAAsAAAAAAAYAAAAFAAsAAAAGAAYAAAAGAAsAAAABAAMAAAAHAAsAAAAGAAMAAAAIAAsAAAACAAMAAAAJAAsAAAAFAAMAAAAKAAsAAAABAAMAAAALAAsAAAABAAcAAAAMAAsAAAAAAAYAAAANAAsAAAAAAAYAAAAOAAsAAAAEAAYAAAAPAAsAAAAGAAcAAAAQAAsAAAACAAMAAAARAAsAAAAAAAMAAAASAAsAAAADAAMAAAATAAsAAAAAAAMAAAAAAAwAAAAEAAcAAAABAAwAAAAEAAcAAAACAAwAAAAEAAcAAAADAAwAAAAEAAcAAAAEAAwAAAAEAAcAAAAFAAwAAAAGAAcAAAAGAAwAAAADAAMAAAAHAAwAAAAFAAMAAAAIAAwAAAADAAMAAAAJAAwAAAAEAAMAAAAKAAwAAAAAAAMAAAALAAwAAAABAAcAAAAMAAwAAAAAAAYAAAANAAwAAAAAAAYAAAAOAAwAAAAGAAYAAAAPAAwAAAABAAMAAAAQAAwAAAADAAMAAAARAAwAAAACAAMAAAASAAwAAAAFAAMAAAATAAwAAAAGAAMAAAAAAA0AAAAEAAMAAAABAA0AAAAFAAMAAAACAA0AAAABAAMAAAADAA0AAAAAAAMAAAAEAA0AAAAFAAMAAAAFAA0AAAADAAMAAAAGAA0AAAABAAMAAAAHAA0AAAABAAMAAAAIAA0AAAAAAAMAAAAJAA0AAAABAAMAAAAKAA0AAAAAAAMAAAALAA0AAAABAAcAAAAMAA0AAAAAAAYAAAANAA0AAAAAAAYAAAAOAA0AAAAGAAYAAAAPAA0AAAAGAAMAAAAQAA0AAAAAAAMAAAARAA0AAAAEAAMAAAASAA0AAAACAAMAAAATAA0AAAAGAAMAAAAAAA4AAAACAAMAAAABAA4AAAAEAAMAAAACAA4AAAAEAAMAAAADAA4AAAAEAAMAAAAEAA4AAAACAAMAAAAFAA4AAAABAAMAAAAGAA4AAAAFAAMAAAAHAA4AAAAEAAMAAAAIAA4AAAAAAAMAAAAJAA4AAAAAAAMAAAAKAA4AAAAFAAMAAAALAA4AAAABAAcAAAAMAA4AAAAAAAYAAAANAA4AAAAAAAYAAAAOAA4AAAAGAAYAAAAPAA4AAAABAAMAAAAQAA4AAAACAAMAAAARAA4AAAACAAMAAAASAA4AAAAAAAMAAAATAA4AAAAAAAMAAAAAAA8AAAAAAAMAAAABAA8AAAACAAMAAAACAA8AAAAFAAMAAAADAA8AAAAGAAMAAAAEAA8AAAAAAAMAAAAFAA8AAAAFAAMAAAAGAA8AAAACAAMAAAAHAA8AAAADAAMAAAAIAA8AAAACAAMAAAAJAA8AAAADAAMAAAAKAA8AAAADAAMAAAALAA8AAAABAAcAAAAMAA8AAAAAAAYAAAANAA8AAAAAAAYAAAAOAA8AAAAGAAYAAAAPAA8AAAAEAAMAAAAQAA8AAAAFAAMAAAARAA8AAAAFAAMAAAASAA8AAAAGAAMAAAATAA8AAAABAAMAAAD6/wIAAAAAAAYAAAD6/wMAAAAAAAYAAAD6/wQAAAAAAAYAAAD6/wUAAAAAAAYAAAD6/wYAAAAAAAYAAAD6/wcAAAAAAAYAAAD6/wgAAAAAAAYAAAD6/wkAAAAAAAYAAAD6/woAAAAAAAYAAAD6/wsAAAAAAAYAAAD7/wIAAAAAAAYAAAD7/wMAAAAAAAYAAAD7/wQAAAAAAAYAAAD7/wUAAAAAAAYAAAD7/wYAAAAAAAYAAAD7/wcAAAAAAAYAAAD7/wgAAAAAAAYAAAD7/wkAAAAAAAYAAAD7/woAAAAAAAYAAAD7/wsAAAAAAAYAAAD8/wIAAAAAAAYAAAD8/wMAAAAAAAYAAAD8/wQAAAAAAAYAAAD8/wUAAAAAAAYAAAD8/wYAAAAAAAYAAAD8/wcAAAAAAAYAAAD8/wgAAAAAAAYAAAD8/wkAAAAAAAYAAAD8/woAAAAAAAYAAAD8/wsAAAAAAAYAAAD9/wIAAAAAAAYAAAD9/wMAAAAAAAYAAAD9/wQAAAAAAAYAAAD9/wUAAAAAAAYAAAD9/wYAAAAAAAYAAAD9/wcAAAAAAAYAAAD9/wgAAAAAAAYAAAD9/wkAAAAAAAYAAAD9/woAAAAAAAYAAAD9/wsAAAAAAAYAAAD+/wIAAAAAAAYAAAD+/wMAAAAAAAYAAAD+/wQAAAAAAAYAAAD+/wUAAAAAAAYAAAD+/wYAAAAAAAYAAAD+/wcAAAAAAAYAAAD+/wgAAAAAAAYAAAD+/wkAAAAAAAYAAAD+/woAAAAAAAYAAAD+/wsAAAAAAAYAAAD//wIAAAAAAAYAAAD//wMAAAAAAAYAAAD//wQAAAAAAAYAAAD//wUAAAAAAAYAAAD//wYAAAAAAAYAAAD//wcAAAAAAAYAAAD//wgAAAAAAAYAAAD//wkAAAAAAAYAAAD//woAAAAAAAYAAAD//wsAAAAAAAYAAAD6/wwAAAAEAAcAAAD6/w0AAAAAAAMAAAD6/w4AAAAFAAMAAAD7/wwAAAAEAAcAAAD7/w0AAAAEAAMAAAD7/w4AAAACAAMAAAD8/wwAAAAEAAcAAAD8/w0AAAAGAAMAAAD8/w4AAAACAAMAAAD9/wwAAAAEAAcAAAD9/w0AAAAGAAMAAAD9/w4AAAACAAMAAAD+/wwAAAAEAAcAAAD+/w0AAAADAAMAAAD+/w4AAAAGAAMAAAD//wwAAAAEAAcAAAD//w0AAAAGAAMAAAD//w4AAAACAAMAAAD6/w8AAAADAAMAAAD7/w8AAAABAAMAAAD8/w8AAAABAAMAAAD9/w8AAAACAAMAAAD+/w8AAAAFAAMAAAD//w8AAAAFAAMAAAD6/wAAAAACAAMAAAD6/wEAAAADAAYAAAD7/wAAAAACAAMAAAD7/wEAAAADAAYAAAD8/wAAAAACAAMAAAD8/wEAAAADAAYAAAD9/wAAAAAEAAMAAAD9/wEAAAADAAYAAAD+/wAAAAADAAMAAAD+/wEAAAADAAYAAAD//wAAAAAEAAMAAAD//wEAAAADAAYAAAD6//3/AAAFAAMAAAD6//7/AAAAAAMAAAD6////AAACAAMAAAD7//3/AAACAAMAAAD7//7/AAADAAMAAAD7////AAACAAMAAAD8//3/AAAFAAMAAAD8//7/AAABAAMAAAD8////AAAAAAMAAAD9//3/AAAGAAMAAAD9//7/AAADAAMAAAD9////AAAFAAMAAAD+//3/AAACAAMAAAD+//7/AAABAAMAAAD+////AAACAAMAAAD///3/AAABAAMAAAD///7/AAABAAMAAAD/////AAAEAAMAAAAAAP3/AAAAAAMAAAAAAP7/AAAGAAMAAAAAAP//AAAAAAMAAAABAP3/AAAGAAMAAAABAP7/AAABAAMAAAABAP//AAAGAAMAAAACAP3/AAAAAAMAAAACAP7/AAADAAMAAAACAP//AAABAAMAAAADAP3/AAABAAMAAAADAP7/AAADAAMAAAADAP//AAAGAAMAAAAEAP3/AAAFAAMAAAAEAP7/AAABAAMAAAAEAP//AAAFAAMAAAAFAP3/AAABAAMAAAAFAP7/AAAAAAMAAAAFAP//AAAAAAMAAAAGAP3/AAACAAMAAAAGAP7/AAABAAMAAAAGAP//AAABAAMAAAAHAP3/AAABAAMAAAAHAP7/AAAAAAMAAAAHAP//AAAAAAMAAAAIAP3/AAAFAAMAAAAIAP7/AAADAAMAAAAIAP//AAACAAMAAAAJAP3/AAAAAAMAAAAJAP7/AAACAAMAAAAJAP//AAACAAMAAAAKAP3/AAADAAMAAAAKAP7/AAAEAAMAAAAKAP//AAACAAMAAAALAP3/AAABAAMAAAALAP7/AAAAAAMAAAALAP//AAAEAAMAAAAMAP3/AAAAAAMAAAAMAP7/AAAAAAMAAAAMAP//AAAGAAMAAAANAP3/AAADAAMAAAANAP7/AAAAAAMAAAANAP//AAAAAAMAAAAOAP3/AAACAAMAAAAOAP7/AAABAAMAAAAOAP//AAADAAMAAAAPAP3/AAAGAAMAAAAPAP7/AAAFAAMAAAAPAP//AAAFAAMAAAAQAP3/AAAEAAMAAAAQAP7/AAAGAAMAAAAQAP//AAAFAAMAAAARAP3/AAACAAMAAAARAP7/AAAGAAMAAAARAP//AAAFAAMAAAASAP3/AAACAAMAAAASAP7/AAADAAMAAAASAP//AAABAAMAAAATAP3/AAABAAMAAAATAP7/AAAAAAMAAAATAP//AAAFAAMAAAA=")
+tile_set = ExtResource("2_tileset")
+
+[node name="PebbleOverlay" type="TileMapLayer" parent="." unique_id=648870965]
+position = Vector2(-32, -16)
+tile_map_data = PackedByteArray("AAAMAA8A//////////8MAA4A//////////8NAA4A//////////8NAA8A//////////8MAA0A//////////8NAA0A//////////8=")
+tile_set = ExtResource("14_pebbles")
+
+[node name="GridOverlay" type="Node2D" parent="." unique_id=1137718345]
+script = ExtResource("3_frw7m")
+"显示网格" = false
+
+[node name="Props" type="Node2D" parent="." unique_id=146653352]
+y_sort_enabled = true
+
+[node name="家园左木墙" type="Node2D" parent="Props" unique_id=3000000001]
+position = Vector2(-32, 16)
+metadata/proto_name = "家园左木墙"
+metadata/proto_fw = 1
+metadata/proto_fh = 1
+metadata/proto_extras = {}
+
+[node name="Sprite" type="Sprite2D" parent="Props/家园左木墙" unique_id=3000000002]
+position = Vector2(-31.8, -174.1)
+scale = Vector2(0.5, 0.5)
+texture = ExtResource("20_homewall_l")
+centered = false
+metadata/base_offset = Vector2(-31.8, -174.1)
+metadata/tip_offset = Vector2(31.75, 174.125)
+
+[node name="家园左木墙2" type="Node2D" parent="Props" unique_id=3000000003]
+position = Vector2(-96, 48)
+metadata/proto_name = "家园左木墙"
+metadata/proto_fw = 1
+metadata/proto_fh = 1
+metadata/proto_extras = {}
+
+[node name="Sprite" type="Sprite2D" parent="Props/家园左木墙2" unique_id=3000000004]
+position = Vector2(-31.8, -174.1)
+scale = Vector2(0.5, 0.5)
+texture = ExtResource("20_homewall_l")
+centered = false
+metadata/base_offset = Vector2(-31.8, -174.1)
+metadata/tip_offset = Vector2(31.75, 174.125)
+
+[node name="家园左木墙3" type="Node2D" parent="Props" unique_id=3000000005]
+position = Vector2(-160, 80)
+metadata/proto_name = "家园左木墙"
+metadata/proto_fw = 1
+metadata/proto_fh = 1
+metadata/proto_extras = {}
+
+[node name="Sprite" type="Sprite2D" parent="Props/家园左木墙3" unique_id=3000000006]
+position = Vector2(-31.8, -174.1)
+scale = Vector2(0.5, 0.5)
+texture = ExtResource("20_homewall_l")
+centered = false
+metadata/base_offset = Vector2(-31.8, -174.1)
+metadata/tip_offset = Vector2(31.75, 174.125)
+
+[node name="家园左木墙4" type="Node2D" parent="Props" unique_id=3000000007]
+position = Vector2(-224, 112)
+metadata/proto_name = "家园左木墙"
+metadata/proto_fw = 1
+metadata/proto_fh = 1
+metadata/proto_extras = {}
+
+[node name="Sprite" type="Sprite2D" parent="Props/家园左木墙4" unique_id=3000000008]
+position = Vector2(-31.8, -174.1)
+scale = Vector2(0.5, 0.5)
+texture = ExtResource("20_homewall_l")
+centered = false
+metadata/base_offset = Vector2(-31.8, -174.1)
+metadata/tip_offset = Vector2(31.75, 174.125)
+
+[node name="家园左木墙5" type="Node2D" parent="Props" unique_id=3000000009]
+position = Vector2(-288, 144)
+metadata/proto_name = "家园左木墙"
+metadata/proto_fw = 1
+metadata/proto_fh = 1
+metadata/proto_extras = {}
+
+[node name="Sprite" type="Sprite2D" parent="Props/家园左木墙5" unique_id=3000000010]
+position = Vector2(-31.8, -174.1)
+scale = Vector2(0.5, 0.5)
+texture = ExtResource("20_homewall_l")
+centered = false
+metadata/base_offset = Vector2(-31.8, -174.1)
+metadata/tip_offset = Vector2(31.75, 174.125)
+
+[node name="家园左木墙6" type="Node2D" parent="Props" unique_id=3000000011]
+position = Vector2(-352, 176)
+metadata/proto_name = "家园左木墙"
+metadata/proto_fw = 1
+metadata/proto_fh = 1
+metadata/proto_extras = {}
+
+[node name="Sprite" type="Sprite2D" parent="Props/家园左木墙6" unique_id=3000000012]
+position = Vector2(-31.8, -174.1)
+scale = Vector2(0.5, 0.5)
+texture = ExtResource("20_homewall_l")
+centered = false
+metadata/base_offset = Vector2(-31.8, -174.1)
+metadata/tip_offset = Vector2(31.75, 174.125)
+
+[node name="家园右木墙" type="Node2D" parent="Props" unique_id=3000000013]
+position = Vector2(32, 16)
+metadata/proto_name = "家园右木墙"
+metadata/proto_fw = 1
+metadata/proto_fh = 1
+metadata/proto_extras = {}
+
+[node name="Sprite" type="Sprite2D" parent="Props/家园右木墙" unique_id=3000000014]
+position = Vector2(-31.8, -174.4)
+scale = Vector2(0.5, 0.5)
+texture = ExtResource("20_homewall_r")
+centered = false
+metadata/base_offset = Vector2(-31.8, -174.4)
+metadata/tip_offset = Vector2(31.75, 174.375)
+
+[node name="家园右木墙2" type="Node2D" parent="Props" unique_id=3000000015]
+position = Vector2(96, 48)
+metadata/proto_name = "家园右木墙"
+metadata/proto_fw = 1
+metadata/proto_fh = 1
+metadata/proto_extras = {}
+
+[node name="Sprite" type="Sprite2D" parent="Props/家园右木墙2" unique_id=3000000016]
+position = Vector2(-31.8, -174.4)
+scale = Vector2(0.5, 0.5)
+texture = ExtResource("20_homewall_r")
+centered = false
+metadata/base_offset = Vector2(-31.8, -174.4)
+metadata/tip_offset = Vector2(31.75, 174.375)
+
+[node name="家园右木墙3" type="Node2D" parent="Props" unique_id=3000000017]
+position = Vector2(160, 80)
+metadata/proto_name = "家园右木墙"
+metadata/proto_fw = 1
+metadata/proto_fh = 1
+metadata/proto_extras = {}
+
+[node name="Sprite" type="Sprite2D" parent="Props/家园右木墙3" unique_id=3000000018]
+position = Vector2(-31.8, -174.4)
+scale = Vector2(0.5, 0.5)
+texture = ExtResource("20_homewall_r")
+centered = false
+metadata/base_offset = Vector2(-31.8, -174.4)
+metadata/tip_offset = Vector2(31.75, 174.375)
+
+[node name="家园右木墙4" type="Node2D" parent="Props" unique_id=3000000019]
+position = Vector2(224, 112)
+metadata/proto_name = "家园右木墙"
+metadata/proto_fw = 1
+metadata/proto_fh = 1
+metadata/proto_extras = {}
+
+[node name="Sprite" type="Sprite2D" parent="Props/家园右木墙4" unique_id=3000000020]
+position = Vector2(-31.8, -174.4)
+scale = Vector2(0.5, 0.5)
+texture = ExtResource("20_homewall_r")
+centered = false
+metadata/base_offset = Vector2(-31.8, -174.4)
+metadata/tip_offset = Vector2(31.75, 174.375)
+
+[node name="家园右木墙5" type="Node2D" parent="Props" unique_id=3000000021]
+position = Vector2(288, 144)
+metadata/proto_name = "家园右木墙"
+metadata/proto_fw = 1
+metadata/proto_fh = 1
+metadata/proto_extras = {}
+
+[node name="Sprite" type="Sprite2D" parent="Props/家园右木墙5" unique_id=3000000022]
+position = Vector2(-31.8, -174.4)
+scale = Vector2(0.5, 0.5)
+texture = ExtResource("20_homewall_r")
+centered = false
+metadata/base_offset = Vector2(-31.8, -174.4)
+metadata/tip_offset = Vector2(31.75, 174.375)
+
+[node name="家园右木墙6" type="Node2D" parent="Props" unique_id=3000000023]
+position = Vector2(352, 176)
+metadata/proto_name = "家园右木墙"
+metadata/proto_fw = 1
+metadata/proto_fh = 1
+metadata/proto_extras = {}
+
+[node name="Sprite" type="Sprite2D" parent="Props/家园右木墙6" unique_id=3000000024]
+position = Vector2(-31.8, -174.4)
+scale = Vector2(0.5, 0.5)
+texture = ExtResource("20_homewall_r")
+centered = false
+metadata/base_offset = Vector2(-31.8, -174.4)
+metadata/tip_offset = Vector2(31.75, 174.375)
+
+[node name="家园右木墙7" type="Node2D" parent="Props" unique_id=3000000025]
+position = Vector2(416, 208)
+metadata/proto_name = "家园右木墙"
+metadata/proto_fw = 1
+metadata/proto_fh = 1
+metadata/proto_extras = {}
+
+[node name="Sprite" type="Sprite2D" parent="Props/家园右木墙7" unique_id=3000000026]
+position = Vector2(-31.8, -174.4)
+scale = Vector2(0.5, 0.5)
+texture = ExtResource("20_homewall_r")
+centered = false
+metadata/base_offset = Vector2(-31.8, -174.4)
+metadata/tip_offset = Vector2(31.75, 174.375)
+
+[node name="家园右木墙8" type="Node2D" parent="Props" unique_id=3000000027]
+position = Vector2(480, 240)
+metadata/proto_name = "家园右木墙"
+metadata/proto_fw = 1
+metadata/proto_fh = 1
+metadata/proto_extras = {}
+
+[node name="Sprite" type="Sprite2D" parent="Props/家园右木墙8" unique_id=3000000028]
+position = Vector2(-31.8, -174.4)
+scale = Vector2(0.5, 0.5)
+texture = ExtResource("20_homewall_r")
+centered = false
+metadata/base_offset = Vector2(-31.8, -174.4)
+metadata/tip_offset = Vector2(31.75, 174.375)
+
+[node name="室内出门" type="Node2D" parent="Props" unique_id=3000000029]
+position = Vector2(-64, 288)
+metadata/proto_name = "室内出门"
+metadata/proto_fw = 1
+metadata/proto_fh = 1
+metadata/proto_extras = {}
+
+[node name="Sprite" type="Sprite2D" parent="Props/室内出门" unique_id=3000000030]
+position = Vector2(-16, -40)
+texture = ExtResource("9_2cpyp")
+centered = false
+metadata/base_offset = Vector2(-16, -40)
+metadata/tip_offset = Vector2(16, 40)
+
+[node name="储物箱" type="Node2D" parent="Props" unique_id=3000000031]
+position = Vector2(160, 176)
+metadata/proto_name = "储物箱"
+metadata/proto_fw = 2
+metadata/proto_fh = 1
+metadata/proto_extras = {}
+
+[node name="Sprite" type="Sprite2D" parent="Props/储物箱" unique_id=3000000032]
+position = Vector2(-67.5, -65.0)
+texture = ExtResource("21_chest")
+centered = false
+metadata/base_offset = Vector2(-67.5, -65.0)
+metadata/tip_offset = Vector2(67.5, 65.0)

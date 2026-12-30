@@ -1,0 +1,242 @@
+[gd_scene format=4 uid="uid://negp07ejxbg4"]
+
+[ext_resource type="Script" uid="uid://dphpcls85buw1" path="res://scenes/editor/level_editor.gd" id="1_editor"]
+[ext_resource type="TileSet" uid="uid://bixhqym6rywlc" path="res://assets/ground_tileset.tres" id="2_2stlv"]
+[ext_resource type="Script" uid="uid://dtcfur7r4awn8" path="res://scenes/editor/iso_grid_overlay.gd" id="3_grid"]
+[ext_resource type="TileSet" uid="uid://x3cyestt5x2n" path="res://assets/pebble_tileset.tres" id="4_pebbles"]
+[ext_resource type="Texture2D" uid="uid://cgic70f0mvjy6" path="res://assets/hut_wall_left.png" id="5_ddu2x"]
+[ext_resource type="Texture2D" uid="uid://gxpknegt3mef" path="res://assets/hut_wall_right.png" id="6_05dqy"]
+[ext_resource type="Texture2D" uid="uid://bcbmlnnfko5po" path="res://assets/hut_table.png" id="8_lgyeu"]
+[ext_resource type="Texture2D" uid="uid://dxtohhkbptl14" path="res://assets/hut_chair.png" id="9_seddf"]
+
+[node name="LevelEditor" type="Node2D" unique_id=972940910]
+script = ExtResource("1_editor")
+layout_path = "res://assets/layout_hut.json"
+"显示网格" = false
+"后山模式" = true
+
+[node name="GroundTiles" type="TileMapLayer" parent="." unique_id=1445976128]
+position = Vector2(-32, -16)
+tile_map_data = PackedByteArray("AAAAAAAAAAACAAgAAAABAAAAAAABAAgAAAACAAAAAAAAAAgAAAADAAAAAAABAAgAAAAEAAAAAAADAAgAAAAFAAAAAAACAAgAAAAGAAAAAAACAAgAAAAHAAAAAAACAAgAAAAAAAEAAAABAAgAAAABAAEAAAADAAgAAAACAAEAAAACAAgAAAADAAEAAAADAAgAAAAEAAEAAAAAAAgAAAAFAAEAAAADAAgAAAAGAAEAAAABAAgAAAAHAAEAAAABAAgAAAAAAAIAAAABAAgAAAABAAIAAAACAAgAAAACAAIAAAABAAgAAAADAAIAAAAAAAgAAAAEAAIAAAABAAgAAAAFAAIAAAABAAgAAAAGAAIAAAAAAAgAAAAHAAIAAAAAAAgAAAAAAAMAAAADAAgAAAABAAMAAAAAAAgAAAACAAMAAAAAAAgAAAADAAMAAAAAAAgAAAAEAAMAAAADAAgAAAAFAAMAAAADAAgAAAAGAAMAAAACAAgAAAAHAAMAAAADAAgAAAAAAAQAAAADAAgAAAABAAQAAAAAAAgAAAACAAQAAAADAAgAAAADAAQAAAAAAAgAAAAEAAQAAAAAAAgAAAAFAAQAAAABAAgAAAAGAAQAAAAAAAgAAAAHAAQAAAACAAgAAAAAAAUAAAACAAgAAAABAAUAAAACAAgAAAACAAUAAAABAAgAAAADAAUAAAAAAAgAAAAEAAUAAAADAAgAAAAFAAUAAAABAAgAAAAGAAUAAAACAAgAAAAHAAUAAAADAAgAAAAAAAYAAAABAAgAAAABAAYAAAABAAgAAAACAAYAAAAAAAgAAAADAAYAAAADAAgAAAAEAAYAAAACAAgAAAAFAAYAAAAAAAgAAAAGAAYAAAABAAgAAAAHAAYAAAABAAgAAAAAAAcAAAACAAgAAAABAAcAAAACAAgAAAACAAcAAAABAAgAAAADAAcAAAADAAgAAAAEAAcAAAABAAgAAAAFAAcAAAACAAgAAAAGAAcAAAAAAAgAAAAHAAcAAAABAAgAAAAAAAgAAAAAAAgAAAABAAgAAAACAAgAAAACAAgAAAACAAgAAAADAAgAAAAAAAgAAAAEAAgAAAAAAAgAAAAFAAgAAAAAAAgAAAAGAAgAAAAAAAgAAAAHAAgAAAAAAAgAAAAIAAgAAAAAAAgAAAAIAAcAAAAAAAgAAAAIAAYAAAAAAAgAAAAIAAUAAAAAAAgAAAAIAAQAAAAAAAgAAAAIAAMAAAAAAAgAAAAIAAIAAAAAAAgAAAAIAAEAAAAAAAgAAAAIAAAAAAAAAAgAAAAAAAkAAAACAAgAAAABAAkAAAACAAgAAAACAAkAAAACAAgAAAADAAkAAAACAAgAAAAEAAkAAAACAAgAAAAFAAkAAAACAAgAAAAGAAkAAAACAAgAAAAHAAkAAAACAAgAAAAIAAkAAAACAAgAAAAJAAkAAAADAAgAAAAJAAgAAAADAAgAAAAJAAcAAAADAAgAAAAJAAYAAAADAAgAAAAJAAUAAAADAAgAAAAJAAQAAAADAAgAAAAJAAMAAAADAAgAAAAJAAIAAAADAAgAAAAJAAEAAAADAAgAAAAJAAAAAAADAAgAAAAEAAoAAAADAAgAAAAFAAoAAAADAAgAAAA=")
+tile_set = ExtResource("2_2stlv")
+
+[node name="PebbleOverlay" type="TileMapLayer" parent="." unique_id=1200868605]
+position = Vector2(-32, -16)
+tile_set = ExtResource("4_pebbles")
+
+[node name="GridOverlay" type="Node2D" parent="." unique_id=1351821398]
+script = ExtResource("3_grid")
+"显示网格" = false
+
+[node name="Props" type="Node2D" parent="." unique_id=1877960702]
+y_sort_enabled = true
+
+[node name="茅屋左墙" type="Node2D" parent="Props" unique_id=339340969]
+position = Vector2(-32, 16)
+metadata/proto_name = "茅屋左墙"
+metadata/proto_fw = 1
+metadata/proto_fh = 1
+metadata/proto_extras = {}
+
+[node name="Sprite" type="Sprite2D" parent="Props/茅屋左墙" unique_id=1118665903]
+position = Vector2(-31.8, -174.1)
+scale = Vector2(0.5, 0.5)
+texture = ExtResource("5_ddu2x")
+centered = false
+metadata/base_offset = Vector2(-31.8, -174.1)
+metadata/tip_offset = Vector2(31.75, 174.125)
+
+[node name="@Node2D@22954" type="Node2D" parent="Props" unique_id=850120622]
+position = Vector2(-96, 48)
+metadata/proto_name = "茅屋左墙"
+metadata/proto_fw = 1
+metadata/proto_fh = 1
+metadata/proto_extras = {}
+
+[node name="Sprite" type="Sprite2D" parent="Props/@Node2D@22954" unique_id=159917599]
+position = Vector2(-31.8, -174.1)
+scale = Vector2(0.5, 0.5)
+texture = ExtResource("5_ddu2x")
+centered = false
+metadata/base_offset = Vector2(-31.8, -174.1)
+metadata/tip_offset = Vector2(31.75, 174.125)
+
+[node name="@Node2D@22955" type="Node2D" parent="Props" unique_id=1856220179]
+position = Vector2(-160, 80)
+metadata/proto_name = "茅屋左墙"
+metadata/proto_fw = 1
+metadata/proto_fh = 1
+metadata/proto_extras = {}
+
+[node name="Sprite" type="Sprite2D" parent="Props/@Node2D@22955" unique_id=646849113]
+position = Vector2(-31.8, -174.1)
+scale = Vector2(0.5, 0.5)
+texture = ExtResource("5_ddu2x")
+centered = false
+metadata/base_offset = Vector2(-31.8, -174.1)
+metadata/tip_offset = Vector2(31.75, 174.125)
+
+[node name="@Node2D@22956" type="Node2D" parent="Props" unique_id=1213797995]
+position = Vector2(-224, 112)
+metadata/proto_name = "茅屋左墙"
+metadata/proto_fw = 1
+metadata/proto_fh = 1
+metadata/proto_extras = {}
+
+[node name="Sprite" type="Sprite2D" parent="Props/@Node2D@22956" unique_id=1897970326]
+position = Vector2(-31.8, -174.1)
+scale = Vector2(0.5, 0.5)
+texture = ExtResource("5_ddu2x")
+centered = false
+metadata/base_offset = Vector2(-31.8, -174.1)
+metadata/tip_offset = Vector2(31.75, 174.125)
+
+[node name="茅屋左墙5" type="Node2D" parent="Props" unique_id=89575176]
+position = Vector2(-288, 144)
+metadata/proto_name = "茅屋左墙"
+metadata/proto_fw = 1
+metadata/proto_fh = 1
+metadata/proto_extras = {}
+
+[node name="Sprite" type="Sprite2D" parent="Props/茅屋左墙5" unique_id=1362395465]
+position = Vector2(-31.8, -174.1)
+scale = Vector2(0.5, 0.5)
+texture = ExtResource("5_ddu2x")
+centered = false
+metadata/base_offset = Vector2(-31.8, -174.1)
+metadata/tip_offset = Vector2(31.75, 174.125)
+
+[node name="茅屋右墙" type="Node2D" parent="Props" unique_id=1589144042]
+position = Vector2(32, 16)
+metadata/proto_name = "茅屋右墙"
+metadata/proto_fw = 1
+metadata/proto_fh = 1
+metadata/proto_extras = {}
+
+[node name="Sprite" type="Sprite2D" parent="Props/茅屋右墙" unique_id=2042414944]
+position = Vector2(-31.8, -174.4)
+scale = Vector2(0.5, 0.5)
+texture = ExtResource("6_05dqy")
+centered = false
+metadata/base_offset = Vector2(-31.8, -174.4)
+metadata/tip_offset = Vector2(31.75, 174.375)
+
+[node name="@Node2D@22957" type="Node2D" parent="Props" unique_id=1128153352]
+position = Vector2(96, 48)
+metadata/proto_name = "茅屋右墙"
+metadata/proto_fw = 1
+metadata/proto_fh = 1
+metadata/proto_extras = {}
+
+[node name="Sprite" type="Sprite2D" parent="Props/@Node2D@22957" unique_id=1995553161]
+position = Vector2(-31.8, -174.4)
+scale = Vector2(0.5, 0.5)
+texture = ExtResource("6_05dqy")
+centered = false
+metadata/base_offset = Vector2(-31.8, -174.4)
+metadata/tip_offset = Vector2(31.75, 174.375)
+
+[node name="@Node2D@22958" type="Node2D" parent="Props" unique_id=102313069]
+position = Vector2(160, 80)
+metadata/proto_name = "茅屋右墙"
+metadata/proto_fw = 1
+metadata/proto_fh = 1
+metadata/proto_extras = {}
+
+[node name="Sprite" type="Sprite2D" parent="Props/@Node2D@22958" unique_id=1469675502]
+position = Vector2(-31.8, -174.4)
+scale = Vector2(0.5, 0.5)
+texture = ExtResource("6_05dqy")
+centered = false
+metadata/base_offset = Vector2(-31.8, -174.4)
+metadata/tip_offset = Vector2(31.75, 174.375)
+
+[node name="@Node2D@22959" type="Node2D" parent="Props" unique_id=1063557298]
+position = Vector2(224, 112)
+metadata/proto_name = "茅屋右墙"
+metadata/proto_fw = 1
+metadata/proto_fh = 1
+metadata/proto_extras = {}
+
+[node name="Sprite" type="Sprite2D" parent="Props/@Node2D@22959" unique_id=377104326]
+position = Vector2(-31.8, -174.4)
+scale = Vector2(0.5, 0.5)
+texture = ExtResource("6_05dqy")
+centered = false
+metadata/base_offset = Vector2(-31.8, -174.4)
+metadata/tip_offset = Vector2(31.75, 174.375)
+
+[node name="茅屋右墙5" type="Node2D" parent="Props" unique_id=1627946490]
+position = Vector2(288, 144)
+metadata/proto_name = "茅屋右墙"
+metadata/proto_fw = 1
+metadata/proto_fh = 1
+metadata/proto_extras = {}
+
+[node name="Sprite" type="Sprite2D" parent="Props/茅屋右墙5" unique_id=139665566]
+position = Vector2(-31.8, -174.4)
+scale = Vector2(0.5, 0.5)
+texture = ExtResource("6_05dqy")
+centered = false
+metadata/base_offset = Vector2(-31.8, -174.4)
+metadata/tip_offset = Vector2(31.75, 174.375)
+
+[node name="茅屋木桌" type="Node2D" parent="Props" unique_id=662757262]
+position = Vector2(0, 128)
+metadata/proto_name = "茅屋木桌"
+metadata/proto_fw = 2
+metadata/proto_fh = 2
+metadata/proto_extras = {}
+
+[node name="Sprite" type="Sprite2D" parent="Props/茅屋木桌" unique_id=1504085399]
+position = Vector2(-77, -144.9)
+scale = Vector2(0.5664, 0.5664)
+texture = ExtResource("8_lgyeu")
+centered = false
+metadata/base_offset = Vector2(-77, -144.9)
+metadata/tip_offset = Vector2(77.030396, 144.8576)
+
+[node name="茅屋木椅" type="Node2D" parent="Props" unique_id=87775989]
+position = Vector2(-32, 80)
+metadata/proto_name = "茅屋木椅"
+metadata/proto_fw = 1
+metadata/proto_fh = 1
+metadata/proto_extras = {}
+
+[node name="Sprite" type="Sprite2D" parent="Props/茅屋木椅" unique_id=1066264902]
+position = Vector2(-40.6, -58.8)
+scale = Vector2(0.634, 0.634)
+texture = ExtResource("9_seddf")
+centered = false
+metadata/base_offset = Vector2(-40.6, -58.8)
+metadata/tip_offset = Vector2(40.576, 58.812004)
+
+[node name="@Node2D@22960" type="Node2D" parent="Props" unique_id=1534401386]
+position = Vector2(64, 128)
+metadata/proto_name = "茅屋木椅"
+metadata/proto_fw = 1
+metadata/proto_fh = 1
+metadata/proto_extras = {}
+
+[node name="Sprite" type="Sprite2D" parent="Props/@Node2D@22960" unique_id=648389971]
+position = Vector2(-40.6, -58.8)
+scale = Vector2(0.634, 0.634)
+texture = ExtResource("9_seddf")
+centered = false
+metadata/base_offset = Vector2(-40.6, -58.8)
+metadata/tip_offset = Vector2(40.576, 58.812004)
+
+[node name="@Node2D@22961" type="Node2D" parent="Props" unique_id=1194518119]
+position = Vector2(-32, 144)
+metadata/proto_name = "茅屋木椅"
+metadata/proto_fw = 1
+metadata/proto_fh = 1
+metadata/proto_extras = {}
+
+[node name="Sprite" type="Sprite2D" parent="Props/@Node2D@22961" unique_id=520249365]
+position = Vector2(-40.6, -58.8)
+scale = Vector2(0.634, 0.634)
+texture = ExtResource("9_seddf")
+centered = false
+metadata/base_offset = Vector2(-40.6, -58.8)
+metadata/tip_offset = Vector2(40.576, 58.812004)

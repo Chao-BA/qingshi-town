@@ -1,0 +1,27 @@
+[gd_scene format=4]
+
+[ext_resource type="Script" path="res://scenes/editor/level_editor.gd" id="1_editor"]
+[ext_resource type="TileSet" path="res://assets/ground_tileset.tres" id="2_ground"]
+[ext_resource type="Script" path="res://scenes/editor/iso_grid_overlay.gd" id="3_grid"]
+[ext_resource type="TileSet" path="res://assets/pebble_tileset.tres" id="4_pebbles"]
+
+[node name="LevelEditor" type="Node2D"]
+script = ExtResource("1_editor")
+layout_path = "res://assets/layout_bandit_hut.json"
+"显示网格" = false
+"后山模式" = true
+
+[node name="GroundTiles" type="TileMapLayer" parent="."]
+position = Vector2(-32, -16)
+tile_set = ExtResource("2_ground")
+
+[node name="PebbleOverlay" type="TileMapLayer" parent="."]
+position = Vector2(-32, -16)
+tile_set = ExtResource("4_pebbles")
+
+[node name="GridOverlay" type="Node2D" parent="."]
+script = ExtResource("3_grid")
+"显示网格" = false
+
+[node name="Props" type="Node2D" parent="."]
+y_sort_enabled = true
