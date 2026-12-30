@@ -1,0 +1,19 @@
+---
+description: GDScript 编码与数值口径：属性合成、物品分类、存档兼容、Godot 4.7 API 坑
+globs: ["*.gd", "scripts/**/*.gd", "scenes/editor/*.gd", "tools/*.gd"]
+alwaysApply: false
+---
+
+# GDScript 规则
+
+- 人类角色（含人类敌人）一律「15 点起手 + 每级 1 点」，主角单项上限 6、L20 NPC 放宽 10；
+  二级属性唯一合成入口为 `scripts/actor_profile.gd::build_unit()`，禁止另写派生公式。
+- 物品三级标签唯一真源 `scripts/item_meta.gd`（`SUB_OF` / `TAG_OF`）；行囊、图鉴、商店筛选、战斗背包共用，
+  禁止在单个 UI 特判分类。
+- 存档反序列化一律先 `d.has(key)` 再读，缺字段回落开局值；老档缺字段不得报错或清空。
+- Godot 4.7：`Vector2i` 无 `dot()`；动态 `get()` 返回的 Variant 用 `str(x)`，不能写 `String(x)` 构造。
+- `IsoProp` 的 transform 必须无剪切（`x.y == 0 and y.x == 0`）；茅屋门层 `z_index` 必须为 0。
+- `world_enemy.gd` 的 `mode` 缺省 `chase`，新增 `guard|patrol` 不得改变后山原版行为。
+- 新增 CLI 自检入口须同时在 `main.gd` 分发并加入 `_save_allowed_by_cli()` 禁写盘列表；一次只跑一套，不同进程混跑会串状态。
+- 备份文件必须用 `.gd.bak` 后缀：Godot 扫描所有 `.gd`，备份含 `class_name` 会报
+  `Class "IsoProp" hides a global script class` 并导致主程序脚本加载失败。

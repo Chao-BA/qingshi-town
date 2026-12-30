@@ -1,0 +1,55 @@
+{
+  "description": "CodeBuddy 命令白名单与禁止清单；GODOT 见 context.json 的 godot_executable",
+  "allowed": [
+    {
+      "command": "GODOT --headless --path . --import",
+      "purpose": "新增贴图后生成 .import，避免 get_width() on a null value"
+    },
+    {
+      "command": "GODOT --headless --path . -- --test",
+      "purpose": "基础自检（场景/NPC/移动阻挡/右下图标布局）"
+    },
+    {
+      "command": "GODOT --headless --path . -- --<selftest>",
+      "purpose": "67 个无 UI 自检入口之一，必须逐个单独串跑，禁止同进程多套"
+    },
+    {
+      "command": "GODOT --path . -- --shot --shot-name=<name>.png --nosave",
+      "purpose": "游戏模式跟随视角截图（必须实际渲染窗口，不能加 --headless）"
+    },
+    {
+      "command": "GODOT --path . -- --shot=full --shot-name=<name>.png --nosave",
+      "purpose": "游戏模式俯瞰全镇截图（与 --shot 二选一，不可同时传）"
+    },
+    {
+      "command": "node tools/gen_tileset.js && GODOT --headless --path . -- --tileset-test",
+      "purpose": "程序化图集重建与配套自检"
+    }
+  ],
+  "denied": [
+    {
+      "pattern": "GODOT --headless .* --shot",
+      "reason": "headless 下 RenderingServer.frame_post_draw 不推进帧，截图挂死不出图"
+    },
+    {
+      "pattern": "GODOT .* -- --shot.* --shot=",
+      "reason": "同时传 --shot 与 --shot=full 会重复触发 _capture()"
+    },
+    {
+      "pattern": "GODOT .* -- --<selftest> --<other-selftest>",
+      "reason": "多套自检塞进同一进程会互相串状态"
+    },
+    {
+      "pattern": "GODOT .* (?!.*--nosave).*--(bag|shop|map|battle|test)",
+      "reason": "调试/自检命令必须受 _save_allowed_by_cli() 拦截，不得写真档"
+    },
+    {
+      "pattern": "cp .*\\.gd .*\\.gd",
+      "reason": "项目内脚本备份一律 .gd.bak，避免 Godot 扫描到第二个 class_name"
+    },
+    {
+      "pattern": "rm -rf|del /S /Q",
+      "reason": "禁止递归删除；用户素材与工程文件不得批量破坏性操作"
+    }
+  ]
+}

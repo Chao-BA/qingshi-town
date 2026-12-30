@@ -1,0 +1,43 @@
+{
+  "project": "青石镇 · 等距",
+  "engine": "Godot 4.7.2 (GL Compatibility)",
+  "language": "GDScript",
+  "viewport": { "logical": [640, 400], "window": [1280, 800], "iso_tile": [64, 32] },
+  "godot_executable": "D:/像素小游戏/2026-11-11-10-44-33/tools/godot/Godot_v4.7.2-stable_win64_console.exe",
+  "truth_sources": {
+    "world_and_data": "main.gd",
+    "derived_stats": "scripts/actor_profile.gd",
+    "item_tags": "scripts/item_meta.gd",
+    "water_order": "scripts/riverbed_common.gd",
+    "vista_whitelist": "assets/v2_vista_frozen.json",
+    "editor_layout": "scenes/editor/level_editor_v2.tscn"
+  },
+  "context_files": [
+    "AGENTS.md",
+    "README.md",
+    "HANDOFF.md",
+    "PROJECT_STATE.md",
+    "docs/skill_guardrails.md",
+    "docs/spec/README.md",
+    "scripts/AGENTS.md",
+    "data/AGENTS.md",
+    "assets/AGENTS.md",
+    "tools/AGENTS.md",
+    "scenes/AGENTS.md",
+    "skills/README.md",
+    "review/README.md"
+  ],
+  "rule_files": [
+    ".codebuddy/rules/core.mdc",
+    ".codebuddy/rules/gdscript.mdc",
+    ".codebuddy/rules/ui.mdc",
+    ".codebuddy/rules/layout-editor.mdc",
+    ".codebuddy/rules/assets-tools.mdc"
+  ],
+  "selftest_entry_count": 67,
+  "notes": [
+    "所有规则文件以 AGENTS.md 与各子目录 AGENTS.md 为事实依据，不一致时以代码和最新日志为准。",
+    "HANDOFF.md 与 PROJECT_STATE.md 较早章节可能落后于代码，勿直接当作当前数值真源。",
+    "自检与截图不得写用户真档；真档位于 user://save.json。"
+  ]
+}

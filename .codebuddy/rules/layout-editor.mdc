@@ -1,0 +1,20 @@
+---
+description: 地图布局与搭图编辑器同步规则：四处同步、传送格、空地表与导出保护
+globs: ["assets/layout_*.json", "scenes/editor/*", "scripts/level_editor.gd"]
+alwaysApply: false
+---
+
+# 地图与编辑器规则
+
+- 改地图物件必须四处同步：`main.gd PROPS`、`assets/layout_*.json`、
+  `scenes/editor/level_editor.gd DEFAULT_PROPS`、`scenes/editor/level_editor_*.tscn`。
+  新增室内物件只改 JSON 会被编辑器导出冲掉。
+- 导出布局前先重开搭图编辑器，避免旧窗口把已删物件重新导出或把 `riverbed_rows` 清空；
+  河流消失时先比对 `layout_v2.json` 的 `riverbed_rows` 与 `level_editor_v2.tscn` 的 RiverMask 格数。
+- `v1`（`level_editor.tscn` + `assets/layout.json`）冻结只读；默认维护 `v2` 新镇。
+- `layout_v2.json` 出生点 `spawn=(25,25)`；后山↔镇自动传送格 `(51,10)/(52,10)`；
+  2302 格边界贴图区由 `assets/v2_vista_frozen.json` 白名单兜底，水面与 `V2_VISTA_EXCLUDES` 优先。
+- 未铺瓦片格写 `"."`，跳过铺瓦片且 `blocked=true`；自定义 `teleport_tiles` 由 `_try_auto_teleport()` 触发，
+  四间新茅屋多出两格 `target="hut_return"` 回进屋前原格。
+- 山寨后山·秘境 `layout_bandit_trail.json` 是秘境样板（`chase|guard|patrol` + `dungeon_level`），
+  废弃矿洞与码头货栈待按此样板重做；导出须保留 `mode/path/dungeon_level/target/landing/encounter_id/item` 扩展字段。

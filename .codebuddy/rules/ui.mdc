@@ -1,0 +1,18 @@
+---
+description: UI 与 HUD 呈现约束：全屏面板、悬停卡、行囊与状态牌布局
+globs: ["scripts/*_ui.gd", "scripts/*_hud.gd", "scripts/item_tip_card.gd", "scripts/bag_button.gd", "scenes/ui/*"]
+alwaysApply: false
+---
+
+# UI 规则
+
+- 全屏面板实底 `#171512` + 右上角 28×26「×」+ `register_modal_ui(ui)` 四层隔绝；`Esc` 吃键关闭。
+- 悬停提示统一 `scripts/item_tip_card.gd`（`ItemTipCard`），战斗技能、战斗背包与行囊共用；禁止自造 tooltip。
+- 行囊七页 `PRESET_FULL_RECT` 只放字号；图鉴固定 `620×358`、长文滚动；单格堆叠上限 999。
+- 主 UI 状态牌两行横排：第一行体力/心情细条 + 铜钱/灵石图标 + 声望成语，第二行气血/真气文字数值 + 细线；
+  右上圆形十二地支时辰钟，家园/图鉴/任务横排在时钟左侧（y=8），物品/地图竖排贴右，追踪任务位于状态牌下方。
+- 所有头像向右看（头 + 脖子）；图标 32×32 手抠、无黑描边、低饱和土色。
+- 战斗棋盘 22×20，`G` 键切换地面格线；朱瑶左右对称两套挥拳帧，主角定位按待机帧包围盒并播完吸附格心。
+- 战斗背包 4 列图标格 + 药物品/其他混排，药物/其他统一显示 `ItemDB.icon()` 与数量；
+  右侧功能木牌 y=70/106/142，保留 ≥6px 真实间隙（Godot Button 默认最小高 28）。
+- UI 不持有业务真值，所有显示值经注入回调/provider 从 `main.gd` 取。

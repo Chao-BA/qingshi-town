@@ -1,0 +1,20 @@
+---
+description: 素材接入与离线工具链规则：画风、贴图硬约束、handoff 原包只读与烘焙链路
+globs: ["assets/**", "tools/**", "docs/素材提示词总集.md"]
+alwaysApply: false
+---
+
+# 素材与工具规则
+
+- 美术口径：32×32 手抠、无黑描边、低饱和土色；外部生成图只落 `render/`、`pixel-out/` 或
+  `assets/icons_spare/`，经用户确认画风后再手工收编；禁止替换 `assets/icons/`、`assets/portraits/`。
+- 等距房子加高只改素材，不能调 `msy`；5×5 茅屋 `house_thatch.png` 与门层 `house_thatch_door.png`
+  必须等比 `msx=msy=0.2266`、同 transform，门泛白 `fill=0 / wide=1.0 / edge_span=2 / halo=0.50`，门层 `z_index=0`。
+- 树素材只保留古树 `tree.png`、圆冠树 `tree_round.png` 与 `fivetrees.png` 等比裁缩五棵
+  （`msx=msy=0.65`）；12-25 删除的三棵像素树不得再引入。
+- 新增贴图后跑 `GODOT --headless --path . --import`；重跑 `tools/gen_tileset.js` 后必须跑 `--tileset-test`。
+- 河床水体按 `scripts/riverbed_common.gd` 的 `T/R/B/L` 格序烘 32 帧，[烘焙水体]/[导出布局]
+  调 `tools/bake_map_water.py` 并刷新 `.import`。
+- 两个 handoff 原包只读勿改：`tools/riverbed_handoff/riverbed_water_v1_handoff/`、
+  `tools/rock_wall_handoff/rock_wall_tileset_iso_v3/`；岩壁重导出由 `tools/import_rock_wall.py` 完成。
+- `assets/raw/`（约 20MB）不入库，但 `_build_7grass_refcolor.js`、`taller_walls.py` 等重建链依赖它。
