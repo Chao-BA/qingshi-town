@@ -1,0 +1,15 @@
+[gd_resource type="TileSet" format=3 uid="uid://c4ounsvp10v1n"]
+
+[ext_resource type="Texture2D" uid="uid://bx6771axsk7jv" path="res://assets/riverbed/river_mask_brush.png" id="1_mask"]
+
+[sub_resource type="TileSetAtlasSource" id="TileSetAtlasSource_mask"]
+texture = ExtResource("1_mask")
+texture_region_size = Vector2i(64, 32)
+0:0/0 = 0
+0:0/0/metadata/brush_name = "河道掩码"
+
+[resource]
+tile_shape = 1
+tile_layout = 5
+tile_size = Vector2i(64, 32)
+sources/0 = SubResource("TileSetAtlasSource_mask")

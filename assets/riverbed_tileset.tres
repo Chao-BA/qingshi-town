@@ -1,0 +1,45 @@
+[gd_resource type="TileSet" format=3 uid="uid://7w7m8b5702hs"]
+
+[ext_resource type="Texture2D" uid="uid://dlgo5j6ohtq71" path="res://assets/riverbed/riverbed_master_256x128.png" id="1_bed"]
+
+[sub_resource type="TileSetAtlasSource" id="TileSetAtlasSource_bed"]
+texture = ExtResource("1_bed")
+texture_region_size = Vector2i(64, 32)
+0:0/0 = 0
+0:0/0/metadata/brush_name = "河床 掩码0"
+1:0/0 = 0
+1:0/0/metadata/brush_name = "河床 掩码1"
+2:0/0 = 0
+2:0/0/metadata/brush_name = "河床 掩码2"
+3:0/0 = 0
+3:0/0/metadata/brush_name = "河床 掩码3"
+0:1/0 = 0
+0:1/0/metadata/brush_name = "河床 掩码4"
+1:1/0 = 0
+1:1/0/metadata/brush_name = "河床 掩码5"
+2:1/0 = 0
+2:1/0/metadata/brush_name = "河床 掩码6"
+3:1/0 = 0
+3:1/0/metadata/brush_name = "河床 掩码7"
+0:2/0 = 0
+0:2/0/metadata/brush_name = "河床 掩码8"
+1:2/0 = 0
+1:2/0/metadata/brush_name = "河床 掩码9"
+2:2/0 = 0
+2:2/0/metadata/brush_name = "河床 掩码10"
+3:2/0 = 0
+3:2/0/metadata/brush_name = "河床 掩码11"
+0:3/0 = 0
+0:3/0/metadata/brush_name = "河床 掩码12"
+1:3/0 = 0
+1:3/0/metadata/brush_name = "河床 掩码13"
+2:3/0 = 0
+2:3/0/metadata/brush_name = "河床 掩码14"
+3:3/0 = 0
+3:3/0/metadata/brush_name = "河床 掩码15"
+
+[resource]
+tile_shape = 1
+tile_layout = 5
+tile_size = Vector2i(64, 32)
+sources/0 = SubResource("TileSetAtlasSource_bed")
