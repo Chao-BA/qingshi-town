@@ -16,7 +16,7 @@
 
 - `project.godot`：项目名「青石镇 · 等距」，`run/main_scene="res://title_screen.tscn"`；视口 `640×400`、窗口 `1280×800`、`stretch/mode="canvas_items"`、`stretch/aspect="expand"`、`renderer/rendering_method="gl_compatibility"`。
 - 真档位置：`C:/Users/Nitongle/AppData/Roaming/Godot/app_userdata/青石镇 · 等距/save.json`（Godot `user://save.json`）；建卡中间结果写 `user://newchar.json`。
-- 运行时数据：`data/` 下 13 个 JSON 配表（209 件物品、21 门武学、72 项天赋、7 NPC、11 家商店、5 类敌人原型等），另有 3 份 `.bak` 历史备份不参与读取。
+- 运行时数据：`data/` 下 13 个 JSON 配表（209 件物品、21 门武学、72 项天赋、7 NPC、11 家商店、5 类敌人原型等），本地另有 3 份 `.bak` 历史备份不入库、不参与读取。
 - 地图与白名单：`assets/layout_*.json` 12 份布局；`assets/v2_vista_frozen.json` 固化 2302 格贴图区白名单，防用户换瓦片时误删贴图树。
 - `.gitignore`：排除 `.godot/`、`render/`、`assets/raw/`、`*.bak*`、`*_backup*/`、临时日志；README 展示图放 `docs/screenshots/`（入库）。
 

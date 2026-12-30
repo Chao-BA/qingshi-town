@@ -3,6 +3,9 @@
 本文件是根目录可执行规约。进入本仓库修改代码、素材或文档前先读本文件，再按需读对应子目录的 `AGENTS.md`、
 `README.md`、`HANDOFF.md` 与 `docs/skill_guardrails.md`。本文件与代码实际结构同步维护。
 
+各级规约清单：根 `AGENTS.md`；子目录 `scripts/AGENTS.md`、`data/AGENTS.md`、`assets/AGENTS.md`、
+`scenes/AGENTS.md`、`tools/AGENTS.md`。
+
 ## 1. 项目身份与技术栈
 
 - 项目名「青石镇 · 等距」，Godot 4.7.2（GL Compatibility）+ 纯 GDScript，无第三方插件、无外部框架。
@@ -14,10 +17,10 @@
 
 - `main.gd`：世界、数据真源、67 个 CLI 自检入口与切图调度（单场景架构，约 2.9 万行）。
 - `scripts/`：86 个系统脚本，负责数值、数据分派、UI 组件、战斗棋盘与世界实体。见 `scripts/AGENTS.md`。
-- `data/`：13 个 JSON 配表 + 3 份 `.bak`，物品/武学/敌人/NPC/商店/配方/品质/天赋数据。见 `data/AGENTS.md`。
+- `data/`：13 个 JSON 配表（本地另有 3 份 `.bak` 备份不入库），物品/武学/敌人/NPC/商店/配方/品质/天赋数据。见 `data/AGENTS.md`。
 - `assets/`：贴图、图标、立绘、字体、12 份 `layout_*.json` 布局与 `v2_vista_frozen.json`。见 `assets/AGENTS.md`。
 - `scenes/`：编辑器和游戏场景（12 个 `level_editor*.tscn`、props、battle、ui、test）。见 `scenes/AGENTS.md`。
-- `tools/`：离线素材处理与验证工具（140 个 Node.js + 44 个 Python）。见 `tools/AGENTS.md`。
+- `tools/`：离线素材处理与验证工具（138 个 Node.js + 43 个 Python）。见 `tools/AGENTS.md`。
 - `docs/`：设计文档、素材提示词、坑清单、`skill_guardrails.md` 与 `docs/spec/` 规格基线（需求/计划/环境/架构）。
 - `skills/`：本项目自编 skill（`iso-asset-sync`、`cli-selfcheck-guard`），索引见 `skills/README.md`；外部第三方 skill 不放此处。
 - `review/`：分模块工程评审规范与记录模板，索引见 `review/README.md`。

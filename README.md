@@ -84,7 +84,7 @@ main.gd                世界、全部游戏数据与 67 个自检入口（28,69
 scripts/               86 个系统脚本（42,932 行；含 enemy_db / enemy_ai / status_effects /
                        level / derived_stats / actor_profile / item_meta / battle_field /
                        fishing_ui / map_ui / clock_hud / status_hud / item_tip_card 等）
-data/                  13 个 JSON 配表 + 3 份 .bak（209 件物品、21 门武学、72 项天赋、
+data/                  13 个 JSON 配表（本地另有 3 份 .bak 不入库；209 件物品、21 门武学、72 项天赋、
                        7 NPC 与私物包、11 家商店、5 类敌人原型、配方/品质/属性数值）
 scenes/                UI 与 12 套地图编辑器场景（v1/v2/室内/四间茅屋/后山/秘境等）
 assets/                贴图、241 张图标、11 张立绘、字体、12 份 layout_*.json 布局
@@ -94,7 +94,7 @@ docs/                  设计文档、素材提示词、坑清单；spec/ 为需
 skills/                2 份项目自编 skill 与索引（iso-asset-sync / cli-selfcheck-guard）
 review/                分模块工程评审规范、检查项与记录模板（索引见 review/README.md）
 .codebuddy/            CodeBuddy 规则、上下文配置与命令白名单
-tools/                 素材处理与一次性脚本（140 个 Node.js + 44 个 Python 离线工具）
+tools/                 素材处理与一次性脚本（已入库 138 个 Node.js + 43 个 Python 离线工具）
 HANDOFF.md             一页纸交接（最后同步 12-09，部分章节已落后于代码）
 PROJECT_STATE.md       系统级状态与实现细节（最后同步 11-27，以 HANDOFF 与日志为准）
 ```

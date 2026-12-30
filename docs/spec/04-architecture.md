@@ -35,10 +35,10 @@
 - `project.godot`：640×400 视口、1280×800 窗口、`canvas_items`+`expand`、GL Compatibility、主场景 `title_screen.tscn`。
 - `main.gd`：世界、数据真源、67 个 CLI 自检入口与切图调度（单场景架构，28,694 行）。
 - `scripts/`：86 个系统脚本（42,932 行），按数据/战斗/世界/生活/社交/UI 分组；详见 `scripts/AGENTS.md`。
-- `data/`：13 个 JSON 配表 + 3 份 `.bak`；详见 `data/AGENTS.md`。
+- `data/`：13 个 JSON 配表（本地另有 3 份 `.bak` 不入库）；详见 `data/AGENTS.md`。
 - `assets/`：贴图、241 张图标、11 张立绘、字体、12 份 `layout_*.json`、`v2_vista_frozen.json`；详见 `assets/AGENTS.md`。
 - `scenes/`：编辑器、props、battle、ui、test 场景；12 套地图布局对应 12 个 `level_editor*.tscn`（另有 `baozi_positioner.tscn`）；详见 `scenes/AGENTS.md`。
-- `tools/`：离线素材管线（140 个 Node.js + 44 个 Python），两个 handoff 原包只读；详见 `tools/AGENTS.md`。
+- `tools/`：离线素材管线（已入库 138 个 Node.js + 43 个 Python），两个 handoff 原包只读；详见 `tools/AGENTS.md`。
 - `docs/`：设计文档、素材提示词、`skill_guardrails.md` 与 `docs/spec/` 规格基线。
 - `skills/`、`review/`、`.codebuddy/`：自编工作流、分模块评审规范、CodeBuddy 规则与命令白名单。
 - `render/`：运行截图与临时产物（`.gitignore` 排除）；README 展示图入库于 `docs/screenshots/`。
