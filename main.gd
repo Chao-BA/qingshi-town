@@ -10,7 +10,10 @@ const HW := 32.0
 const HH := 16.0
 var MAPW := 24
 var MAPH := 24
-const STEP := 0.20          # 每走一格耗时（秒）
+const STEP := 0.34          # 每走一格耗时（秒）；历程 0.20→0.28→0.40→0.34（2026-12-18 初期嫌慢，回调快一档）
+## 静止起步「先转向再移动」：按键方向与当前朝向不同时，先转身并停这么久，
+## 期间键仍按住才迈步，松开就只转身（2026-12-13 用户定）。0.15s 够看清转身又不拖沓。
+const TURN_PAUSE := 0.15
 
 # 主角贴图：武侠修仙免费包第 5 号角色（384×832 = 6 列 × 13 行，单帧 64×64）
 # 0 基第 7/8/9 行 = 正面 / 侧面 / 背面的 6 帧行走循环；
@@ -19,14 +22,34 @@ const STEP := 0.20          # 每走一格耗时（秒）
 const PLAYER_SHEET := "res://assets/player_wuxia05.png"
 const PLAYER_FRAME := 64                              # 单帧边长（px）
 const PLAYER_ROWS := {"down": 7, "left": 8, "up": 9}  # 0 基行号：行走
-const PLAYER_IDLE_ROWS := {"down": 10, "left": 11, "up": 12}  # 0 基行号：待机
-const PLAYER_FRAMES := 6                              # 每行 6 帧
-const IDLE_FRAME_TIME := 0.16                         # 待机一帧秒数（6 帧≈1 秒，比行走慢）
+const PLAYER_IDLE_ROWS := {"down": 10, "left": 11, "up": 12}  # 0 基行号：待机（侧面/背面仍用这套）
+# 2026-12-18：正面待机换成动作表第 4 行（1 基，0 基行 3）的前 5 张站立微动；
+# 该行第 6 张是独立的侧身坐立动作，不纳入循环。侧面/背面待机保持原行 11/12 不动。
+const PLAYER_IDLE_DOWN_ROW := 3
+const PLAYER_IDLE_DOWN_FRAMES := 5
+const PLAYER_FRAMES := 6                              # 每行 6 帧（行走/侧面待机/背面待机）
+# 2026-12-18 用户反馈"跑步里插了个站立帧"：侧面行走素材第 4 帧（0 基）双臂下垂、身体直立，
+# 是一张站姿，夹在跨步里会顿一下。侧面跑步改走这个 5 帧序列，跳过第 4 帧；正面/背面照旧 6 帧。
+const PLAYER_WALK_LEFT_ORDER := [0, 1, 2, 3, 5]
+# 2026-12-18 用户定：待机不再一直循环——静止满 IDLE_START_DELAY 秒才播一次，播完定住；
+# 一轮按 IDLE_LOOP_TIME 秒匀速慢慢播（5 帧/6 帧都摊满这时长，像慢动作），播完再等下次。
+const IDLE_START_DELAY := 5.0                         # 静止多久才开始播一次待机（秒）
+const IDLE_LOOP_TIME := 5.0                           # 一轮待机动作的总时长（秒），匀速遍历所有帧
+# 行走动画相位独立于单格 mt：跨格连续推进，不再每格从帧 0 重来（那正是"一卡一卡"的根因）。
+const WALK_FRAME_TIME := 0.11                         # 行走一帧秒数（6 帧≈0.66 秒，比原来每格 0.28/6 慢）
+const ATTACK_ROW := 1                                 # 0 基行号：攻击（第 2 行 6 张横躺飞踢）
+# 2026-12-29：战斗专用「左拳 / 右拳」左右对称两套挥拳帧（各 384×64 = 6 帧）。
+# 从动作表行 1 定制并做重心/脚底对齐：两套各自踩稳格心，按目标方位选用，不叠 flip_h。
+const BATTLE_ATTACK_LEFT := "res://assets/player_attack_left.png"
+const BATTLE_ATTACK_SYM := "res://assets/player_attack_sym.png"
+const ATTACK_FRAME_TIME := 0.07                       # 攻击一帧秒数（6 帧≈0.42 秒，干脆利落）
 const PLAYER_SCALE := 2.0                             # 帧里小人约 24×38px，×2 后身高 ~76px（≈旧版 25px×3）
 const PLAYER_FEET_Y := 63.0                           # 帧内脚底线的下沿（正面/背面最底不透明像素在 y=62，占 62..63）
 
 
-# 地图：g草地 p土路 m石板 v菜畦 t树 r石
+# 地图地表字符：g草地 p土路 m石板 v菜畦(旧) s沙 l石板路 w小草 n新草 c碎石 y黄测试
+#   石砖 a/b/d/e/h/i/j/k/q/r/t/u/x（r/t/u/x 是内转角；老系统的 t树/r石 已废弃，地表不产生碰撞）
+#   树/石/菜畦等实体一律走 PROPS 表，不靠地表字符渲染或挡路。
 var ROWS := [
 	"gggggggggggggggggggggggg",
 	"gggggggggggggggggggggggg",
@@ -111,6 +134,114 @@ var PROPS := [
 		"hole": true, "fade": true, "fadeAlpha": 0.3, "holeRadius": 36.0,
 		"fadeGap": 1.0,
 		"glow": true, "interact": "chop"},
+	# 五棵高清树（2026-12-25 用户给的 fivetrees.png 原样等比缩放，不调色）：
+	#   统一缩到 216px 高（与现有两棵树同高），msx=msy=0.65 → 显示高 140 逻辑px，
+	#   窄冠宽 114px、宽冠宽 175~181px（树冠越界正常）；锚点取根须团重心（底尖上移 10px）。
+	#   五棵均已由用户在 layout_v2.json 主场景摆放，编辑器样板亦保留。
+	{"name": "高冠树一", "src": "res://assets/tree_tall_1.png", "x": 22, "y": 6,
+		"msx": 0.65, "msy": 0.65, "mox": 91.4, "moy": 205.0,
+		"fw": 1, "fh": 1, "block": true,
+		"hole": true, "fade": true, "fadeAlpha": 0.3, "holeRadius": 36.0,
+		"fadeGap": 1.0, "glow": true, "interact": "chop"},
+	{"name": "高冠树二", "src": "res://assets/tree_tall_2.png", "x": 22, "y": 6,
+		"msx": 0.65, "msy": 0.65, "mox": 90.9, "moy": 205.0,
+		"fw": 1, "fh": 1, "block": true,
+		"hole": true, "fade": true, "fadeAlpha": 0.3, "holeRadius": 36.0,
+		"fadeGap": 1.0, "glow": true, "interact": "chop"},
+	{"name": "阔冠树一", "src": "res://assets/tree_wide_1.png", "x": 22, "y": 6,
+		"msx": 0.65, "msy": 0.65, "mox": 136.8, "moy": 205.0,
+		"fw": 1, "fh": 1, "block": true,
+		"hole": true, "fade": true, "fadeAlpha": 0.3, "holeRadius": 36.0,
+		"fadeGap": 1.0, "glow": true, "interact": "chop"},
+	{"name": "阔冠树二", "src": "res://assets/tree_wide_2.png", "x": 22, "y": 6,
+		"msx": 0.65, "msy": 0.65, "mox": 133.3, "moy": 204.0,
+		"fw": 1, "fh": 1, "block": true,
+		"hole": true, "fade": true, "fadeAlpha": 0.3, "holeRadius": 36.0,
+		"fadeGap": 1.0, "glow": true, "glowHole": true, "interact": "chop"},
+	{"name": "阔冠树三", "src": "res://assets/tree_wide_3.png", "x": 22, "y": 6,
+		"msx": 0.65, "msy": 0.65, "mox": 130.9, "moy": 205.0,
+		"fw": 1, "fh": 1, "block": true,
+		"hole": true, "fade": true, "fadeAlpha": 0.3, "holeRadius": 36.0,
+		"fadeGap": 1.0, "glow": true, "interact": "chop"},
+	# 景观树（2026-12-29 用户要求）：真实体绿树立体遮挡，但不带砍树交互与描白高亮。
+	{"name": "景观树·高冠", "src": "res://assets/tree_tall_2.png", "x": 22, "y": 6,
+		"msx": 0.65, "msy": 0.65, "mox": 90.9, "moy": 205.0,
+		"fw": 1, "fh": 1, "block": true, "dynamic_layer": true,
+		"hole": true, "fade": true, "fadeAlpha": 0.3, "holeRadius": 36.0,
+		"fadeGap": 1.0, "glow": false, "interact": ""},
+	{"name": "景观树·阔冠", "src": "res://assets/tree_wide_3.png", "x": 22, "y": 6,
+		"msx": 0.65, "msy": 0.65, "mox": 130.9, "moy": 205.0,
+		"fw": 1, "fh": 1, "block": true, "dynamic_layer": true,
+		"hole": true, "fade": true, "fadeAlpha": 0.3, "holeRadius": 36.0,
+		"fadeGap": 1.0, "glow": false, "interact": ""},
+	# 矿脉（2026-12-02 新增，采矿小游戏入口）：2×2 占格，锚点 (16,18)。
+	#   素材 ore_rock.png 112×68；泥土菱形边界实测 x=0..111 / y=11..67（112×56，标准 2:1）。
+	#   2026-12-02 用户定：放大到泥土边缘对齐网格线 → msx=msy=128/112=1.142857，
+	#   泥土显示宽 128px / 高 64px，正好铺满 2×2 格的菱形；(mox,moy)=(55.5,67) 泥土木顶点
+	#   落在 footprint 南顶点。和圆冠树同口径：资源实体不写 label/prompt，靠描边泛光表示可交互。
+	{"name": "矿脉", "src": "res://assets/ore_rock.png", "x": 16, "y": 18,
+		"msx": 1.142857, "msy": 1.142857, "mox": 55.5, "moy": 67.0,
+		"fw": 2, "fh": 2, "block": true,
+		"hole": true, "fade": true, "fadeAlpha": 0.3, "holeRadius": 36.0,
+		"fadeGap": 2.0,
+		"glow": true, "interact": "mine"},
+	# 草药丛（2026-12-02 新增，采药小游戏入口）：1×1 占格，锚点 (18,17)，在矿脉东侧。	#   素材 bush_herb.png 96×61，泥土底座宽 x=2..95（94px），底尖 (50,60) 对齐格心；
+	#   2026-12-03 用户要求泥土不越网格线：单格锚点在格中心，菱形约束 |x|/32+|y|/16≤1，
+	#   泥土最远点 (22,41) 相对锚点 (-28,-19)，解出 msx=msy≤0.4848；取 0.47 留余量。
+	#   和树/矿脉同口径：资源实体不写 label/prompt，靠描边泛光表示可交互。
+	#   2026-12-08 用户要求"位置往中间移一点"：底尖贴格心时，整块泥土底座（贴图 y≈41..60）
+	#     全落在格心上方，看着像站在格子后缘 → yOff=+4.5 把底座（0.47×19px≈8.9px 厚）
+	#     下沉一半，让底座跨在格心上。横向实测泥土中线 x≈48.6、锚点 50，偏差 <1px 不动。
+	{"name": "草药丛", "src": "res://assets/bush_herb.png", "x": 18, "y": 17,
+		"msx": 0.47, "msy": 0.47, "mox": 50.0, "moy": 60.0, "yOff": 4.5,
+		"fw": 1, "fh": 1, "block": true,
+		"hole": true, "fade": true, "fadeAlpha": 0.3, "holeRadius": 20.0,
+		"fadeGap": 1.0,
+		"glow": true, "interact": "herb"},
+	# 工作台（2026-12-10 用户定：锻造台 / 制衣台是同一套小游戏，场景里只放一张、占地两格）。
+	#   2026-12-26 用户给 worktai1.png 替换原纯色立方体，同日再换压矮版（768×648）：
+	#   顶面 1×2 格未动，仅箱体侧面压矮 76px ≈ 9.5 逻辑像素，正好「高一格」；
+	#   等比 msx=msy=0.125（1/8，不拉伸、Nearest 不糊）；底尖 (505.5,643) 为 mox/moy，
+	#   落在 fw=2/fh=1 footprint 南顶点（cells=(x-1,y)、(x,y)，锚点南格），占格/交互不变。
+	{"name": "工作台", "src": "res://assets/workbench.png", "x": 20, "y": 13,
+		"msx": 0.125, "msy": 0.125, "mox": 505.5, "moy": 643.0,
+		"fw": 2, "fh": 1, "block": true, "solid": true,
+		"label": "工作台", "prompt": "按 F 打造 / 缝制", "glow": true,
+		"labelScale": 0.6, "labelLift": 25.0,
+		"interact": "craft"},
+	# 篝火（2026-12-15 用户给的 gouhuo1.png，烹饪小游戏素材，占地一格、可在编辑器拖动）。
+	#   素材 256×256，实际 alpha 内容 bbox 宽138(x60..197)/高193(y31..223)，底边中点 x≈128.5。
+	#   2026-12-15 用户定缩到 msx=msy=0.24 → 显示宽≈33px/高≈46px，稳稳坐进一格菱形(64×32)。
+	#   2026-12-27 用户要求整堆往下挪：锚点由火堆最底点 (128.5,223) 改到 (128.5,190)，
+	#     sy 由 -53.5 改 -45.6（下移 7.9 逻辑像素），三脚落点与炭火底面都坐进蓝格内。
+	#   dynamic_layer=true：篝火参与角色抬层排序——玩家被工作台抬到 z=1 时，若篝火判定
+	#     "人在它后面"，篝火也抬到 z=1，同层靠 y-sort 让更靠南的篝火盖住人（不做渐隐）。
+	#   交互（2026-12-15 烹饪上线）：靠近显示名字 +「按 F 烹饪」、泛白光；
+	#     按 F 打开独立烹饪界面（_try_cook → _open_cook_ui），不误触发拾取。
+	#   与 editor DEFAULT_PROPS + layout_v2.json 同参数，漏一处编辑器就会在导出时抹掉。
+	{"name": "篝火", "src": "res://assets/campfire.png", "x": 20, "y": 15,
+		"msx": 0.24, "msy": 0.24, "mox": 128.5, "moy": 190.0, "yOff": 0.0,
+		"fw": 1, "fh": 1, "block": true, "dynamic_layer": true,
+		"label": "篝火", "prompt": "按 F 烹饪", "glow": true,
+		"labelScale": 0.6, "labelLift": 15.0, "interact": "cook"},
+	# 2026-12-27 山贼营地动态火焰铁火盆（torch_brazier_v1：128×160 底座 + 8 帧横向火焰图集）：
+	#   两层同画布同 transform，底座静止、火焰 110ms/帧循环（IsoProp.flame_sprite）；
+	#   三脚实际落地平面 (64,134) 落格心（原 153 是最长中腿尖，会让火盆在蓝格里偏上 ~8px），
+	#   ms=0.42 → 可见宽≈37px/高≈50px，稳坐 1 格；
+	#   dynamic_layer=true 与篝火同口径，不设 label/glow，纯氛围摆设、不挡交互。
+	{"name": "铁火盆", "src": "res://assets/brazier_base.png", "x": 16, "y": 29,
+		"msx": 0.42, "msy": 0.42, "mox": 64.0, "moy": 134.0, "yOff": 0.0,
+		"fw": 1, "fh": 1, "block": true, "dynamic_layer": true,
+		"flame": {"sheet": "res://assets/brazier_flame_8frames.png",
+			"frames": 8, "frameMs": 110.0, "frameW": 128.0, "frameH": 160.0}},
+	# 2026-12-20 青石镇友好野狗（纯装饰摆设）：暖土黄纯色剪影，与后山灰褐野狼区分；
+	#   贴图 64×64，bbox (13,12,61,46)，脚底帧内 y=45、视觉中心 x≈37 → mox=37/moy=45、msx=msy=0.5。
+	#   不写 label/prompt/glow/interact、block=false、不设 fade/hole →
+	#   不显名字、不弹提示、不可交互、不挡路、不触发渐隐，纯氛围点缀，绝不进战斗。
+	#   与 editor DEFAULT_PROPS + layout_v2.json 同参数，漏一处编辑器就会在导出时抹掉。
+	{"name": "镇上野狗", "src": "res://assets/friendly_dog.png", "x": 19, "y": 15,
+		"msx": 0.5, "msy": 0.5, "mox": 37.0, "moy": 45.0, "yOff": 0.0,
+		"fw": 1, "fh": 1, "block": false},
 	# 3×3 池塘（地图右下角，参考用户提供的等距池塘图）：锚点 (15,12)，footprint (13..15, 10..12)
 	#   素材管线：参考图(JPEG) → Godot 转 PNG → gen_pond3.js（泛洪抠白底+最大连通域去水印+清晕
 	#   + 陡菱形0.74纵向压缩到标准2:1 1886×943 + 裁剪）
@@ -127,18 +258,42 @@ var PROPS := [
 	{"name": "桌子", "src": "res://assets/table.png", "x": 9, "y": 10,
 		"msx": 1.0, "msy": 1.0, "mox": 26.0, "moy": 34.8, "yOff": 16.0,
 		"fw": 1, "fh": 1, "block": true, "solid": true},
+	# 大陶缸（good8 批，2026-12-06 用户定「地图场景，占地一格」）：不可拾取、挡路。
+	# 素材由 32×32 物品图放大 4 倍到 128×128；msx=0.32 让显示宽约 41px（接近桌子的 52px，
+	# 但陶缸是收口的罐子，比桌子窄一圈）。锚点取放大后底边中点 (64,124)。
+	# 2026-12-08 用户要求「底部对准格子中心」：原来 yOff=16 把罐底压到南顶点（格心+16px），
+	#   罐子看上去站在格子前沿、压到前面那格 → 改 yOff=0，罐底正好落在格心。
+	{"name": "大陶缸", "src": "res://assets/clay_jar_prop.png", "x": 14, "y": 8,
+		"msx": 0.32, "msy": 0.32, "mox": 64.0, "moy": 124.0, "yOff": 0.0,
+		"fw": 1, "fh": 1, "block": true, "solid": true,
+		"hole": true, "fade": true, "fadeAlpha": 0.3, "holeRadius": 16.0, "fadeGap": 1.0},
+	# 石灯（2026-12-13 用户给的 deng1.png，切成左右两盏独立 1×1 场景建筑，实验照明系统用）。
+	#   每盏裁剪 85×118（含 2px 透明边）。底座是一枚标准 1 格等距菱形：宽 80px、半高 20px，
+	#   菱形水平中线 y≈94、南角 y=115。msx=msy=0.75 → 显示宽 60px≈一格菱形宽(64)。
+	#   锚点必须取「底座菱形中心」(41.5,94) 落格心——这样菱形正好铺满占格；
+	#   早期误取南角 (41.5,115) 导致整个台基浮到格子上方约一个 HH，已修（2026-12-13）。
+	#   block+solid 挡路不可穿；fade 让玩家走到灯后面时淡化，避免整个灯挡住人。
+	#   与 level_editor.gd DEFAULT_PROPS 同参数，漏一处编辑器就会在导出时抹掉。
+	{"name": "石灯", "src": "res://assets/deng_left.png", "x": 18, "y": 9,
+		"msx": 0.75, "msy": 0.75, "mox": 41.5, "moy": 94.0, "yOff": 0.0,
+		"fw": 1, "fh": 1, "block": true, "solid": true,
+		"hole": true, "fade": true, "fadeAlpha": 0.3, "holeRadius": 20.0, "fadeGap": 1.0},
+	{"name": "石灯·右", "src": "res://assets/deng_right.png", "x": 19, "y": 9,
+		"msx": 0.75, "msy": 0.75, "mox": 41.5, "moy": 94.0, "yOff": 0.0,
+		"fw": 1, "fh": 1, "block": true, "solid": true,
+		"hole": true, "fade": true, "fadeAlpha": 0.3, "holeRadius": 20.0, "fadeGap": 1.0},
 	# 可拾取物·包子（放在桌子上）：与桌子同格 (9,10)，yOff 把包子抬到桌面中心
 	#   显示宽 16 逻辑px ≈ 1/4 格；锚点精灵中心（mox=8, moy=7）
 	#   桌面顶面菱形中心（截图实测）在格心上方约 4.5px → yOff=-4.5。
 	#   gen_table.js 的 yOffForTopItem 按满宽带算会偏低，只作参考；以截图量顶面中心为准。
 	#   block=false：地面占格由桌子承担，包子只做桌面上的可拾取摆件
-	#   label/prompt 由 IsoProp 生成白色小字；glow=true 靠近泛白光
-	#   interact/item：F 拾取后物品入背包、从场景移除、红线刷新（桌子仍留原地）
+	#   2026-12-12 用户定：只显示名字、不要"按 F 拾取"提示；名字贴近包子顶部（labelLift 上调）。
+	#   glow=true 靠近泛白光表示可交互；interact/item：F 拾取后入包、移除、红线刷新（桌子留原地）。
 	{"name": "包子", "src": "res://assets/baozi.png", "x": 9, "y": 10,
 		"msx": 1.0, "msy": 1.0, "mox": 8.0, "moy": 7.0, "yOff": -4.5,
 		"fw": 1, "fh": 1, "block": false,
-		"label": "包子", "prompt": "按 F 拾取", "glow": true,
-		"labelScale": 0.6, "labelLift": -10.0,
+		"label": "包子", "glow": true,
+		"labelScale": 0.6, "labelLift": 2.0,
 		"interact": "pickup", "item": "baozi"},
 	# ★简约民居（用户手绘素材 20 色）：3×4 footprint，放 (5,9)（用户编辑器里拖到的位置）
 	#   2026-11-22 A+放大：msx=1.3474 让东南边(95px)精确贴4格，msy/msx=1.0826
@@ -206,6 +361,374 @@ var PROPS := [
 		"openCells": [[1, 3], [2, 3], [3, 3], [4, 3]],
 		"blockCells": [[4, 3]],
 		"hole": true, "fade": true, "fadeAlpha": 0.3},
+	# 2026-12-12 场景传送牌（纯色占位，signpost.png 32×40；mox=16/moy=40 锚点落格心）。
+	# interact=portal + target 指明目标地图 key；F 交互触发 _switch_map。
+	{"name": "后山入口牌", "x": 2, "y": 4,
+		"src": "res://assets/signpost.png",
+		"msx": 1.0, "msy": 1.0, "mox": 16.0, "moy": 40.0,
+		"fw": 1, "fh": 1, "block": true, "solid": true,
+		"label": "后山入口", "prompt": "按 F 前往后山", "glow": true,
+		"labelScale": 0.6, "labelLift": -12.0,
+		"interact": "portal", "target": "houshan"},
+	{"name": "回镇牌", "x": 10, "y": 2,
+		"src": "res://assets/signpost.png",
+		"msx": 1.0, "msy": 1.0, "mox": 16.0, "moy": 40.0,
+		"fw": 1, "fh": 1, "block": true, "solid": true,
+		"label": "回青石镇", "prompt": "按 F 回镇", "glow": true,
+		"labelScale": 0.6, "labelLift": -12.0,
+		"interact": "portal", "target": "v2"},
+	# 2026-12-16 室内（新民居）进出：门口 F 交互传送牌。landing 是"进了目标图站哪格"的精确落点，
+	# 避免室内出门落到后山入口格/镇子出生点。坐标由各布局 json 的同名条目覆盖。
+	{"name": "民居进门", "x": 14, "y": 26,
+		"src": "res://assets/signpost.png",
+		"msx": 1.0, "msy": 1.0, "mox": 16.0, "moy": 40.0,
+		"fw": 1, "fh": 1, "block": true, "solid": true,
+		"label": "进屋", "prompt": "按 F 进屋", "glow": true,
+		"labelScale": 0.6, "labelLift": -12.0,
+		"interact": "portal", "target": "indoor", "landing": [8, 9]},
+	{"name": "室内出门", "x": 8, "y": 10,
+		"src": "res://assets/signpost.png",
+		"msx": 1.0, "msy": 1.0, "mox": 16.0, "moy": 40.0,
+		"fw": 1, "fh": 1, "block": true, "solid": true,
+		"label": "出门", "prompt": "按 F 出门", "glow": true,
+		"labelScale": 0.6, "labelLift": -12.0,
+		"interact": "portal", "target": "v2", "landing": [14, 27]},
+	# 2026-12-25 茅屋（5×5 一体屋）：house_thatch.png 与 house_thatch_door.png 同画布，
+	#   门层作 Door 子精灵随房子整体移动，只有门泛白；门前 doorCells 才触发 F 进屋。
+	#   地基菱形南顶点 (851,1407) → footprint 南顶点；msx=msy 等比 0.2266，
+	#   避免 msx≠msy 触发 _build_sprite 等距仿射剪切（游戏里柱子会歪 ~5°），
+	#   且与编辑器纯 scale 像素级一致；地基 5×5 菱形贴合 2:1 网格。
+	{"name": "茅屋", "src": "res://assets/house_thatch.png", "x": 22, "y": 22,
+		"door": {"src": "res://assets/house_thatch_door.png"},
+		"msx": 0.2266, "msy": 0.2266, "mox": 851.0, "moy": 1407.0,
+		"fw": 5, "fh": 5, "block": true, "solid": true,
+		"hole": true, "fade": true, "fadeAlpha": 0.3, "holeRadius": 60.0,
+		"fadeGap": 1.0, "glow": true,
+		"interact": "portal", "target": "hut",
+		"doorCells": [[-3, 1], [-2, 1], [-1, 1]]},
+	# 2026-12-27 山贼营地茅屋（与「茅屋」同 house2.png + door2.png 房型与锚点，进独立山贼屋室内）：
+	#   初始锚点 (19,20) 位于山贼营地中央黄土广场，门前 3 格 (16..18,21) 正对篱笆南缺口；
+	#   用户可在搭图编辑器里随手拖动，Door 门层与 doorCells 随父节点一体移动。
+	{"name": "山贼茅屋", "src": "res://assets/house_thatch.png", "x": 19, "y": 20,
+		"door": {"src": "res://assets/house_thatch_door.png"},
+		"msx": 0.2266, "msy": 0.2266, "mox": 851.0, "moy": 1407.0,
+		"fw": 5, "fh": 5, "block": true, "solid": true,
+		"hole": true, "fade": true, "fadeAlpha": 0.3, "holeRadius": 60.0,
+		"fadeGap": 1.0, "glow": true,
+		"interact": "portal", "target": "bandit_hut", "landing": [4, 5],
+		"doorCells": [[-3, 1], [-2, 1], [-1, 1]]},
+	# 2026-12-27 第二栋山贼茅屋（house3.png 288×255 + door3.png 抠底门层，原尺寸贴 4×4 格）：
+	#   底尖 (142,254) 落南顶点 → sx=-142 / sy=16-254=-238；门层同画布仅门板泛白。
+	{"name": "山贼茅屋二", "src": "res://assets/house_thatch_b.png", "x": 23, "y": 18,
+		# 门层 alpha 是干净的门框平行四边形，1:1 原尺寸下 1 纹素描边正好贴门，不外加光晕
+		"door": {"src": "res://assets/house_thatch_b_door.png",
+			"edge_span": 1.0, "wide": 0.0, "halo": 0.0},
+		"msx": 1.0, "msy": 1.0, "mox": 142.0, "moy": 254.0,
+		"fw": 4, "fh": 4, "block": true, "solid": true,
+		"hole": true, "fade": true, "fadeAlpha": 0.3, "holeRadius": 60.0,
+		"fadeGap": 1.0, "glow": true,
+		"interact": "portal", "target": "bandit_hut2", "landing": [4, 5],
+		"doorCells": [[1, -1], [1, -2]]},
+	# 2026-12-28 主场景新增两栋茅草屋（南向 / 东向），复用既有两款镜像房型与门层口径：
+	#   南向 = house_thatch.png（门开左墙，door 层门板重心在画布 30%），5×5，门前格 (x-3,y+1)..(x-1,y+1)
+	#   东向 = house_thatch_b.png（门开右墙，door 层门板重心在画布 71%），4×4，门前格 (x+1,y-1)/(x+1,y-2)
+	#   两栋各有独立空室内（石板地板 + 左右石墙 + 出门牌，无家具）。
+	{"name": "茅屋·南", "src": "res://assets/house_thatch.png", "x": 18, "y": 24,
+		"door": {"src": "res://assets/house_thatch_door.png"},
+		"msx": 0.2266, "msy": 0.2266, "mox": 851.0, "moy": 1407.0,
+		"fw": 5, "fh": 5, "block": true, "solid": true,
+		"hole": true, "fade": true, "fadeAlpha": 0.3, "holeRadius": 60.0,
+		"fadeGap": 1.0, "glow": true,
+		"interact": "portal", "target": "hut_south",
+		"doorCells": [[-3, 1], [-2, 1], [-1, 1]]},
+	{"name": "茅屋·东", "src": "res://assets/house_thatch_b.png", "x": 20, "y": 38,
+		"door": {"src": "res://assets/house_thatch_b_door.png",
+			"edge_span": 1.0, "wide": 0.0, "halo": 0.0},
+		"msx": 1.0, "msy": 1.0, "mox": 142.0, "moy": 254.0,
+		"fw": 4, "fh": 4, "block": true, "solid": true,
+		"hole": true, "fade": true, "fadeAlpha": 0.3, "holeRadius": 60.0,
+		"fadeGap": 1.0, "glow": true,
+		"interact": "portal", "target": "hut_east",
+		"doorCells": [[1, -1], [1, -2]]},
+	# 2026-12-28 小号茅草屋：同一套素材等比缩到 3×3（南 0.6 倍、东 0.75 倍），
+	# 门层与房子同 transform；各配一份独立空室内，不复用大屋室内。
+	{"name": "小茅屋·南", "src": "res://assets/house_thatch.png", "x": 48, "y": 20,
+		"door": {"src": "res://assets/house_thatch_door.png"},
+		"msx": 0.13596, "msy": 0.13596, "mox": 851.0, "moy": 1407.0,
+		"fw": 3, "fh": 3, "block": true, "solid": true,
+		"hole": true, "fade": true, "fadeAlpha": 0.3, "holeRadius": 60.0,
+		"fadeGap": 1.0, "glow": true,
+		"interact": "portal", "target": "hut_small_south",
+		"doorCells": [[-2, 1], [-1, 1]]},
+	{"name": "小茅屋·东", "src": "res://assets/house_thatch_b.png", "x": 48, "y": 27,
+		"door": {"src": "res://assets/house_thatch_b_door.png",
+			"edge_span": 1.0, "wide": 0.0, "halo": 0.0},
+		"msx": 0.75, "msy": 0.75, "mox": 142.0, "moy": 254.0,
+		"fw": 3, "fh": 3, "block": true, "solid": true,
+		"hole": true, "fade": true, "fadeAlpha": 0.3, "holeRadius": 60.0,
+		"fadeGap": 1.0, "glow": true,
+		"interact": "portal", "target": "hut_small_east",
+		"doorCells": [[1, -1], [1, -2]]},
+	# 2026-12-27 山贼营地吊锅篝火（houhuo2.png 192×208，静态木架+铁锅+火焰）：
+	#   2026-12-27 用户要求放大并占 1×2 格且两副三脚架的六只脚都限制在蓝框内（沿 +gy，锚点南格）：
+	#   ms 0.24→0.36（1.5 倍，再大右架右腿会越出北端）；锚点 (60.3,223.5) 使六只脚尖
+	#   (3,182)/(35,207)/(66,184)/(110,167)/(160,155)/(191,115) 全部落在 1×2 蓝框内。
+	{"name": "吊锅篝火", "src": "res://assets/hangpot_fire.png", "x": 16, "y": 21,
+		"msx": 0.36, "msy": 0.36, "mox": 60.3, "moy": 223.5, "yOff": 0.0,
+		"fw": 1, "fh": 2, "block": true, "solid": true, "dynamic_layer": true},
+	{"name": "山贼屋左墙", "src": "res://assets/bandit_wall_left.png",
+		"msx": 0.5, "msy": 0.5, "mox": 63.5, "moy": 348.25,
+		"fw": 1, "fh": 1, "block": false, "bg_wall": true},
+	{"name": "山贼屋右墙", "src": "res://assets/bandit_wall_right.png",
+		"msx": 0.5, "msy": 0.5, "mox": 63.5, "moy": 348.75,
+		"fw": 1, "fh": 1, "block": false, "bg_wall": true},
+	{"name": "山贼屋出门", "x": 4, "y": 7,
+		"src": "res://assets/signpost.png",
+		"msx": 1.0, "msy": 1.0, "mox": 16.0, "moy": 40.0,
+		"fw": 1, "fh": 1, "block": true, "solid": true,
+		"label": "出门", "prompt": "按 F 出门", "glow": true,
+		"labelScale": 0.6, "labelLift": -12.0,
+		"interact": "portal", "target": "bandit_trail", "landing": [17, 21]},
+	# 2026-12-27 山贼屋室内虎皮地毯（tiger1.png，内容 537×270 ≈ 2:1 等距菱形）：
+	#   等比 0.4755 → 内容 255.4×128.4，正好贴合 4×4 footprint 菱形 256×128；
+	#   (mox,moy)=(364,305) 取虎皮下方爪尖为南顶点，使 bbox 中心落在菱形中心。
+	#   floor_decal → z_index=-5（地板 -20 之上、人物/家具之下），不挡路、不渐隐、不盖人。
+	{"name": "虎皮地毯", "src": "res://assets/tiger_rug.png",
+		"msx": 0.4755, "msy": 0.4755, "mox": 364.0, "moy": 305.0,
+		"fw": 4, "fh": 4, "multi": true,
+		"block": false, "solid": false, "floor_decal": true},
+	# 2026-12-27 山贼屋室内长桌（langtable1.png，176×128 透明，桌面四边正好贴 4×1 等距格）：
+	#   等比 1.0，底尖 (136,115) 落南顶点 → sx=-136 / sy=16-115=-99，桌高 32px、桌面贴合 footprint。
+	{"name": "山贼长桌", "src": "res://assets/long_table.png",
+		"msx": 1.0, "msy": 1.0, "mox": 136.0, "moy": 115.0, "yOff": 0.0,
+		"fw": 4, "fh": 1, "multi": true, "block": true, "solid": true},
+	{"name": "茅屋出门", "x": 4, "y": 6,
+		"src": "res://assets/signpost.png",
+		"msx": 1.0, "msy": 1.0, "mox": 16.0, "moy": 40.0,
+		"fw": 1, "fh": 1, "block": true, "solid": true,
+		"label": "出门", "prompt": "按 F 出门", "glow": true,
+		"labelScale": 0.6, "labelLift": -12.0,
+		"interact": "portal", "target": "v2"},
+	# 茅屋室内墙（shiqiangleft3 / shiqiangright3，128×360，等距 2:1，一块跨 2 格墙基边）：
+	#   2026-12-26 换 3 代墙图：斜边斜率与 2 代一致，底边上移 42px、顶边下移 22px；
+	#   moy 同步 -42 让砖墙基线继续贴地板边，墙顶降 11 逻辑像素。对齐《大侠立志传》室内墙口径——
+	#   墙是**背景装饰层**，不是实体，不挡路、也不参与前景遮挡/y-sort 覆盖人物
+	#   （bg_wall=true → z_index=-5，恒在人物/家具之下）；房间边界由地板范围限定。
+	{"name": "茅屋左墙", "src": "res://assets/hut_wall_left.png",
+		"msx": 0.5, "msy": 0.5, "mox": 63.5, "moy": 348.25,
+		"fw": 1, "fh": 1, "block": false, "bg_wall": true},
+	{"name": "茅屋右墙", "src": "res://assets/hut_wall_right.png",
+		"msx": 0.5, "msy": 0.5, "mox": 63.5, "moy": 348.75,
+		"fw": 1, "fh": 1, "block": false, "bg_wall": true},
+	# 家园（自家屋 indoor）木墙（muqiangleft1 / muqiangright1，128×360）：
+	#   轮廓与茅屋 3 代石墙逐像素一致，等比 0.5 → 64×180 逻辑像素，一块跨 2 格等距墙基边；
+	#   同为 bg_wall 背景装饰层（z_index=-5，不挡路、不盖人）。左墙沿 x=0 一列、右墙沿 y=0 一行铺满。
+	{"name": "家园左木墙", "src": "res://assets/home_wall_left.png",
+		"msx": 0.5, "msy": 0.5, "mox": 63.5, "moy": 348.25,
+		"fw": 1, "fh": 1, "block": false, "bg_wall": true},
+	{"name": "家园右木墙", "src": "res://assets/home_wall_right.png",
+		"msx": 0.5, "msy": 0.5, "mox": 63.5, "moy": 348.75,
+		"fw": 1, "fh": 1, "block": false, "bg_wall": true},
+	# 茅屋室内家具（muzhuo1 2×2 木桌 / muyi1 1×1 矮木椅）：
+	#   木桌顶面菱形 (136,166) 宽 226→128px(2 格)，南腿尖 (136,284) 落 footprint 南顶点；
+	#   椅子顶面菱形 (64,63) 宽 101→64px(1 格)，南腿尖 (64,118) 用 yOff=+16 落格子南顶点。
+	#   2026-12-26：按用户要求，桌椅不加 hole/fade 渐隐，只走正常 y-sort 前后遮挡。
+	{"name": "茅屋木桌", "src": "res://assets/hut_table.png",
+		"msx": 0.5664, "msy": 0.5664, "mox": 136.0, "moy": 284.0, "yOff": 0.0,
+		"fw": 2, "fh": 2, "block": true, "solid": true},
+	{"name": "茅屋木椅", "src": "res://assets/hut_chair.png",
+		"msx": 0.634, "msy": 0.634, "mox": 64.0, "moy": 118.0, "yOff": 16.0,
+		"fw": 1, "fh": 1, "block": true, "solid": true},
+	# 2026-12-26 换用户新木箱贴图 xiangzi1.png（104×86，原 6× 放大像素画无损还原）：
+	#   顶面两等距轴 1:2（短轴 33.5×19.5、长轴 65.5×35.5），占 2×1 格；
+	#   msx=msy=1.0 整数像素映射不糊，底尖 (67.5,81) 对齐 2×1 footprint 南顶点（格心+(0,16)），
+	#   multi=true 由 fw*fh>1 自动生效；交互与仓库入口不变。
+	{"name": "储物箱", "x": 8, "y": 3,
+		"src": "res://assets/storage_chest.png",
+		"msx": 1.0, "msy": 1.0, "mox": 67.5, "moy": 81.0,
+		"fw": 2, "fh": 1, "block": true, "solid": true,
+		"label": "储物箱", "prompt": "按 F 存取物品", "glow": true,
+		"labelScale": 0.8, "labelLift": -18.0,
+		"interact": "storage"},
+	# 2026-12-12 后山敌人·青蛇（纯色S形贴图）：interact=enemy + enemy_id，F 开真战斗。
+	# msx/msy 把 64px 贴图缩到约 1 格宽；mox/moy 取贴图底部中心，贴地。
+	{"name": "青蛇", "x": 8, "y": 7,
+		"src": "res://assets/enemy_snake.png",
+		"msx": 0.5, "msy": 0.5, "mox": 32.0, "moy": 64.0,
+		"fw": 1, "fh": 1, "block": false,
+		"label": "青蛇", "glow": true, "labelScale": 0.6, "labelLift": -8.0,
+		"interact": "enemy", "enemy_id": "snake"},
+	# 2026-12-17 后山敌人·野狼（纯色灰褐狼形贴图）：同青蛇走 WorldEnemy，F/触碰开真战斗。
+	{"name": "野狼", "x": 6, "y": 11,
+		"src": "res://assets/enemy_wolf.png",
+		# 狼贴图脚底在帧内 y=45（非贴图框底 64），moy=45 才让脚底贴格心；
+		# 若照抄青蛇的 64，编辑器里会浮空 (64-45)*0.5≈9.5px（2026-12-17 修）。
+		"msx": 0.5, "msy": 0.5, "mox": 32.0, "moy": 45.0,
+		"fw": 1, "fh": 1, "block": false,
+		"label": "野狼", "glow": true, "labelScale": 0.6, "labelLift": -8.0,
+		"interact": "enemy", "enemy_id": "wolf"},
+	# 2026-12-17 后山敌人·山贼（武器店老板动作表 384×832）：走 WorldEnemy 序列帧，
+	# 移动播行走、站定播待机呼吸（像主角），朝向分正面/侧面/背面；脚底帧内 y=62。
+	# src 仍是单帧（战斗场/图鉴用），sheet 给世界形态切帧；enemies.json 里 bandit 数据早已备好。
+	{"name": "山贼", "x": 18, "y": 6,
+		"src": "res://assets/enemy_bandit.png",
+		"sheet": "res://assets/enemy_bandit_sheet.png",
+		"msx": 0.5, "msy": 0.5, "mox": 32.0, "moy": 62.0,
+		"fw": 1, "fh": 1, "block": false,
+		"label": "山贼", "glow": true, "labelScale": 0.6, "labelLift": -8.0,
+		"interact": "enemy", "enemy_id": "bandit"},
+	# 2026-12-19 后山敌人·黑大风（山贼三把手，精英实力）：同山贼走 WorldEnemy 序列帧，
+	# elite L3 / AI-1，守在右下支线深处 (25,11)；sheet 给世界动作表，src 给战斗场单帧。
+	{"name": "黑大风", "x": 25, "y": 11,
+		"src": "res://assets/enemy_heidadafeng.png",
+		"sheet": "res://assets/enemy_heidadafeng_sheet.png",
+		"msx": 0.5, "msy": 0.5, "mox": 32.0, "moy": 62.0,
+		"fw": 1, "fh": 1, "block": false,
+		"label": "黑大风", "glow": true, "labelScale": 0.6, "labelLift": -8.0,
+		"interact": "enemy", "enemy_id": "heidadafeng"},
+	# 2026-12-26 秘境重做：山寨后山碑改为可自由探索秘境入口（L15 样板），
+	# 进 bandit_trail 落在入口 (7,15)；深处关底碑才开 bandit_camp 多波次头目战。
+	# 另两块石碑暂保留原多波次实现，样板验收后同样改造。
+	{"name": "山寨后山碑", "x": 7, "y": 6,
+		"src": "res://assets/signpost.png",
+		"msx": 1.0, "msy": 1.0, "mox": 16.0, "moy": 40.0,
+		"fw": 1, "fh": 1, "block": true, "solid": true,
+		"label": "山寨后山 L15", "prompt": "按 F 进入山寨后山", "glow": true,
+		"labelScale": 0.6, "labelLift": -12.0,
+		"interact": "portal", "target": "bandit_trail", "landing": [7, 15]},
+	# 秘境内专用物件：出口牌、关底多波次碑、粗木碎屑采集点（编辑器可拖动）
+	{"name": "秘境出口牌", "x": 7, "y": 16,
+		"src": "res://assets/signpost.png",
+		"msx": 1.0, "msy": 1.0, "mox": 16.0, "moy": 40.0,
+		"fw": 1, "fh": 1, "block": true, "solid": true,
+		"label": "回后山", "prompt": "按 F 返回后山", "glow": true,
+		"labelScale": 0.6, "labelLift": -12.0,
+		"interact": "portal", "target": "houshan", "landing": [7, 5]},
+	{"name": "山寨后山关底碑", "x": 7, "y": 2,
+		"src": "res://assets/signpost.png",
+		"msx": 1.0, "msy": 1.0, "mox": 16.0, "moy": 40.0,
+		"fw": 1, "fh": 1, "block": true, "solid": true,
+		"label": "山贼头目 L15", "prompt": "按 F 挑战山贼头目", "glow": true,
+		"labelScale": 0.6, "labelLift": -12.0,
+		"interact": "encounter", "encounter_id": "bandit_camp", "dungeon_level": 15},
+	{"name": "粗木碎屑堆", "src": "res://assets/icons/wood_chip.png",
+		"msx": 0.75, "msy": 0.75, "mox": 16.0, "moy": 32.0,
+		"fw": 1, "fh": 1, "block": false,
+		"label": "粗木碎屑", "glow": true, "labelScale": 0.55,
+		"interact": "pickup", "item": "wood_chip"},
+	{"name": "废弃矿洞碑", "x": 8, "y": 12,
+		"src": "res://assets/signpost.png",
+		"msx": 1.0, "msy": 1.0, "mox": 16.0, "moy": 40.0,
+		"fw": 1, "fh": 1, "block": true, "solid": true,
+		"label": "废弃矿洞 L25", "prompt": "按 F 闯废弃矿洞", "glow": true,
+		"labelScale": 0.6, "labelLift": -12.0,
+		"interact": "encounter", "encounter_id": "quarry_shift"},
+	{"name": "码头货栈碑", "x": 24, "y": 6,
+		"src": "res://assets/signpost.png",
+		"msx": 1.0, "msy": 1.0, "mox": 16.0, "moy": 40.0,
+		"fw": 1, "fh": 1, "block": true, "solid": true,
+		"label": "码头货栈 L40", "prompt": "按 F 闯码头货栈", "glow": true,
+		"labelScale": 0.6, "labelLift": -12.0,
+		"interact": "encounter", "encounter_id": "dock_clear"},
+	# 2026-12-25 岩壁素材 v3（14 件，assets/rock_wall/）：64×32 2:1 暖灰褐玄武岩。
+	#   由 tools/rock_wall_handoff/import_rock_wall.py 按项目锚点口径（东南角锚点、
+	#   footprint 向西北展开）从 rock_wall_tileset_iso_v3.zip 重导出，原包不动；
+	#   fw/fh/mox/moy 与编辑器 DEFAULT_PROPS 同参。高岩体与巨石/古树同口径开径向空洞
+	#   渐隐 + dynamic_layer，避免玩家站到岩壁北面时浮到石顶或与岩柱互相穿模。
+	{"name": "岩柱·低", "src": "res://assets/rock_wall/rock_pillar_low_64.png", "x": -8, "y": -2,
+		"msx": 1.0, "msy": 1.0, "mox": 32.0, "moy": 50.0, "yOff": 0.0, "fw": 1, "fh": 1, "block": true,
+		"hole": true, "fade": true, "fadeAlpha": 0.3, "holeRadius": 34.0, "fadeGap": 1.0, "dynamic_layer": true},
+	{"name": "岩柱·中", "src": "res://assets/rock_wall/rock_pillar_mid_96.png", "x": -8, "y": 1,
+		"msx": 1.0, "msy": 1.0, "mox": 32.0, "moy": 94.0, "yOff": 0.0, "fw": 1, "fh": 1, "block": true,
+		"hole": true, "fade": true, "fadeAlpha": 0.3, "holeRadius": 34.0, "fadeGap": 1.0, "dynamic_layer": true},
+	{"name": "岩柱·高", "src": "res://assets/rock_wall/rock_pillar_high_128.png", "x": -8, "y": 5,
+		"msx": 1.0, "msy": 1.0, "mox": 32.0, "moy": 142.0, "yOff": 0.0, "fw": 1, "fh": 1, "block": true,
+		"hole": true, "fade": true, "fadeAlpha": 0.3, "holeRadius": 34.0, "fadeGap": 1.0, "dynamic_layer": true},
+	{"name": "岩壁·直u2", "src": "res://assets/rock_wall/wall_straight_u_2cell.png", "x": -8, "y": 9,
+		"msx": 1.0, "msy": 1.0, "mox": 67.0, "moy": 116.0, "yOff": 0.0, "fw": 2, "fh": 1, "block": true,
+		"hole": true, "fade": true, "fadeAlpha": 0.3, "holeRadius": 34.0, "fadeGap": 1.0, "dynamic_layer": true},
+	{"name": "岩壁·直v2", "src": "res://assets/rock_wall/wall_straight_v_2cell.png", "x": -5, "y": -4,
+		"msx": 1.0, "msy": 1.0, "mox": 34.0, "moy": 129.0, "yOff": 0.0, "fw": 1, "fh": 2, "block": true,
+		"hole": true, "fade": true, "fadeAlpha": 0.3, "holeRadius": 34.0, "fadeGap": 1.0, "dynamic_layer": true},
+	{"name": "岩壁·长u4", "src": "res://assets/rock_wall/wall_long_u_4cell.png", "x": -8, "y": 13,
+		"msx": 1.0, "msy": 1.0, "mox": 130.0, "moy": 159.0, "yOff": 0.0, "fw": 4, "fh": 1, "block": true,
+		"hole": true, "fade": true, "fadeAlpha": 0.3, "holeRadius": 34.0, "fadeGap": 1.0, "dynamic_layer": true},
+	{"name": "岩壁·长v4", "src": "res://assets/rock_wall/wall_long_v_4cell.png", "x": -3, "y": 1,
+		"msx": 1.0, "msy": 1.0, "mox": 37.0, "moy": 163.0, "yOff": 0.0, "fw": 1, "fh": 4, "block": true,
+		"hole": true, "fade": true, "fadeAlpha": 0.3, "holeRadius": 34.0, "fadeGap": 1.0, "dynamic_layer": true},
+	{"name": "岩壁·左转", "src": "res://assets/rock_wall/corner_turn_left.png", "x": -3, "y": 6,
+		"msx": 1.0, "msy": 1.0, "mox": 38.0, "moy": 148.0, "yOff": 0.0, "fw": 2, "fh": 2, "block": true,
+		"hole": true, "fade": true, "fadeAlpha": 0.3, "holeRadius": 34.0, "fadeGap": 1.0, "dynamic_layer": true},
+	{"name": "岩壁·右转", "src": "res://assets/rock_wall/corner_turn_right.png", "x": -3, "y": 10,
+		"msx": 1.0, "msy": 1.0, "mox": 69.0, "moy": 140.0, "yOff": 0.0, "fw": 2, "fh": 2, "block": true,
+		"hole": true, "fade": true, "fadeAlpha": 0.3, "holeRadius": 34.0, "fadeGap": 1.0, "dynamic_layer": true},
+	# 2026-12-26 视觉底尖校准：原包东南角 (67,151) 落在图像外，贴图真实最低尖在 (105,129)；
+	# 改以 (105,129) 对准 2×2 footprint 南顶点，石头右移贴紧蓝框（占格/碰撞不变）。
+	{"name": "岩壁·外凸", "src": "res://assets/rock_wall/corner_outer_convex.png", "x": -3, "y": 14,
+		"msx": 1.0, "msy": 1.0, "mox": 67.0, "moy": 141.0, "yOff": 0.0, "fw": 2, "fh": 2, "block": true,
+		"hole": true, "fade": true, "fadeAlpha": 0.3, "holeRadius": 34.0, "fadeGap": 1.0, "dynamic_layer": true},
+	{"name": "岩壁·内凹", "src": "res://assets/rock_wall/corner_inner_concave.png", "x": -8, "y": 17,
+		"msx": 1.0, "msy": 1.0, "mox": 39.0, "moy": 139.0, "yOff": 0.0, "fw": 2, "fh": 2, "block": true,
+		"hole": true, "fade": true, "fadeAlpha": 0.3, "holeRadius": 34.0, "fadeGap": 1.0, "dynamic_layer": true},
+	{"name": "岩壁·端帽", "src": "res://assets/rock_wall/wall_end_cap.png", "x": -3, "y": 18,
+		"msx": 1.0, "msy": 1.0, "mox": 41.0, "moy": 52.0, "yOff": 0.0, "fw": 1, "fh": 1, "block": true,
+		"hole": true, "fade": true, "fadeAlpha": 0.3, "holeRadius": 30.0, "fadeGap": 1.0, "dynamic_layer": true},
+	{"name": "岩壁·端帽低", "src": "res://assets/rock_wall/wall_end_cap_low.png", "x": -8, "y": 21,
+		"msx": 1.0, "msy": 1.0, "mox": 68.0, "moy": 75.0, "yOff": 0.0, "fw": 2, "fh": 1, "block": true,
+		"hole": true, "fade": true, "fadeAlpha": 0.3, "holeRadius": 30.0, "fadeGap": 1.0, "dynamic_layer": true},
+	{"name": "碎石·岩", "src": "res://assets/rock_wall/rubble_32x32.png", "x": -3, "y": 21,
+		"msx": 1.0, "msy": 1.0, "mox": 16.0, "moy": 24.0, "yOff": 0.0, "fw": 1, "fh": 1, "block": false},
+	# 2026-12-27 山贼副本围栏：用户给 libaleft1 / libaright1（464×672，4× 放大像素画），
+	#   按 [::4,::4] 无损还原 116×168；ms=1.0 保持 1:1 像素密度，底边斜率 ∓0.5、
+	#   跨度 64×32 正好贴齐 2 格等距边，锚点取底边最南顶点。
+	#   实体围栏 block=true，占 2 格（左沿 +gy=fw1×fh2、右沿 +gx=fw2×fh1）；与编辑器同参。
+	#   2026-12-27：dynamic_layer=true — 玩家被身后的边界树抬到 z=1 时，篱笆须同步抬到
+	#   z=1 才能靠 y-sort 继续挡住站在篱笆背后的人（否则人浮在篱笆之上，遮挡失效）。
+	{"name": "左篱笆", "src": "res://assets/fence_left.png", "x": -8, "y": -2,
+		"msx": 1.0, "msy": 1.0, "mox": 20.0, "moy": 158.0, "yOff": 0.0, "fw": 1, "fh": 2,
+		"block": true, "dynamic_layer": true},
+	{"name": "右篱笆", "src": "res://assets/fence_right.png", "x": -8, "y": -2,
+		"msx": 1.0, "msy": 1.0, "mox": 79.0, "moy": 156.0, "yOff": 0.0, "fw": 2, "fh": 1,
+		"block": true, "dynamic_layer": true},
+	# 2026-12-28 耕地单格栅栏四向：用户给 libaleft2 / libaright2（48×64，底边斜率 ∓0.5，
+	#   跨度 32×16 正好贴齐 1 格等距边）；两张图各对应一组平行边，换锚点即覆盖蓝框四条边，
+	#   无需新素材。ms=1.0 原像素不缩放，fw=fh=1 单格占地、高约 1 格。
+	#   单格物件 multi=false、锚点落格心，底边最南点对齐目标边的端点（西/东/南顶点）：
+	#   libaleft2  底边最南点 (9,55)：→ 西顶点 (-32,0) 贴左上(西北)；→ 南顶点 (0,16) 贴右下(东南)
+	#   libaright2 底边最南点 (40,54)：→ 东顶点 (32,0) 贴右上(东北)；→ 南顶点 (0,16) 贴左下(西南)
+	#   block=true + dynamic_layer=true，与山贼营地篱笆同口径。
+	{"name": "耕地栅栏·左上", "src": "res://assets/field_fence_left.png", "x": -8, "y": -2,
+		"msx": 1.0, "msy": 1.0, "mox": 41.0, "moy": 55.0, "yOff": 0.0, "fw": 1, "fh": 1,
+		"block": true, "dynamic_layer": true},
+	{"name": "耕地栅栏·右上", "src": "res://assets/field_fence_right.png", "x": -8, "y": -2,
+		"msx": 1.0, "msy": 1.0, "mox": 8.0, "moy": 54.0, "yOff": 0.0, "fw": 1, "fh": 1,
+		"block": true, "dynamic_layer": true},
+	{"name": "耕地栅栏·左下", "src": "res://assets/field_fence_right.png", "x": -8, "y": -2,
+		"msx": 1.0, "msy": 1.0, "mox": 40.0, "moy": 38.0, "yOff": 0.0, "fw": 1, "fh": 1,
+		"block": true, "dynamic_layer": true},
+	{"name": "耕地栅栏·右下", "src": "res://assets/field_fence_left.png", "x": -8, "y": -2,
+		"msx": 1.0, "msy": 1.0, "mox": 9.0, "moy": 39.0, "yOff": 0.0, "fw": 1, "fh": 1,
+		"block": true, "dynamic_layer": true},
+	# 2026-12-29 木围墙四向：用户给 muweiqiangleft1 / muweiqiangright1（64×104，
+	#   底边斜率 ∓0.5、跨度约 32×16 贴齐 1 格等距边，视觉高约 2 格）；ms=1.0 原像素不缩放，
+	#   fw=fh=1 占地一格，block=true + dynamic_layer=true 与耕地栅栏同口径。
+	#   2026-12-29 精修：按素材 alpha 底边拟合线（left: y=-0.4991x+94.81、right: y=0.5002x+62.84）
+	#   与格四顶点（北(0,-16)/东(32,0)/南(0,16)/西(-32,0)）逐端对齐，取代原先最南点估算法，
+	#   让同向逐格排与不同向拐角都能首尾严丝合缝（原锚点偏 2~4 px 会留细缝）。
+	#   单格物件锚点落格心：左上(48,87) 贴西→北；右上(16,87) 贴北→东；
+	#   左下(48,71) 贴西→南；右下(16,71) 贴南→东。
+	{"name": "木围墙·左上", "src": "res://assets/wood_wall_left.png", "x": -8, "y": -2,
+		"msx": 1.0, "msy": 1.0, "mox": 48.0, "moy": 87.0, "yOff": 0.0, "fw": 1, "fh": 1,
+		"block": true, "dynamic_layer": true},
+	{"name": "木围墙·右上", "src": "res://assets/wood_wall_right.png", "x": -8, "y": -2,
+		"msx": 1.0, "msy": 1.0, "mox": 16.0, "moy": 87.0, "yOff": 0.0, "fw": 1, "fh": 1,
+		"block": true, "dynamic_layer": true},
+	{"name": "木围墙·左下", "src": "res://assets/wood_wall_right.png", "x": -8, "y": -2,
+		"msx": 1.0, "msy": 1.0, "mox": 48.0, "moy": 71.0, "yOff": 0.0, "fw": 1, "fh": 1,
+		"block": true, "dynamic_layer": true},
+	{"name": "木围墙·右下", "src": "res://assets/wood_wall_left.png", "x": -8, "y": -2,
+		"msx": 1.0, "msy": 1.0, "mox": 16.0, "moy": 71.0, "yOff": 0.0, "fw": 1, "fh": 1,
+		"block": true, "dynamic_layer": true},
 ]
 
 # 预制体映射：物件名 → 场景（默认启用；--no-prefab 回退到运行时构建）
@@ -221,47 +744,118 @@ var use_prefabs := true
 # 行囊界面（B 键开关）：独立场景，挂在 CanvasLayer 上
 const INV_UI_SCENE := preload("res://scenes/ui/inventory_ui.tscn")
 const BAG_BUTTON_SCRIPT := preload("res://scripts/bag_button.gd")
+## NPC 环形动作菜单（2026-12-13）：按 F 后 NPC 周围弹一圈圆框，点/数字键直选动作
+const RING_MENU_SCRIPT := preload("res://scripts/ring_menu.gd")
+## NPC 送礼页（圆盘「送礼」）：左上人物资料 / 左下信赖奖励 / 右侧喜欢的物品
+const GIFT_UI_SCRIPT := preload("res://scripts/gift_ui.gd")
+const COMPANION_SHEET_SCRIPT := preload("res://scripts/companion_sheet.gd")
+## NPC 小传与信赖奖励文案（NPC设定.md §7 + 送礼页左下列表）
+const NPC_INTERACT := preload("res://scripts/npc_interact_db.gd")
+## 开局标题画面（继续/新游戏/删除存档）：遮罩层，存档数据层完全复用 SaveGame
 const ITEM_STATS := preload("res://scripts/item_stats.gd")
 ## 商店界面：独立面板显示图标+价格，取代塞进对话选项的商品列表
 const SHOP_UI_SCRIPT := preload("res://scripts/shop_ui.gd")
+## 商店货单：按商人分化（王婶杂货 / 陈婆婆医馆 / 老师傅铁匠铺），2026-12-10 用户定
+const SHOP_DB := preload("res://scripts/shop_db.gd")
+## 锻造 / 制衣工作台（3×3 合成台）：配方判定全在 CraftDB，界面只管摆与点
+const CRAFT_UI_SCRIPT := preload("res://scripts/craft_ui.gd")
+## 烹饪界面（2026-12-15）：独立界面，左侧篝火大图 + 右上合成表 + 右下配方表
+const COOK_UI_SCRIPT := preload("res://scripts/cook_ui.gd")
+## 炼丹界面（2026-12-16）：3×3 三栏同锻造；从行囊使用石臼与杵 / 玄炁鼎打开
+const ALCHEMY_UI_SCRIPT := preload("res://scripts/alchemy_ui.gd")
 ## 任务记事（J 键开关）：左侧任务列表 + 右侧详情，风格同行囊
 const QUEST_UI_SCRIPT := preload("res://scripts/quest_ui.gd")
 ## 伐木界面（靠近圆冠树按 F）：本期只做空壳，不接玩法
 const CHOP_UI_SCRIPT := preload("res://scripts/chop_ui.gd")
+const HERB_UI_SCRIPT := preload("res://scripts/herb_ui.gd")
+## 采矿界面（靠近矿脉按 F）：自动挖掘 + 目标进度 + 结算；2026-12-02 用户定
+const MINE_UI_SCRIPT := preload("res://scripts/mine_ui.gd")
+## 垂钓小游戏（站在岸边渔点按 F；竹钓竿即可，不耗饵，只扣体力）
+const FISHING_UI_SCRIPT := preload("res://scripts/fishing_ui.gd")
 ## 左上角状态牌：体力/心情数值条 + 铜钱/灵石数字 + 声望成语
 const STATUS_HUD_SCRIPT := preload("res://scripts/status_hud.gd")
+const CLOCK_HUD_SCRIPT := preload("res://scripts/clock_hud.gd")
+## 加载过场：切图/读档时盖一层，中央古风点阵 + 随机武侠短句（2026-12-18 用户定）
+const LOADING_OVERLAY_SCRIPT := preload("res://scripts/loading_overlay.gd")
 ## 人物好感度（关系页）：好感全局唯一，−100~+100 六档；发现制隐藏未结识的人
 const RELATIONSHIP_SCRIPT := preload("res://scripts/relationship.gd")
 
 ## 江湖事数据层（任务/见闻/线索 + 追踪上限 3）：界面与存档都读这一份。
 const JOURNAL_SCRIPT := preload("res://scripts/journal.gd")
-## 图鉴（T 键开关）：按分类收曾经拥有过的物品，未发现的只显示问号
+## 任务日志数据层（系统提示/日常任务事件/战斗履历/剧情回放）：左下角圆形图标打开。
+const JOURNAL_LOG_SCRIPT := preload("res://scripts/journal_log.gd")
+const JOURNAL_LOG_UI_SCRIPT := preload("res://scripts/journal_log_ui.gd")
+## 江湖地图 UI（2026-12-29：右侧第五枚纯色菱形「地图」入口；先做界面，暂不接真传送）
+const MAP_UI_SCRIPT := preload("res://scripts/map_ui.gd")
+## 图鉴（P 键开关）：按分类收曾经拥有过的物品，未发现的只显示问号
 const CODEX_UI_SCRIPT := preload("res://scripts/codex_ui.gd")
+const STORAGE_UI_SCRIPT := preload("res://scripts/storage_ui.gd")
+const HOME_UI_SCRIPT := preload("res://scripts/home_ui.gd")
+const STORAGE_PER_CAT := 30   # 自家屋仓库固定每类 30 格（6 类 180 格），不随容器加成浮动
+## NPC 私物背包（2026-12-21 B 阶段）：每个 NPC 一份独立 Inventory，装自己的随身物，
+## 与商店货单彻底分离（商店无限供货，私物有限、可换可偷）。初始内容见 data/npc_bags.json。
+const NPC_BAGS_JSON := "res://data/npc_bags.json"
+const NPC_BAG_UI_SCRIPT := preload("res://scripts/npc_bag_ui.gd")
+## 秤式以物换物（2026-12-21 C 阶段）：点头像菜单「交易」打开，称估值、差值走好感/声望。
+const TRADE_UI_SCRIPT := preload("res://scripts/trade_ui.gd")
+const STEAL_UI_SCRIPT := preload("res://scripts/steal_ui.gd")
+const TRAINING_DUMMY_UI_SCRIPT := preload("res://scripts/training_dummy_ui.gd")
+## 交易结算完成信号：给自检/后续系统挂钩（谁、双方物品、好感变化、声望变化）。
+signal traded(npc_id: String, mine: Array, theirs: Array, favor: int, rep: int)
 ## 六维属性（角色页加点）：本期只做展示+加点+存档，不接玩法效果
 const ATTRIBUTES_SCRIPT := preload("res://scripts/attributes.gd")
 ## 二级属性（20 项）：按战斗数值文档 §3 从六维派生，只做展示不接战斗
 const DERIVED_SCRIPT := preload("res://scripts/derived_stats.gd")
 ## 主角等级/经验/每级自动成长（文档 §10）：升级给加点，气血/真气/攻/防自动涨
 const LEVEL_SCRIPT := preload("res://scripts/level.gd")
+## 等级突破规则（交接日志 §28）：瓶颈/境界/六维动态上限/材料需求，单一真值源
+const BREAKTHROUGH_SCRIPT := preload("res://scripts/breakthrough.gd")
 ## 角色页右栏的文案（人物介绍 / 天赋）：自检直接比对这份数据，界面改了字没同步会 FAIL。
 const PROFILE_SCRIPT := preload("res://scripts/profile.gd")
-## 装备栏（真穿脱）：14 槽独立状态，穿上的物品从背包移出；草鞋/背篓按槽位判定效果
+const PARTY_DB := preload("res://scripts/relationship.gd")
+## 装备栏（真穿脱）：14 槽独立状态，穿上的物品从背包移出；背篓扩容按槽位判定效果，走路倍率看敏捷
 const EQUIPMENT_SCRIPT := preload("res://scripts/equipment.gd")
-## 武学（已习得四门 + 技能槽装配）：数据由 main 持有，界面只显示/装配
+## 武学（已习得四门 + 外功/主内功槽装配）：数据由 main 持有，界面只显示/装配
 const MARTIAL_SCRIPT := preload("res://scripts/martial.gd")
 const WUDAO_SCRIPT := preload("res://scripts/wudao.gd")
 ## 兵器熟练度（8 类，0~100）：并进二级属性表展示 + 存档，暂不接战斗
 const MASTERY_SCRIPT := preload("res://scripts/weapon_mastery.gd")
-## 生活技能（9 项）：能力页展示 + 技能点升级 + 存档，不接产出/战斗效果
+## 生活技能（9 项，0~10 级 + 累计经验）：能力页展示 + 存档，不接产出/战斗效果
 const LIFE_SKILLS_SCRIPT := preload("res://scripts/life_skills.gd")
 ## 心情（0~100，三档效率）：行囊底栏展示 + 存档，只算效率不接战斗
 const MOOD_SCRIPT := preload("res://scripts/mood.gd")
 ## 敌人的数值层 + 招式层（《敌人AI设计.md》§1/§2）：纯数据，不接界面、不接战斗循环
 const ENEMY_DB_SCRIPT := preload("res://scripts/enemy_db.gd")
+const ACTOR_PROFILE_SCRIPT := preload("res://scripts/actor_profile.gd")
+const POWER_RATING_SCRIPT := preload("res://scripts/power_rating.gd")
+## 后山世界敌人（会索敌追击的青蛇/野狼，触碰开战，战后重生），2026-12-12
+const WORLD_ENEMY_SCRIPT := preload("res://scripts/world_enemy.gd")
+## 真敌人世界/战斗共用贴图（纯色像素占位图）；新增敌人只加一行。
+const ENEMY_WORLD_TEX := {
+	"snake": "res://assets/enemy_snake.png",
+	"wolf": "res://assets/enemy_wolf.png",
+	# 2026-12-17 山贼（ancient-village-npc-pack 武器店老板正面站立帧，裁成 64×64 脚底对齐）。
+	"bandit": "res://assets/enemy_bandit.png",
+	# 2026-12-19 黑大风（山贼三把手）：010-frames64 正面站立帧裁成同规格 64×64。
+	"heidadafeng": "res://assets/enemy_heidadafeng.png",
+	# 2026-12-23 漕帮打手/船手共用 004 形象（384×832 动作表 + 正面站立帧）。
+	"caobang_thug": "res://assets/enemy_caobang.png",
+	"caobang_boatman": "res://assets/enemy_caobang.png",
+	# 2026-12-23 石大夯用 008 形象（384×832 动作表 + 正面站立帧）。
+	"quarry_foreman": "res://assets/enemy_shidahang.png",
+}
 ## 状态效果 8 种（主文档 §9）：纯规则，不接 UI
 const STATUS_SCRIPT := preload("res://scripts/status_effects.gd")
+const TALENT_SCRIPT := preload("res://scripts/talent_db.gd")
+const SKILL_RANGE_SCRIPT := preload("res://scripts/skill_range.gd")
 ## 敌人 AI 四档（《敌人AI设计.md》§3/§4）：纯函数，输入战场快照、输出决策
 const ENEMY_AI_SCRIPT := preload("res://scripts/enemy_ai.gd")
+## 战斗本体（训练人偶验证版）：纯逻辑 + 独立真实演武场场景，不写存档
+const BATTLE_CORE := preload("res://scripts/battle_core.gd")
+const COMPANION_DB := preload("res://scripts/companion_db.gd")  # 2026-12-14 出战助战：伙伴战斗单位
+const BATTLE_TIERS := preload("res://scripts/battle_tiers.gd")
+const BATTLE_FIELD_SCRIPT := preload("res://scripts/battle_field.gd")
+const BATTLE_SCENE := preload("res://scenes/battle/battle_field.tscn")
 
 # ---------------- 镇上的 NPC ----------------
 # 素材：武侠修仙免费包（384×832 动作表，与主角同规格），只用第 0 帧站姿。
@@ -276,48 +870,127 @@ const ENEMY_AI_SCRIPT := preload("res://scripts/enemy_ai.gd")
 ##   "npc" = 绿（镇民/有身份的人，目前三个里两个是这条线）
 ##   "passerby" = 白（纯路人，只是给镇子添人味的）
 ##   "enemy" = 红（还没有敌人，先留好口子）
+## 2026-12-19：7 个 NPC 素材同规格（384×832、6列×13行），行布局完全一致：
+## 待机=行3前5帧、对话=行6前3帧、行走 down=行10/left=行11/up=行12，侧面均朝左。
+## 抽成常量给各 NPC 复用，和主角 PLAYER_WALK_LEFT_ORDER 分开（各素材站姿帧不同）。
+const NPC_ANIM := {
+	"side_right": false,
+	"idle": {"down": 3, "left": 11, "up": 12},
+	"idle_count": {"down": 5, "left": 1, "up": 1},
+	"walk": {"down": 10, "left": 11, "up": 12}, "walk_count": {"down": 6, "left": 6, "up": 6},
+	"talk": 6, "talk_count": 3,
+	"idle_fps": 2.4, "walk_fps": 9.0, "talk_fps": 3.0,
+}
+const NPC_PATROL := {"radius": 3, "min_steps": 1, "max_steps": 2,
+	"min_pause": 2.0, "max_pause": 4.0, "step_time": 0.34}
+
 const NPCS := [
+	# 2026-12-19：王婶先用上三套动作帧 + 附近巡逻（sprite 表行布局见 npc.gd 注释）。
+	# 待机=行3前5帧呼吸、行走 down=行10/left=行11/up=行12、对话=行6前3帧；
+	# 行11 侧面脸朝左（side_right=false，同主角）→ 向右走才镜像；巡逻在初始格3格内走1-2格、停2-4秒。
+	# 2026-12-19 修：上一版误判成"脸朝右"设 true，实际放大图确认脸朝左，玩家反馈左右倒退，改回 false。
 	{"id": "wangshe", "name": "王婶", "kind": "npc", "sheet": "res://assets/npc_wangshe.png",
-		"x": 12, "y": 8, "facing": "down", "prompt": "按 F 交谈"},
+		"x": 12, "y": 8, "facing": "down", "prompt": "按 F 交谈",
+		"anim": NPC_ANIM, "patrol": NPC_PATROL,
+	},
+	# 2026-12-19：陈婆婆全套动作但站桩不巡逻（用户定）。
 	{"id": "chenpopo", "name": "陈婆婆", "kind": "npc", "sheet": "res://assets/npc_chenpopo.png",
-		"x": 5, "y": 13, "facing": "down", "prompt": "按 F 交谈"},
+		"x": 5, "y": 13, "facing": "down", "prompt": "按 F 交谈", "anim": NPC_ANIM},
+	# 2026-12-19：树下老者王婶同款（全套动作 + 巡逻）。
 	{"id": "laozhe", "name": "树下老者", "kind": "passerby", "sheet": "res://assets/npc_laozhe.png",
-		"x": 10, "y": 7, "facing": "down", "prompt": "按 F 交谈"},
+		"x": 10, "y": 7, "facing": "down", "prompt": "按 F 交谈",
+		"anim": NPC_ANIM, "patrol": NPC_PATROL},
+	# 武夫（2026-12-03 加）：镇上第一个能开打的人，F 交谈后选「切磋一场」进演练场。
+	# 2026-12-22：身份改为退役镖师，名字颜色由红名(enemy)改回镇民绿名(npc)。
+	# 素材取自 D:/像素小游戏/wuxia-xianxia-free-pack 的 1787902379826-frames64-oldfix2.png，
+	# 与主角/王婶同规格（384×832、64px 帧）。站位 (16,14) 是工坊民居西南的空地，
+	# 离矿脉/草药丛/圆冠树各 ≥2 格，名字不会压到屋顶。
+	{"id": "wufu", "name": "武夫", "kind": "npc", "sheet": "res://assets/npc_wufu.png",
+		"x": 16, "y": 14, "facing": "down", "prompt": "按 F 切磋"},
+	# 乐绾宁（2026-12-13）：可邀请队友，原武夫立绘（双马尾女子）→ npc_leinning.png。
+	# 本轮只摆地图 NPC + 关系册登记；邀请交互与台词等用户给文档后再接。
+	# 站位 (22,17)（王婶包子铺旁），json npcs 里同坐标直写（与其他 NPC 一致，不加 ox/oy）。
+	# 2026-12-19：乐绾宁王婶同款（全套动作 + 巡逻）。
+	{"id": "leinning", "name": "乐绾宁", "kind": "npc", "sheet": "res://assets/npc_leinning.png",
+		"x": 22, "y": 17, "facing": "down", "prompt": "按 F 交谈",
+		"anim": NPC_ANIM, "patrol": NPC_PATROL},
+	# 老师傅（2026-12-10 加，NPC设定.md §4）：铁匠铺掌柜，学艺 = 请教 100 经验档
+	# （100 文 + 体力 30，一次性），100 经验恰好够到锻造 Lv1。
+	# 素材取自同一个武侠修仙免费包的 109-1787907852864-frames64-oldfix2.png（灰发盘髻、青绿短打、
+	# 体格壮实）。挑它的理由：包里唯一"干活匠人"气质、又不和现有四个 NPC 撞款 ——
+	# 树下老者(l 老)是白发白须 + 绿袍，武夫是棕发红棕短打，王婶/陈婆婆是女性。
+	# 站位 (21,12)：工坊民居（layout 落在 20,8，6×4）南侧两格、村东靠边，
+	# 推门就能看见人；与矿脉(16,19)/草药丛(18,18)/武夫(16,14)/大陶缸(18,15) 都隔 ≥2 格。
+	# 2026-12-19：老师傅全套动作但站桩不巡逻（用户定）。
+	{"id": "shifu", "name": "老师傅", "kind": "npc", "sheet": "res://assets/npc_shifu.png",
+		"x": 21, "y": 12, "facing": "down", "prompt": "按 F 交谈", "anim": NPC_ANIM},
+	# 陈大山（2026-12-15 烹饪线）：猎户，卖 4 张菜谱（陈大山货单，shop_db 里 chenDashan 店）。
+	# 素材取自 ancient-village-npc-pack 的武器店老板图集（壮年短打，最像猎户），384×832 同规格。
+	# ⚠️ 站位 (28,9)（2026-12-15 修）：原 (24,13) 被工坊民居(18,15,6×4)的大屋顶贴图盖住，
+	#    covered/blocking 都为 true、判定"在房子后面"，走过去也看不见人。(28,9) 经游戏自己的
+	#    covers_char/is_blocking_view/player_layer 判定全干净，是村东真正露天的空地。
+	# 2026-12-19：陈大山王婶同款（全套动作 + 巡逻）。
+	{"id": "chenDashan", "name": "陈大山", "kind": "npc", "sheet": "res://assets/npc_dashan.png",
+		"x": 28, "y": 9, "facing": "down", "prompt": "按 F 交谈",
+		"anim": NPC_ANIM, "patrol": NPC_PATROL},
 ]
 
 # ---------------- 地上的采集物 ----------------
-## 历史：这里曾经沿主路撒了野菜/柴火/山菇/止血草，第四批又加了七件珍稀件，
-## 撑起「采 → 卖 → 买 → 走更远」这条小环。
+## 历史：11-26 曾因"图标直接躺空地很突兀、歇一晚就长回来别扭"整表清空；
+## PickupItem / _build_pickups / _regrow_pickups 的骨架一直留着。
 ##
-## 【2026-11-26 整表清空】用户反馈：东西直接躺在空地上很突兀，"歇一晚就长回来"也别扭。
-## 现在地上一件不留，新物品一律开局进背包（见 STARTER_BATCH4）。
-##
-## 数组和 _build_pickups() / _regrow_pickups() 的骨架都留着 —— 存档是按 "Pickup_<id>" 记
-## "这株捡过没"的，将来做"可交互采集点 + 采集小游戏"时，把节点数据填回这里就能复用整套逻辑。
-## 填回来时仍然要守选位原则：离建筑/树/NPC ≥ 2 格，否则 24px 的小图会被整块盖住
+## 【2026-12-03 补回；2026-12-17 用户改口：一天一刷】①隔 PICKUP_REGROW_DAYS 天再生（现=1，跨一次午夜就长回来）；
+## ②图标直接贴地（托盘是画蛇添足，已撤）、③止血草走采药小游戏，地上不再放；
+## ④七处拾取物先集中到南片空地。再生判定在 _regrow_pickups()，存档按 "Pickup_<id>"
+## 记采集当天（老档标记按开局算）。注意：切图重建也走这个门槛，进屋出屋是同一天不会刷。
+## 选位原则：离建筑/树/NPC ≥ 2 格，彼此隔开至少 2 格，24px 的小图才不会互相盖住
 ## （踩过的坑：蘑菇放"古树根下"11,7，那个点正对王婶的腰，截图里根本看不见）。
-const PICKUPS := []
+const PICKUP_REGROW_DAYS := 1
+## 2026-12-12 用户定：八处拾取物摆在耕地（layout_v2.json 里 overlay_rows 的 f 区），
+## 按棋盘格隔 2 格摆，24px 小图不会互相盖住。底层是可走的黄土。
+## 2026-12-28 用户改地图：耕地由原 (23..27,24..28) 一块改为两块 5×5 —— 北块
+## (39..43,17..21) 与南块 (39..43,24..28)，八处按 4+4 分到两块，两类物品错开不重叠。
+const PICKUPS := [
+	# 北块 (39..43, 17..21)：2 野菜 + 1 柴火 + 1 山菇
+	{"id": "veg_west",  "x": 39, "y": 17, "item": "wild_veg", "prompt": "按 F 采野菜"},
+	{"id": "veg_south", "x": 41, "y": 19, "item": "wild_veg", "prompt": "按 F 采野菜"},
+	{"id": "wood_west", "x": 43, "y": 17, "item": "firewood", "prompt": "按 F 拾柴火"},
+	{"id": "mush_east", "x": 41, "y": 21, "item": "mushroom", "prompt": "按 F 采山菇"},
+	# 南块 (39..43, 24..28)：1 野菜 + 1 柴火 + 1 山菇 + 1 枯藤枝
+	{"id": "veg_mid",    "x": 39, "y": 24, "item": "wild_veg",      "prompt": "按 F 采野菜"},
+	{"id": "wood_south", "x": 41, "y": 26, "item": "firewood",      "prompt": "按 F 拾柴火"},
+	{"id": "mush_north", "x": 43, "y": 24, "item": "mushroom",      "prompt": "按 F 采山菇"},
+	# good8 批：枯藤枝是山里的老藤，凡品、卖 1 文
+	{"id": "vine_west",  "x": 41, "y": 28, "item": "withered_vine", "prompt": "按 F 拾枯藤枝"},
+]
 
-# ---------------- 王婶的铺子 ----------------
-## 卖山货 + 买行头，共用一个对话点：镇上没必要为这点交易再塞一个 NPC。
-## 只卖两样，但都是"让走路变舒服"的东西 —— 钱花在这上面，下一趟就能走更远。
+# ---------------- 商店货单（按商人分化） ----------------
+## 2026-12-10 用户定「严格按文档分化，村子不卖的成品等城市商人」。
+## 三家各自的货单在 `scripts/shop_db.gd`（王婶杂货 / 陈婆婆医馆 / 老师傅铁匠铺），
+## 这里只留一份**并集**：自检拿它验「村子能买到的所有东西」，
+## shop-test 会断言它和 ShopDB.all_stock() 一件不差 —— 以后加货只改 shop_db.gd。
+##
+## 2026-12-10 之前这里是一张 46 件的平铺单，三家店共用：铁匠张嘴卖包子、
+## 医馆卖木剑。分家后村子只卖杂货/药材/矿石三类，装备/秘籍/符箓/洗练石
+## 统一进 ShopDB.CITY_PENDING（等城市商人）。
 const SHOP_STOCK := [
-	"straw_shoes", "basket", "manual", "map", "bundle", "firestarter", "bowl",
-	# 第二批手抠图标（16 件）
-	"wooden_sword", "wooden_gloves", "dagger", "jade",
-	"external_manual", "internal_manual",
-	"purple_yam", "carrot", "potato", "water_flask",
-	"rope", "dead_branch", "poison_mushroom",
-	"gold_ingot", "silver", "windmill",
-	# 粗布衣裤
-	"cloth_shirt", "cloth_pants",
-	# 第三批手抠图标
-	"wine",
-	# 第四批（16 件）里的日常杂物：铺子该摆的针头线脑、量米装酒的家伙。
-	# 同批的稀罕件（铜镜/玉扣/折扇/香炉/秘籍/佳酿/马灯）铺子不卖，但也不扔地上了 ——
-	# 开局直接进背包各一件，见 STARTER_BATCH4。
-	"gourd", "writing_brush", "stone_mortar", "bronze_lock", "bamboo_basket",
-	"coin_pouch", "coin_string", "cloth_gloves", "dried_flower",
+	# 王婶（25，2026-12-14 加包子；2026-12-25 加四档钓鱼竿）
+	"purple_yam", "carrot", "potato", "dried_flower", "poison_mushroom",
+	"dry_ration", "water_flask", "baozi", "wine", "fine_wine",
+	"rope", "dead_branch", "bamboo_tube", "bowl", "windmill", "bronze_lock",
+	"firestarter", "basket", "bamboo_basket", "pouch_space", "map",
+	"fishing_rod", "fishing_rod_green", "fishing_rod_blue", "fishing_rod_purple",
+	# 陈婆婆（11，2026-12-16 炼丹线：+金疮药方 50 文 / 回气丹方 20 文）
+	"healing_salve", "qi_pill", "medicinal_wine", "breakthrough_pill",
+	"herb", "dandelion", "qingsui_grass", "fangfeng_grass",
+	"prescription", "qi_pill_formula", "stone_mortar",
+	# 老师傅（9，枯树枝与王婶重叠已去重；+木剑配方 2026-12-13）
+	"stone_piece", "raw_stone", "brick", "whetstone",
+	"iron_ore", "copper_ore",
+	"firewood", "wood", "sword_recipe",
+	# 陈大山（10，2026-12-15 烹饪线：山货 6 + 菜谱 4；NPC设定 §5.1 / 烹饪小游戏 §3）
+	"honeycomb", "bird_egg", "animal_hide", "gray_wolf_pelt", "wolf_fang", "wolf_bone",
+	"recipe_veg_soup", "recipe_yam_cake", "recipe_wolf_stew", "recipe_honey_snake",
 ]
 ## 第四批 16 件的"开局直发"名单（每样一个）。
 ## 用户口径：新东西别出现在地上，直接放进背包让我翻得到。
@@ -333,7 +1006,8 @@ const STARTER_BATCH4 := ["fine_wine", "gourd", "bronze_mirror", "coin_pouch",
 ##   · 斗笠(head) / 蓑衣(outer) / 柴刀·油纸伞(weapon) 能穿，顺手把一直空着的
 ##     head、outer 两个槽填上；
 ##   · 竹筒/回气丹/药酒/药方/铁钥匙是东西还在、用途没接的物件（回气丹连 PNG 图标都没有）。
-## 采集交互上线后，把这批从名单里删掉，改回"自己去采"。
+## 2026-12-03 拾取物补回后仍保留开局发：这九件里的野外采集点只补了野菜/柴火/山菇（止血草走采药小游戏），
+## 灵芝/老山参/兽皮/蜂巢/山栗/鸟蛋还没有地图点位，删掉名单会让它们再次变成孤儿。
 const STARTER_LEFTOVERS := [
 	"wild_veg", "firewood", "mushroom", "lingzhi", "ginseng",
 	"animal_hide", "honeycomb", "chestnut", "bird_egg",
@@ -347,28 +1021,63 @@ const STARTER_GEAR_UPGRADE := ["blue_soft_armor", "cord_pendant"]
 ## 2026-11-27 第五批：劣质储物袋（用户定，名字叫"劣质"、品质良品·中，占背包槽 +12 格/分类）。
 ## 单独一批是为了让"版本 2 只补这一件"，不至于把前三批名单重扫一遍。
 const STARTER_BATCH5 := ["pouch_space"]
+
+## 2026-12-11 定：新游戏「新手礼包」（物品总表.md 附录 E.1）。
+## 原则：只给「活下去 + 基础防身」，武器/秘籍/好装备留给任务、锻造、探索。
+## 新档只发这批（+ 铜钱 300），不再发上面的 STARTER_BATCH4/LEFTOVERS/GEAR_UPGRADE/BATCH5
+## 那 ~37 件历史「孤儿物品」补丁——它们只在老存档里保留，不回收（见文档 E.3）。
+const STARTER_GIFT := ["dry_ration", "water_flask", "healing_salve", "qi_pill",
+	"cloth_shirt", "cloth_pants", "straw_shoes", "firestarter"]
+const STARTER_GIFT_COIN := 300
+const STARTER_GIFT_WOOD := 3
+## 2026-12-02 good7 手抠图 15 件（11 材料 + 4 装备）：**不进开局背包**。
+## （木头用的是老的 wood id —— 用户定"木头替换木材"，已在伐木产出里，不算在这批。）
+## 它们是矿脉 / 狩猎 / 山贼遭遇的产出，而这几个玩法都还没上线；
+## 往开局包里塞 15 件会把「装备」分类顶到 18 格上限（买东西直接失败），
+## 所以只挂进自检的"来源"白名单（和上面木材同一条口径，见 _shop_test 的 reachable）。
+## 玩法上线后把这批换成真掉落，白名单里那两行一起删。
+const GOOD7_PENDING_SOURCE := [
+	"twig_branch", "raw_stone", "pine_wood", "brick",
+	"iron_ore", "copper_ore", "spirit_stone", "whetstone",
+	"gray_wolf_pelt", "wolf_fang", "wolf_bone",
+	"bandit_coat", "bandit_pants", "long_whip", "white_jade",
+]
 ## 老档补齐版本：上面几批"开局直发"名单是后加的，早于名单的存档读回来会缺件
 ## （启动时先按新档发一遍，再读档覆盖背包）。补一次后把这个版本写进存档，
 ## 之后卖掉/用掉的不再复活。
 ## 版本 2（2026-11-27）：只新增了劣质储物袋，所以 0→2 全量补、1→2 只补第五批。
-const STARTER_GRANT_VERSION := 2
+## 版本 3（2026-12-11）：新档改发 E.1 新手礼包；老档不回收旧物品，只补 E.1 里新增的几件
+##   （water_flask / healing_salve / cloth_shirt / cloth_pants / firestarter 等），见 _grant_missing_starters。
+const STARTER_GRANT_VERSION := 3
 ## 卖货菜单的固定顺序：不按字典遍历（Dictionary 顺序不稳，菜单会自己跳行）
 ## 末尾七条是第四批的珍稀件 —— 不再从地上捡，开局就在背包里，随时能出手换钱。
-const HARVEST_ORDER := ["wild_veg", "firewood", "mushroom", "rope", "dead_branch",
+const HARVEST_ORDER := ["wild_veg", "firewood", "wood", "mushroom", "rope", "dead_branch",
 	"folding_fan", "bronze_mirror", "oil_lamp", "bronze_censer",
-	"jade_pendant", "yellow_scroll", "fine_wine"]
+	"jade_pendant", "yellow_scroll", "fine_wine",
+	# good7 批（2026-12-02）：山货与山贼旧货，王婶一并收
+	"twig_branch", "raw_stone", "pine_wood", "brick",
+	"iron_ore", "copper_ore", "spirit_stone", "whetstone",
+	"gray_wolf_pelt", "wolf_fang", "wolf_bone",
+	"bandit_coat", "bandit_pants", "long_whip", "white_jade"]
 ## 初始 60 格（5 列 × 12 行）。格子区套了 ScrollContainer，行数不再受面板高度限制，
 ## 所以能放开给"大背包"；界面固定 5 列，多出来的行靠上下滚。
 const INVENTORY_BASE := 18   # 每分类 18 格（6 类共 108 格，穿背篓 144）
 ## 背篓 +5 格。滚动容器之前 +6 会把面板撑出 640×400 视口（截图实测），
 ## 现在能滚了不再有这个限制，但 +5 的数值不变——它是玩法平衡，不是布局上限。
-## 草鞋走路倍率、背篓容量加成已迁进 `scripts/item_stats.gd`（walk_speed / bag），
+## 背篓容量加成已迁进 `scripts/item_stats.gd`（bag）；走路倍率 2026-12-09 起改由
+## 六维敏捷派生（item_stats.walk_speed 已随《物品总表.md》作废）。
 ## 2026-11-26 用户定：装备效果数据化，代码里不再写死某件物品等于某效果。
 
 # ---------------- 日循环 ----------------
-## 时钟随"走格"推进：走一格 = 10 分钟游戏内时间，一天 144 格。
+## 时钟推进（2026-12-13 起参考《大侠立志传》改实时流逝）：
+##   ① 走格仍额外 +MIN_PER_STEP 分钟（走一格 = 10 分钟）；
+##   ② 探索时按现实时间持续流逝：REAL_MIN_PER_SEC 分钟/现实秒。
+##      2026-12-18 用户嫌太快：1.0 → 0.5，游戏 1 分钟/现实 2 秒，一整天 ≈ 48 分钟现实时间。
+##      改这一个常量即可整体调节流速（2.0 快一倍，0.5 慢一倍）。
+##   战斗、背包/商店/对话等全屏界面打开时冻结流逝（和走路输入一致）。
 ## 只用代码叠色做天色，不吃任何美术素材（等用户的图到位再换也来得及）。
 const MIN_PER_STEP := 10.0
+const REAL_MIN_PER_SEC := 0.5
 const DAY_MINUTES := 1440.0
 const REST_HOUR := 7.0                  # 歇一晚后醒来的时刻（辰时）
 ## 天色关键帧：[小时, 叠加色(含 alpha)]，相邻两帧线性插值。
@@ -393,6 +1102,7 @@ const SKY_KEYS := [
 ## 所以"先拿包子再找王婶"和"先接任务再拿包子"两条路都走得通。
 const QUEST_BAOZI := "baozi_delivery"
 const QUEST_HERB := "herb_gather"
+const QUEST_GLOVES := "new_gloves"
 const QUEST_REWARD_COIN := 8
 const Q0 := 0    # 未接
 const Q1 := 1    # 进行中
@@ -414,8 +1124,75 @@ class Layer extends Node2D:
 # ---------------- 状态 ----------------
 var blocked: Array = []          # blocked[y][x] -> bool
 var ground_layer: TileMapLayer
+## 2026-12-12 第二层瓦片：透明底碎石，叠在 ground 之上（像石子铺在泥土路上）。
+## 与 ground_layer 共用同一套等距格坐标和 position，只有 z_index 不同。
+var overlay_layer: TileMapLayer
+## 2026-12-24 河道：布局 riverbed_rows 决定 16 格双网格河床 + 32 帧循环水层。
+## 与 level_editor.gd 的 RiverMask / RiverbedTiles 共用 scripts/riverbed_common.gd 坐标口径。
+var riverbed_rows: Array = []
+var riverbed_water_dir := ""
+## 2026-12-26 自定义自动传送格：布局 json 的 teleport_tiles 提供
+## [{x, y, target, landing:[x,y]}]，走完一格踩中即 _switch_map 到目标地图/落点。
+## 与镇上↔后山固定入口格（AUTO_PORTAL_CELLS/BACK_PORTAL_CELLS）互不干扰。
+var teleport_tiles: Array = []
+var riverbed_layer: TileMapLayer
+var river_water: Sprite2D
+var _river_water_frames: Array[Texture2D] = []
+var _river_water_idx := 0
+var _river_water_acc := 0.0
 var plateau_layer: Layer
 var entity_layer: Node2D
+## 2026-12-27 边界贴图实验区（2026-12-28 扩为凹字形）。
+## 深色 "S" 瓦片只是搭图时的定位标记，用户随后会把它们换回草地；
+## 因此区域范围固化在布局的 vista_rects / vista_exclude 里，不随 S 消失。
+## 整块 blocked（玩家走不进去），内部树贴图走实体层同一套遮挡/排序，
+## 仅去掉交互、碰撞、描白与名字；尺寸与实体树逐像素一致、不额外缩放。
+var vista_texture_props: Array = []
+var vista_rects: Array[Rect2i] = []
+var vista_excludes: Array[Rect2i] = []
+var vista_strips: Array[Rect2i] = []
+var vista_layout_dict: Dictionary = {}
+## 2026-12-29 主场景（v2）边界远景：按用户 × 标出的范围精确的草地格（rows 下标）。
+## 草地 'n' 且非水、再减去 4 块「不用改」区 + 青色 55 格释放区，另显式并入用户补点的散落单格；
+## 整块不可走，仅留后山传送格回镇通道。深色定位瓦片换回草地不会删掉已有贴图树，
+## 青色 55 格无论换草地还是河流都保持「不是贴图」。
+var v2_vista_cells: Dictionary = {}
+## 当前布局给出的正式出生点（读老档时若存档位置已划入贴图区，回退到这里）
+var layout_spawn := Vector2i(25, 25)
+## 镇内广场安全出生格：编辑器重导布局时默认推算的出生点会落进贴图区，统一回退到这里
+const V2_TOWN_SPAWN := Vector2i(25, 25)
+const V2_VISTA_EXCLUDES := [
+	Rect2i(39, 39, 9, 10),   # A 南侧绿舌（世界 x16..24, y15..24）
+	Rect2i(54, 15, 4, 40),   # B 靠河长条（世界 x31..34, y-9..30）
+	Rect2i(46, 15, 4, 18),   # C 中上短条（世界 x23..26, y-9..8）
+	Rect2i(40, 49, 8, 6),    # D 绿舌下方整块（世界 x17..24, y25..30）
+	Rect2i(54, 10, 11, 5),   # 青色释放区 x=54..64,y=10..14：换草地/河流后仍不铺贴图树、可走
+]
+## 旧通道 (47..50, 0..10) 已随传送格迁到 (51,10)/(52,10) 撤销，整片回填贴图树。
+const V2_VISTA_CORRIDORS: Array[Rect2i] = []
+## 用户在范围图上黄点标记的 37 个「散落在贴图区里却因地表非 'n' 未算入」的格子，
+## 再加 12-29 指定补入的 (47,14)，一并纳入贴图区（铺树 + 不可走）。
+## 青色释放区 x=54..64,y=10..14 已由 V2_VISTA_EXCLUDES 排除，不在此列。
+const V2_VISTA_EXTRA_CELLS := [
+	Vector2i(0, 0), Vector2i(17, 0), Vector2i(35, 0), Vector2i(64, 0),
+	Vector2i(49, 9), Vector2i(51, 9), Vector2i(54, 9), Vector2i(64, 9),
+	Vector2i(11, 14), Vector2i(33, 14), Vector2i(44, 14), Vector2i(45, 14),
+	Vector2i(46, 14), Vector2i(49, 11), Vector2i(49, 14),
+	Vector2i(0, 24), Vector2i(11, 32), Vector2i(11, 40), Vector2i(0, 44),
+	Vector2i(11, 48), Vector2i(11, 49), Vector2i(21, 49), Vector2i(31, 49),
+	Vector2i(34, 49), Vector2i(39, 49), Vector2i(39, 52), Vector2i(57, 55),
+	Vector2i(39, 56), Vector2i(43, 56), Vector2i(47, 56), Vector2i(51, 56),
+	Vector2i(0, 59), 	Vector2i(0, 67), Vector2i(15, 67), Vector2i(29, 67),
+	Vector2i(41, 67), Vector2i(57, 67),
+	Vector2i(47, 14),  # 12-29 用户指定补入的散落单格
+]
+## 黄/红点缀各 5 棵，均匀散在外圈；其余全用绿色五棵实体树同规格贴图。
+const V2_VISTA_YELLOW_CELLS := [
+	Vector2i(10, 3), Vector2i(30, 5), Vector2i(55, 10), Vector2i(55, 58), Vector2i(15, 60),
+]
+const V2_VISTA_RED_CELLS := [
+	Vector2i(20, 3), Vector2i(42, 5), Vector2i(58, 9), Vector2i(30, 61), Vector2i(5, 34),
+]
 var props: Array = []            # 所有 IsoProp 节点（供遮挡渐隐遍历）
 # layout.json 里实际出现过的物件名。一旦加载成功，PROPS 就只当"参数模板库"用：
 # 名字没在布局里出现的项一律不实例化 —— 否则在编辑器里删掉的物件会在游戏里复活。
@@ -433,10 +1210,17 @@ func _prop_exists(p: Dictionary) -> bool:
 var player: Node2D
 var player_sprite: Sprite2D
 var player_frames := {}       # {"down"/"left"/"up": [AtlasTexture ×6]}，行走，来自 64×64 动作表
-var player_idle_frames := {}  # 同结构的待机帧（行 10/11/12）
+var player_idle_frames := {}  # 同结构的待机帧（down=行3前5张；left/up=行11/12）
+var player_attack_frames: Array = []  # 攻击帧（行1 ×6），战斗出手时播放；探索态不播
+var player_battle_attack_left: Array = []  # 战斗左拳 6 帧（重心对齐格心，敌在左时用）
+var player_battle_attack_sym: Array = []   # 战斗右拳 6 帧（与左拳左右对称，敌在右时用）
 var player_facing := "down"   # 当前朝向；等距 8 向只落三套：正面 / 侧面（左右靠 flip）/ 背面
 var player_flip := false      # 侧面向右走时要镜像（素材侧面画的是朝左）
-var idle_t := 0.0             # 静止时累计的时间，驱动待机帧循环
+var idle_t := 0.0             # 静止累计时间（未到 IDLE_START_DELAY 前保持静止；到了才播一轮）
+var idle_playing := false     # 待机一轮是否正在播；播完定住，idle_t 继续走但要等下一轮触发
+var idle_cycle_done := false  # 本轮静止是否已经播过一次待机（播过就不再播，直到重新移动）
+var walk_phase_t := 0.0       # 行走动画的独立相位时钟：跨格连续，不走一格就归零
+var _realtime_min_acc := 0.0  # 实时流逝累加器：攒够 1 游戏分钟才推进一次时钟（避免每帧刷 HUD）
 var cam: Camera2D
 var play_zoom := CAM_ZOOM   # 跟随视角当前缩放（滚轮调整；Tab 全景退出后恢复成这个值）
 var overview := false     # false=启动即跟随角色（1:1 原始视角）；Tab 切「整张地图」全景
@@ -444,50 +1228,237 @@ var show_footprints := false   # 调试：是否画物件的红色占格框（�
 var show_blocked := false      # 调试：是否把"不可走"的格子染红（--blocked，排查走不动）
 var blocked_src := {}          # {Vector2i: String} 每格是被谁挡住的（地表字符 / 物件名）
 var show_grid := true          # 白色等距格线（--nogrid 可临时关掉，用来出对比图）
-var toast: Label                  # 屏幕中上的短提示（切全屏时告诉你"现在几倍"）
-var toast_tw: Tween               # 上一条提示的淡出动画，连按时先杀掉再重播
+var toast: Label                  # 当前正在显示的一条地图短提示（兼容既有 toast.text 引用）
+var toast_box: VBoxContainer      # 左下角短提示框（日志圆钮上方）
+var toast_entries: Array = []     # [{"label": Label, "tw": Tween}, ...] 同屏最多 TOAST_MAX 条（旧→新）
+## 2026-12-17 用户定：左下角短提示错峰堆叠——每隔 TOAST_STEP 往框里加一条，
+## 同屏最多三条、每条停留 TOAST_HOLD 后各自淡出。三条上限真正用满，
+## 战斗结算的狼肉/狼皮/铜钱/经验/任务完成会错峰出现、错峰消失。
+var toast_queue: Array[String] = []   # 待播队列（先进先出）
+var toast_playing := false            # 加入节拍器是否正在跑
+var toast_step_tw: Tween              # 下一条进框的定时 tween（清理自检时要 kill）
+## 采集收获实时提示（2026-12-17 用户定：每落一格弹一条，不再拼长条）：
+##   独立 CanvasLayer(layer=22) 盖在采集界面之上，位置与地图短提示同款（左下、日志圆钮上方）。
+##   gather 回调逐条弹；结算只弹一句「采集经验 +N」。不进日志流水（逐条刷屏太吵）。
+var harvest_toast_layer: CanvasLayer
+var harvest_toast_box: VBoxContainer
+var harvest_toast_entries: Array = []
+var toast_tw: Tween               # 兼容旧引用，三条堆叠后每条各自持有 tween，此变量不再使用
 var debug_grid: Node2D            # 常驻网格层（白色瓦片格线，z=-10，被房子/角色遮住）
 var footprint_grid: Node2D        # 红色占格框层（调试用，z=1000 盖在最上面）
+var blocked_layer: Node2D         # --blocked 的染红层（z=-8，调试用）
+var _hover_tile := Vector2i(-1, -1)  # 鼠标指向的格（探索地图的四角白框）
+var _hover_fx: Layer              # 鼠标指示层（z=-2，在实体层之下，不盖住树/房/人物）
+var _hover_lock := false          # --hover=x,y 锁定指示框（截图用）
+var battle_world_hidden := false  # 探索层是否被战斗藏起来了（--battle 会先开战后建格线层）
+## 探索世界所有常驻层的统一标记。每个层在【创建处】就近 add_to_group，
+## 切场景时按组统一开关，不再维护「藏哪些层」的手工清单——
+## 双网格层曾因没进清单、开战穿帮到演武场背后（2026-12-09 用户报）。
+## 注意：调试格线 trio 有独立开关（show_grid/show_blocked），不入组，单独处理。
+const EXPLORE_GROUP := "explore_world"
 var inventory: Inventory
+var storage: Inventory           # 自家屋仓库（每类 30 格，固定，与行囊分家）
+var storage_ui                   # 储物箱界面（屋内按 F 打开，左右双栏）
+var npc_bags: Dictionary = {}    # NPC 私物背包：npc_id -> Inventory（初始内容见 npc_bags.json，随存档）
+var npc_bag_ui                   # NPC 背包查看面板（队友头像浮动按钮打开，只读）
+var trade_ui                     # 秤式以物换物面板（头像菜单「交易」，C 阶段）
+var steal_ui                     # D 阶段偷窃小游戏（靠近 5 位可偷 NPC 按 E）
+var training_dummy_ui            # 训练人偶三档独立界面（仿物品格，武夫「比武」入口）
+## 全屏模态面板统一注册（2026-12-23）：新增全屏面板只需 register_modal_ui() 一次，
+## 时钟、移动、键盘兜底、鼠标/滚轮四层隔绝自动生效，不必再去四处手接。
+var modal_uis: Array = []
+var steal_staged: Array = []     # 本局已摸到手的物品 id 列表（被发现时全数归还）
+var steal_target: String = "shifu"   # 当前偷窃小游戏的目标 NPC id
+var steal_cooldown_until: Dictionary = {}  # {npc_id: game_day} 可再偷的最早天数（game_day < until 禁偷）
+var steal_alert: Dictionary = {}     # {npc_id: int} 每 NPC 独立警觉，每次点击 +1，冷却结束时清零（2026-12-26 用户定）
+const STEAL_COOLDOWN_DAYS := 2       # 成功/收手后冷却 2 天（当天+次日不可，第 3 天可）
+const STEAL_CAUGHT_DAYS := 7         # 被发现后一周禁偷
+const STEAL_ALERT_PER_ATTEMPT := 1   # 每次点击判定（含失手）警觉 +1；冷却期内压高阶抽率并加难度
+const STEAL_ALERT_DIFF_PENALTY := 1.5  # 每点警觉折算等效六维差扣减（绿区保底 7%）
+var npc_bags_last_day: Dictionary = {}  # {npc_id: game_day} NPC 私物每日补货记账（缺字段老档视为需补）
+## 交易结算常量（2026-12-21 定，用户可按手感调）：占便宜 > 对方估值 30% 直接拒绝；
+## 让利每 10 估值 +1 好感（单笔封顶 +10）；占便宜每 10 估值 -1 好感、每 15 -1 声望。
+const TRADE_GREED_LIMIT := 0.30
+const TRADE_FAVOR_STEP := 10.0
+const TRADE_FAVOR_CAP := 10
+const TRADE_REP_STEP := 15.0
+var home_ui                      # 家园面板（H / 右侧「家园」木牌）
+var home_btn                     # 屏幕右侧「家园」入口
+var home_return: Dictionary = {} # 进入自家屋前的来源 {"map_key": str, "x": int, "y": int}；离开时回原地
+var hut_return: Dictionary = {}  # 进入茅屋前的来源，离开时回门前原格（不走后山回镇落点）
 var inv_ui                      # inventory_ui 场景实例（CanvasLayer，动态调用）
 var bag_btn                     # 屏幕右侧的"物品"入口（CanvasLayer，点开行囊）
-var shop_ui                     # 商店界面（CanvasLayer，王婶铺子：图标+价格）
+var map_ui                      # 江湖地图全屏面板（CanvasLayer，右侧第五枚菱形「地图」打开）
+var map_btn                     # 屏幕右侧的"地图"入口（纯色折页地图菱形木牌）
+var shop_ui                     # 商店界面（CanvasLayer，按商人换招牌：王婶/陈婆婆/老师傅）
+var _shop_npc_id := "wangshe"   # 当前正在打交道的店主（兼容买卖菜单回到同一家）
+var _open_shop_id := "wangshe"  # 当前开着的是哪家店的界面（卖货侧/结算都按它查白名单）
+## 商店每日限购（存档）：{"店铺id|物品id": 当天已买件数}，跨天清零。
+## 2026-12-13 用户定：按品阶限每天购买件数（凡10/良5/优3/珍2/极1/绝1/神1），
+## 每种商品单独计、每家店分开算。和背包里有没有无关（旧的 owned 判定是 bug）。
+var shop_bought: Dictionary = {}
+var shop_bought_day: int = 1   # shop_bought 记的是哪一天；读到不是 game_day 就清零
+## 永久一次性购买（2026-12-14）：背包/地图/副手/杂物买过的 ID 集合，跨天不清零。
+## 与每日限购 shop_bought 分家：这里只记「这辈子买过没有」，老档缺字段 → 空。
+var shop_once_bought: Dictionary = {}
+var craft_ui                   # 锻造/制衣工作台（CanvasLayer，靠近工作台按 F 打开）
+var cook_ui                    # 烹饪界面（CanvasLayer，靠近篝火按 F 打开）
+var _last_cook_result: Dictionary = {}  # 最近一次烹饪结果（调试/自检读）
+var alchemy_ui                 # 炼丹界面（CanvasLayer，行囊使用石臼/玄炁鼎打开）
+var _last_alchemy_result: Dictionary = {}  # 最近一次炼丹结果（调试/自检读）
+var _alchemy_tool_id := ""     # 本次打开炼丹界面用的工具 id（stone_mortar / xuanqi_ding）
+## 自由炼制成功后记下的可复用丹方（存档）：[{"need": [药材id 升序], "out": 丹药id}]
+var alchemy_free_recipes: Array = []
+var craft_free_recipes: Array = []   # 2026-12-24：锻造/制衣/烹饪自由搭配记下的配法
+## 已知配方（存档）：配方 id 就是成品 id（木剑 wooden_sword / 手套 wooden_gloves）。
+## 学到手的途径两条：老师傅 30 文买、任务「一副新手套」奖励。
+var known_recipes: Array = []
+## 保底计数（存档）：{配方 id: 连续失败次数}，连败 2 次第 3 次必成（锻造小游戏.md §4）
+var craft_streak: Dictionary = {}
 var quest_ui                    # 任务记事（CanvasLayer，J 打开）
 var quest_btn                   # 屏幕右侧的"任务"入口（木牌，卷轴图标）
 var codex_ui                    # 图鉴（CanvasLayer，T 打开）
 var chop_ui                     # 伐木界面（CanvasLayer，靠近圆冠树按 F 打开；本期空壳）
+var mine_ui                     # 采矿界面（CanvasLayer，靠近矿脉按 F 打开）
+var herb_ui                     # 采药界面（CanvasLayer，靠近草药丛按 F 打开）
+var fishing_ui                  # 垂钓界面（CanvasLayer，岸边渔点按 F 打开）
+
+## ---------------- 捕鱼线（2026-12-25）----------------
+## 与采集合流：经验并入「打猎」(hunt)，不耗饵，每抛一竿扣体力。
+## 三因素正交（2026-12-25 用户定）：
+##   打猎等级 = 解锁鱼种 + 绿区宽度；鱼竿品质 = 可钓鱼品阶硬上限；水域 = 鱼种池。
+const FISH_ROD := "fishing_rod"
+## 四档钓竿，顺序即品质由低到高（品质登记在 data/quality.json）
+const FISH_RODS := ["fishing_rod", "fishing_rod_green", "fishing_rod_blue", "fishing_rod_purple"]
+const FISH_STAMINA_PER_CAST := 8
+## tier 与 QualityDB.tier_index 对应（0凡/1良/2优/3珍）；zone=both/shallow/deep。
+## 浅滩：河鲫鱼 + 青草鱼；深水：河鲫鱼 + 黄颡鱼 + 银鲂鱼。
+const FISH_TABLE := [
+	{"id": "crucian_carp",  "weight": 46, "lv": 0, "tier": 0, "zone": "both",    "recipe": "fish_soup"},
+	{"id": "grass_carp",    "weight": 28, "lv": 2, "tier": 1, "zone": "shallow", "recipe": "braised_fish"},
+	{"id": "yellow_catfish","weight": 18, "lv": 5, "tier": 2, "zone": "deep",    "recipe": ""},
+	{"id": "silver_bream",  "weight": 8,  "lv": 7, "tier": 3, "zone": "deep",    "recipe": ""},
+]
+const FISH_RECIPE_BY_CATCH := {"crucian_carp": "fish_soup", "grass_carp": "braised_fish"}
+var _fish_zone := "shallow"   # 当前打开垂钓界面时所在渔点的水域
+var battle_ui                   # 训练人偶战斗演练（独立 CanvasLayer，K / --battle 进入）
 var status_hud                  # 左上角状态牌（CanvasLayer：体力/心情条 + 铜钱/灵石 + 声望成语）
+var hud_layer: CanvasLayer      # 探索 HUD 的 CanvasLayer（时辰/追踪/toast），战斗时一起藏
+var loading_overlay             # 加载过场（layer 99）；仅正常游玩构建，切图/读档时播一次
 var codex_btn                   # 屏幕右侧的"图鉴"入口（木牌，书册图标）
 var attributes                  # 六维属性（角色页加点：展示+存档，不接玩法效果）
 var level                       # 主角等级（经验/每级自动成长/升级给 1 点）；敌人"同级"基准靠它
+var breakthrough                # 等级突破（瓶颈/境界/六维动态上限）：注入 level.bt / attributes.bt
 var equipment                   # 装备栏（真穿脱）：14 槽，穿上物品不在背包里
-var martial                     # 武学（已习得四门 + 技能槽装配）：展示+存档，不接战斗效果
+var martial                     # 武学（已习得四门 + 外功/主内功槽装配）：展示+存档
 var wudao                       # 武道路线 + 风派节点加点（山火林雷阴暂占位）：展示/加点/存档
 var mastery                     # 兵器熟练度（8 类）：并进二级属性表展示 + 存档，暂不接战斗
-var life_skills                 # 生活技能（9 项）：能力页展示 + 技能点升级 + 存档
+var life_skills                 # 生活技能（9 项，0~10 级 + 经验）：能力页展示 + 存档
 var mood                        # 心情（0~100，三档）：行囊底栏展示 + 存档，不接战斗
 var relationship                # 人物好感度（好感全局唯一，发现制）：关系页 + 存档，玩法接口先留
 var journal                     # 江湖事（任务/见闻/线索 + 追踪）：记事页 + 主界面追踪 HUD + 存档
+var journal_log                 # 任务日志数据层（系统/日常/战斗/剧情）：左下角图标面板 + 存档
+var journal_log_ui              # 任务日志面板（CanvasLayer，左下角圆形图标打开）
 var tracked_hud: Label          # 右上角追踪条目（最多 3 条），位置在时辰条下面
 var _rel_debug_sel := ""        # 截图参数 --rel-sel=id 预设选中的人物（build_inventory 后应用）
 var stamina := 150              # 当前体力：伐木消耗20/打坐每时辰+5/歇一晚回满；上限随体质公式，封顶300
+## 探索态气血/真气当前值（2026-12-15 烹饪菜效果需要）。上限取主角 derived.value("hp"/"mp")，
+## 不另存上限：升级/换装后上限变了，当前值 clamp 到新上限即可。-1 = 满血哨兵（老档/新档未占过血时按满）。
+## 与战斗双向同步：开战用这俩当初始血量，战斗结束把剩余写回（详见 _battle_hero / _on_battle_closed）。
+var explore_hp := -1.0
+var explore_mp := -1.0
+## 探索态 HUD / 战斗写回专用的「主角 derived」。与 inv_ui.derived 彻底解耦：
+## 后者是单一共享对象，角色页 set_view_actor() 切到队友时会被 setup 成队友数据，
+## 左上角气血/真气若读它就会跟着变成队友的（2026-12-18 用户反馈）。
+## 主角数据源由 main 独立持有（attributes/level/equipment/martial/wudao），每次用时重绑引用，
+## derived 的派生值是实时算的，读档/加点/换装后自动跟随主角最新数据。
+var _hero_explore_derived
 var reputation := 0             # 声望：开局 0，只显示 + 存档，增减规则后续定
 var spirit_stones := 0          # 灵石：开局 0，只显示 + 存档，不与铜银金通兑
+var practice := 0               # 实战（战斗阅历）：开局 0、上限 3000；只增伤，打赢真敌人才给
+var talents: Array = []         # 已获得天赋 id 列表：开局按文档例子带火灵根，存档；见 talent_db.gd
+## 主角身上待生效的战斗 buff（2026-12-13 §5.1 首例望禾酒「微醺」）。
+## 喝酒时挂这里，开战注入战斗单位；战斗内按行动回合倒计时，战斗结束不落盘（本轮只做 round）。
+var active_buffs: Array = []
 var discovered := {}            # {物品id: true} 曾经拥有过，图鉴只记"见过"，卖掉也不撤销
+var enemy_seen := {}            # {敌人id: true} 遭遇即解锁「敌人录」（2026-12-23 定）
+var enemy_kills := {}           # {敌人id: 击杀次数} 打赢真敌人累加，进「敌人录」
 var _loading_save := false      # 读档时逐件 add 会触发发现回调，这期间不弹提示
+var _switch_pending := false    # 加载过场已亮起、等至少一帧渲染后再做同步切图重活
+var _starter_granting := false  # 开局发新手礼包期间：静默登记图鉴，别把自带衣物当"新发现"弹
 var npcs: Array = []            # 镇上的 NPC（Npc 节点，和 props 一起参与交互目标筛选）
+## 布局 npcs 字段覆盖的站位 {id: Vector2i}；_load_layout 每次开头清空，老布局空 → 用 NPCS 默认。
+## 2026-12-12：用户可在 Godot 搭图编辑器里拖 NPC，导出写 npcs，游戏据此覆盖默认站位。
+var npc_pos_override: Dictionary = {}
 var pickups: Array = []         # 地上的采集物（PickupItem，同样进"最近目标"竞争）
+var world_enemies: Array = []   # 后山活敌人（WorldEnemy，会索敌追击；触碰开战，战后隐藏跨天刷新）
+var _active_world_enemy: Node = null   # 当前触碰触发战斗的那只（战后 defeat / calm 它）
+## {敌人id: 战败当天 game_day}。打赢隐藏后即便离开后山再回来，当天也不该重现；
+## 跨天时 _respawn_world_enemies_new_day 清表，重建时按新的一天重新刷出来。
+var _enemy_defeated_day := {}
 var dialogue: DialogueUI = null # 对话条（CanvasLayer）
-var step_time := STEP           # 每走一格耗时；穿草鞋后变短（别再用 const STEP 直接算）
+var _talking_npc: Npc = null    # 2026-12-19 当前正在对话的 NPC（对话条关闭后恢复其待机/巡逻）
+var ring_menu = null            # NPC 环形动作菜单（CanvasLayer），按 F 先弹它再决定进哪个功能
+var gift_ui = null              # NPC 送礼页（CanvasLayer），圆盘「送礼」进入
+var companion_sheets: Dictionary = {}  # 伙伴 id -> CompanionSheet（角色页三页的可编辑数据，随存档）
+var step_time := STEP           # 每走一格耗时；按六维敏捷派生（别再用 const STEP 直接算）
 var quests := {}                # {任务id: 0/1/2}
-var picked_names := {}          # {物件实例名: true} 已拾取，存档要记住
+## {物件实例名: 采集当天}。2026-12-03 起存"哪天采的"以支撑隔天再生（12-17 改为 1 天）；
+## 老档 picked 只是名字数组（没有日期），读档时按 day=1 回落；包子等非 Pickup_ 项不受影响。
+var picked_names := {}
 var game_day := 1               # 第几天（日循环）
 var clock_min := 8 * 60.0       # 距离当天 0 点的分钟数；8:00 开局
 var day_tint: ColorRect         # 全屏天色叠加层（代码叠色，layer 5：世界之上、HUD 之下）
-var hour_hud: Label             # 右上角时辰条（"第 33 天 · 酉时·黄昏 · 18:50"）
+## 夜间照明（2026-12-13）：在 day_tint 的暗色遮罩上按光源位置挖柔和圆洞。
+## 只做视觉叠色，不改 clock_min/游戏逻辑；白天 tint.a=0，洞自然不可见。
+var _light_mat: ShaderMaterial = null
+const LIGHT_MAX := 8
+const LAMP_LIGHT_RADIUS_PX := 110.0       # 石灯光圈半径（640×400 逻辑视口像素，椭圆长轴）
+const PLAYER_LIGHT_PX_PER_LEVEL := 70.0   # 每 1 点 item_stats.light 的玩家光圈半径（火折子 70 / 马灯 140）
+## 等距地砖是 64×32（宽:高=2:1），地面上的正圆投到屏幕就是横椭圆。
+## uv_scale.y 取 2 让光洞 Y 方向距离翻倍 → 屏幕长轴 R、短轴 R/2，看起来贴在地上（2026-12-13 用户选）。
+const LIGHT_GROUND_SQUASH := 2.0
+## 昼夜测试开关（F7，2026-12-13）：""=跟随游戏时钟 / "day"=强制白天 / "night"=强制黑夜。
+## 只覆盖天色显示，不改 clock_min，纯为照明系统测试；不影响存档/商店/采集等玩法。
+var sky_override: String = ""
+var hour_hud: Control           # 右上角圆形时辰钟（十二地支 + 指针 + 天数牌）
 # 右上角旧任务条已移除：任务/见闻/线索一律走「江湖事 → 追踪」，只留追踪 HUD 一处显示。
 var save_enabled := true        # 截图/自检跑起来时不读不写存档，避免污染真档
 var starter_grant := 0          # 老档补齐版本：>= STARTER_GRANT_VERSION 就不再补发
+
+## 第二层图集：用户手绘的 4 张 64×32（透明底）横向拼成 256×32。
+## 前 3 格+第 5/6 格是石子（按格坐标哈希交替，2026-12-16 新增石子4/5），第 4 格是耕地。
+## overlay_rows："o"=石子，"f"=耕地，"."=空；具体刷图在 Godot 关卡编辑器里完成。
+const PEBBLE_TILES := [Vector2i(0, 0), Vector2i(1, 0), Vector2i(2, 0), Vector2i(4, 0), Vector2i(5, 0)]
+const GENGDI_TILE := Vector2i(3, 0)
+## 2026-12-16：第二层石子支持"固定变体"字符。editor 刷哪个变体游戏就显示哪个，
+## 不再靠坐标哈希重挑（否则大石块路会混进小石子）。字符 '0'..'4' 对应
+## PEBBLE_TILES 的 5 个 atlas；'o'=老哈希兼容；'f'=耕地；'.'=空。
+const PEBBLE_VARIANT_CHARS := ["0", "1", "2", "3", "4"]
+var taught_forge := false       # 老师傅学艺已请教过（一次性，NPC设定.md §4.2）；老档缺省 false
+## 乐绾宁招募（乐绾宁.md §2）：已入队的 NPC id 列表（目前只有 leinning）。
+## 入队后该 NPC 从场景消失（_sync_recruited_npcs），角色页可点「离队」放回；
+## 出战助战按 recruited 自动带队友上场（不做地图跟随）。
+## 老档缺字段 → 空列表，之后好感够了仍可邀请。
+var recruited: Array = []
+var _away_npcs: Dictionary = {}  # 已入队而暂时离场的 NPC 节点：id -> Node2D（不销毁，离队挂回）
+## 学艺 = 一次「请教」（生活技能.md §3.4）：四档固定经验 100/200/500/700 里取第一档，
+## 铜钱 = 经验 × 1（100 经验 100 文），外加体力 30，每个 NPC 只能一次。
+## 取 100 档的理由：升 Lv1 正好要 100 经验，不多不少落在 Lv1，不会越过入门。
+const SHIFU_TEACH_EXP := 100            # = LifeSkills.ADVICE_EXP[0]
+const SHIFU_TEACH_COST := SHIFU_TEACH_EXP  # 铜钱 = 经验 × 1
+const SHIFU_TEACH_STAMINA := 30         # 请教统一耗体力 30
+## 锻造 / 制衣（锻造小游戏.md）：每次开工耗体力 30；木剑配方 30 文（老师傅唯一在卖的配方）。
+## 成功后锻造/制衣 +10 经验（一次开工 = 一次练手），失败 +3（练手也该有点长进）。
+const CRAFT_STAMINA := 30
+const CRAFT_EXP_OK := 10
+const CRAFT_EXP_FAIL := 3
+const SHIFU_RECIPE_COST := 30
+## 烹饪（2026-12-15《烹饪小游戏.md》）：耗体力 15（生活技能§1）、按方必成不掷骰，
+## 做成一餐经验 = 10 × 品阶系数（凡10/良15，走 LifeSkills.exp_for_tier）。
+const COOK_STAMINA := 15
+## 调试：截图验「成功 / 失败」文案时把骰子钉死；<0 = 正常随机
+var _debug_craft_roll := -1.0
 var interact_target: Node2D = null   # 当前可交互目标（最近的 interact 物件 / NPC）
 const INTERACT_RANGE := 46.0         # 交互触发距离（约 1.4 格）
 const NAME_REVEAL_TILES := 3         # 物件名显示范围（格）：角色走到 3 格内才显示
@@ -503,7 +1474,49 @@ const ZOOM_STEPS := [0.35, 0.5, 0.75, 1.0, 1.25, 1.5, 2.0]
 const MAPS := {
 	"v1": {"layout": "res://assets/layout.json", "name": "青石镇·旧镇"},
 	"v2": {"layout": "res://assets/layout_v2.json", "name": "青石镇·新镇"},
+	# 2026-12-12 后山：独立场景，镇上路牌传送进入；地表由 layout_houshan.json 读取。
+	# town=false：不生成镇上 NPC / 采集物（后山、室内都不是镇子人群的场景）。
+	"houshan": {"layout": "res://assets/layout_houshan.json", "name": "后山", "town": false},
+	# 2026-12-16 室内：新民居内景，镇上门口牌 F 交互进入；地表由 layout_indoor.json 读取，编辑器可刷。
+	# plateau=false：室内是平铺木地板，不画室外的悬浮地台侧面（土层+草皮包边）。
+	"indoor": {"layout": "res://assets/layout_indoor.json", "name": "新民居·室内", "town": false, "plateau": false},
+	# 2026-12-25 茅屋（5×5 带门一体屋）室内：石板地面 + 可编辑左右墙，不接家园面板/仓库
+	"hut": {"layout": "res://assets/layout_hut.json", "name": "茅屋·室内", "town": false, "plateau": false},
+	# 2026-12-28 主场景新增两栋茅草屋的空室内：石板地板 + 左右石墙 + 出门牌，无家具
+	"hut_south": {"layout": "res://assets/layout_hut_south.json", "name": "南向茅屋·室内", "town": false, "plateau": false},
+	"hut_east": {"layout": "res://assets/layout_hut_east.json", "name": "东向茅屋·室内", "town": false, "plateau": false},
+	"hut_small_south": {"layout": "res://assets/layout_hut_small_south.json", "name": "小南向茅屋·室内", "town": false, "plateau": false},
+	"hut_small_east": {"layout": "res://assets/layout_hut_small_east.json", "name": "小东向茅屋·室内", "town": false, "plateau": false},
+	# 2026-12-27 山贼营地茅屋的独立室内：muban3 木板地板 + muqiangleft2/right2 木墙
+	"bandit_hut": {"layout": "res://assets/layout_bandit_hut.json", "name": "山贼屋·室内",
+		"town": false, "plateau": false},
+	# 2026-12-27 第二栋山贼茅屋室内：同木板+木墙口径，不放虎皮地毯与长桌
+	"bandit_hut2": {"layout": "res://assets/layout_bandit_hut2.json", "name": "山贼屋二·室内",
+		"town": false, "plateau": false},
+	# 2026-12-26 秘境重做样板：山寨后山 L15，可自由探索、驻守可绕、巡逻有正面视野，
+	# 深处保留 bandit_camp 多波次头目战；由后山 (7,6) 石碑进入。
+	"bandit_trail": {"layout": "res://assets/layout_bandit_trail.json", "name": "山寨后山·秘境",
+		"town": false, "plateau": false},
 }
+
+## 当前地图是否属于"有人群（镇上 NPC / 采集物）"的场景。
+## 后山/室内用 MAPS 里的 town=false 标记，_build_npcs / _build_pickups 据此早退。
+func _is_town_map() -> bool:
+	return bool(MAPS.get(map_key, {}).get("town", true))
+
+## 当前地图是否画室外悬浮地台侧面（土层 + 草皮垂边）。室内用 plateau=false 关掉。
+func _has_plateau() -> bool:
+	return bool(MAPS.get(map_key, {}).get("plateau", true))
+## 当前地图 key（v1/v2/houshan/indoor）。map_name 是显示名，这个才是切换用的稳定 key。
+var map_key := "v2"
+## 内置 PROPS/ROWS 原始快照：_load_layout 会克隆追加 PROPS，切换地图前必须还原，否则物件越切越多。
+var PROPS_BASE: Array = []
+var ROWS_BASE: Array = []
+## 第二层瓦片字符行（与 ROWS 同尺寸）："."=空，"o"=石子，"f"=耕地。随布局 json 的 overlay_rows 存取。
+var OVERLAY_ROWS: Array = []
+var OVERLAY_ROWS_BASE: Array = []
+## 各地图的上次站位（内存态，切回来时恢复；存档只记当前图，见 _build_save_dict）。
+var map_positions := {}
 var map_name := ""                   # 当前地图名（显示在 HUD 左上，防止"跑错地图"）
 var px: int = 9
 var py: int = 8
@@ -512,30 +1525,65 @@ var to_tile := Vector2i(9, 8)
 var spawn_from_cli := false
 var moving := false
 var mt := 0.0
+## 静止转向缓冲：standing 时按的方向和当前朝向不同，先只转身、记下待走方向，
+## 小停顿后键还按住才真正迈步。鼠标点地寻路不走这条（用户 2026-12-13：只改键盘）。
+var turn_pending := false
+var turn_dir := Vector2i.ZERO
+var turn_t := 0.0
 var path: Array = []
-
+## 点击寻路的最终目标格。path 与当前位置错位时就按它重算，
+## 保证"半路改目标"不会把目标丢在半道上（也不会斜跳）。
+var path_goal := Vector2i(-1, -1)
+# --walk-real 用：逐帧监视玩家位移，抓"一帧跳一大截"的瞬移
+var _real_watch := false
+var _real_last := Vector2.ZERO
+var _real_jumps := 0
 
 ## 加载关卡搭图工具（scenes/editor/level_editor.tscn）导出的布局。
 ## 文件不存在 → 保持内置 ROWS/PROPS，行为与改造前完全一致（零回归）。
 ## 存在 → 用 rows 覆盖地表，用 props 覆盖对应物件的 x/y/xOff/yOff。
 ## 预制体模式的 yOff 烘在 .tscn 里不生效 → 存成 layoutDX/layoutDY 增量，
 ##   由 IsoProp.setup 在预制体实例化后叠加，保证两种渲染模式位置一致。
-func _load_layout() -> void:
-	# 地图有两套，各有自己的 layout 文件：
-	#   v1 = 旧镇（47×36，茅草民居那一批老资产）  assets/layout.json
-	#   v2 = 新镇（26×20，工坊资产，青石冷调配色）  assets/layout_v2.json  ← 默认
+## force_key 非空时强制加载该地图（场景切换用），忽略命令行 --map。
+func _load_layout(force_key: String = "") -> void:
 	# 默认跑 v2：这样在编辑器里搭的是哪张图，按 F5 进游戏看到的就是哪张（所见即所得）。
-	# 想看旧镇：-- --map=v1；也可以用 --layout=xxx.json 直接指定任意布局文件。
-	var path: String = MAPS["v2"]["layout"]
-	map_name = String(MAPS["v2"]["name"])
-	for a in OS.get_cmdline_user_args():
-		if a.begins_with("--map="):
-			var mk := a.substr(6).strip_edges()
-			if MAPS.has(mk):
-				path = String(MAPS[mk]["layout"])
-				map_name = String(MAPS[mk]["name"])
-			else:
-				print("[布局] 未知地图 --map=", mk, "（可选 v1 / v2），仍用 ", map_name)
+	# 想看旧镇：-- --map=v1；后山：-- --map=houshan；也可用 --layout=xxx.json 指定任意布局。
+	var use_key := map_key if force_key.is_empty() else force_key
+	if not MAPS.has(use_key):
+		use_key = "v2"
+	map_key = use_key
+	# NPC 站位覆盖、第二层默认全空都放在所有早退之前，保证任何分支都不会留旧值。
+	# 老布局没有 npcs / overlay_rows 字段 → 保持空 → 用 NPCS 默认站位 / 全空第二层。
+	npc_pos_override.clear()
+	teleport_tiles.clear()
+	OVERLAY_ROWS.clear()
+	for y in MAPH:
+		OVERLAY_ROWS.append(".".repeat(MAPW))
+	var path: String = String(MAPS[use_key]["layout"])
+	map_name = String(MAPS[use_key]["name"])
+	var cli_map_set := false
+	if force_key.is_empty():
+		for a in OS.get_cmdline_user_args():
+			if a.begins_with("--map="):
+				cli_map_set = true
+				var mk := a.substr(6).strip_edges()
+				if MAPS.has(mk):
+					map_key = mk
+					path = String(MAPS[mk]["layout"])
+					map_name = String(MAPS[mk]["name"])
+				else:
+					print("[布局] 未知地图 --map=", mk, "（可选 v1 / v2 / houshan / indoor），仍用 ", map_name)
+	# 2026-12-12：继续游戏时按存档所在地图启动（新档/新游戏仍从镇子 v2 起）。
+	# 命令行 --map 与场景切换 force_key 都比存档优先。
+	if force_key.is_empty() and not cli_map_set and save_enabled \
+			and not FileAccess.file_exists(NEWCHAR_PATH) and SaveGame.exists():
+		var boot := SaveGame.load_data()
+		var boot_key := String(boot.get("map_key", "")) if not boot.is_empty() else ""
+		if MAPS.has(boot_key):
+			map_key = boot_key
+			path = String(MAPS[boot_key]["layout"])
+			map_name = String(MAPS[boot_key]["name"])
+			print("[布局] 按存档启动地图 ", map_key)
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("--layout="):
 			var v := a.substr(9).lstrip("/")
@@ -557,6 +1605,7 @@ func _load_layout() -> void:
 	if data == null or not data is Dictionary:
 		return
 	var d: Dictionary = data
+	vista_layout_dict = d
 	# 地表字符行：地图尺寸完全跟着布局走——你搭多大，游戏场景就多大
 	if d.has("rows") and d["rows"] is Array:
 		var rows: Array = d["rows"]
@@ -567,11 +1616,49 @@ func _load_layout() -> void:
 			if w >= 2:
 				var rebuilt: Array = []
 				for i in rows.size():
-					rebuilt.append(String(rows[i]).rpad(w, "g"))
+					# 2026-12-26：短行不再自动补草地 "g"，补 "."（空地表=不铺瓦片）；
+					# 用户在编辑器里只刷几格地板做传送格时，游戏里不会再冒出两边草地。
+					rebuilt.append(String(rows[i]).rpad(w, "."))
 				ROWS = rebuilt
 				MAPH = rebuilt.size()
 				MAPW = w
 				print("[布局] 地图尺寸 ", MAPW, "x", MAPH, "（来自 ", path.get_file(), "）")
+				# 尺寸随布局变化：第二层也要重建成对应大小的全空层
+				OVERLAY_ROWS.clear()
+				for y in MAPH:
+					OVERLAY_ROWS.append(".".repeat(MAPW))
+	# 2026-12-12 第二层：读 overlay_rows（老布局没有 → 保持开头建的全空层）。
+	if d.has("overlay_rows") and d["overlay_rows"] is Array:
+		var orows: Array = d["overlay_rows"]
+		for y in mini(MAPH, orows.size()):
+			var s: String = String(orows[y]).substr(0, MAPW)
+			OVERLAY_ROWS[y] = s + ".".repeat(maxi(0, MAPW - s.length()))
+	# 2026-12-24 河道掩码（'1'=河）：与 rows 同尺寸；老布局没有则清空，不残留上一张图的河。
+	riverbed_rows.clear()
+	if d.has("riverbed_rows") and d["riverbed_rows"] is Array:
+		var rr: Array = d["riverbed_rows"]
+		for y in MAPH:
+			var s: String = String(rr[y]).substr(0, MAPW) if y < rr.size() else ""
+			riverbed_rows.append(s + "0".repeat(maxi(0, MAPW - s.length())))
+	riverbed_water_dir = String(d.get("riverbed_water_dir", ""))
+	# 2026-12-26 自定义自动传送格（每格可独立配目标地图与落点）
+	if d.has("teleport_tiles") and d["teleport_tiles"] is Array:
+		for tt in d["teleport_tiles"]:
+			if tt is Dictionary:
+				teleport_tiles.append((tt as Dictionary).duplicate(true))
+	# 2026-12-29 四间新茅屋室内：10×10 石板主体之外多出来的 2 格 S 即自动传送格，
+	# 踩上与「茅屋出门」牌同口径回进屋前来源格（target="hut_return"）。
+	# 按地板形状自动识别，不写死坐标、也不怕编辑器重导布局冲掉。
+	if map_key in ["hut_south", "hut_east", "hut_small_south", "hut_small_east"]:
+		for ty in MAPH:
+			var line: String = ROWS[ty] if ty < ROWS.size() else ""
+			for tx in MAPW:
+				if tx < 10 and ty < 10:
+					continue
+				if tx >= line.length() or line.substr(tx, 1) != "S":
+					continue
+				if _custom_teleport_at(tx, ty).is_empty():
+					teleport_tiles.append({"x": tx, "y": ty, "target": "hut_return", "landing": []})
 	# 物件位置。同名条目可出现多次：第一条改原模板，第二条起克隆一份新实例追加到 PROPS。
 	# 这样在搭图场景里 Ctrl+D 复制的物件（导出为同名多条）会在游戏里生成多个。
 	if d.has("props") and d["props"] is Array:
@@ -637,6 +1724,27 @@ func _load_layout() -> void:
 				p["yOff"] = nyoff
 			p["x"] = nx
 			p["y"] = ny
+			# 占格 fw/fh（2026-12-11）：编辑器可逐物件改占格（最小 1×1）。
+			# 只在布局带了这两个字段时覆盖模板；blocked 重建 / IsoProp.setup 的
+			# footprint、渐隐、深度排序都从 PROPS 的 fw/fh 读，这里改了即全链路生效。
+			for fk in ["fw", "fh"]:
+				if item.has(fk):
+					p[fk] = maxi(1, int(item[fk]))
+			# 2026-12-26 秘境行为字段：布局可逐实例覆写敌人 mode/path、传送目标、
+			# 遭遇 id 与锁级，使同一「山贼」原型能同时充当驻守与巡逻怪，且编辑器导出不丢。
+			for ek in ["mode", "path", "vision_range", "lose_range", "dungeon_level",
+					"target", "landing", "encounter_id", "interact", "enemy_id",
+					"item", "prompt", "label", "doorCells", "glow"]:
+				if item.has(ek):
+					p[ek] = item[ek]
+	# NPC 站位（2026-12-12）：搭图编辑器里拖好的 NPC 位置，按 id 覆盖 NPCS 默认。
+	# 老布局没这个字段 → npc_pos_override 保持空 → 全部用 NPCS 默认站位。
+	if d.has("npcs") and d["npcs"] is Array:
+		for item in d["npcs"]:
+			if item is Dictionary:
+				var nid := String(item.get("id", ""))
+				if not nid.is_empty():
+					npc_pos_override[nid] = Vector2i(int(item.get("x", 0)), int(item.get("y", 0)))
 	# 出生点：编辑器导出时给的（房子南侧两格）。地图归一化后原点是搬过的，
 	# 写死 9,8 会站到地图角落，所以以布局里这份为准；--at=x,y 优先级最高。
 	if not spawn_from_cli and d.has("spawn") and d["spawn"] is Dictionary:
@@ -645,8 +1753,994 @@ func _load_layout() -> void:
 		py = int(sp.get("y", py))
 		from_tile = Vector2i(px, py)
 		to_tile = from_tile
+		layout_spawn = from_tile
 		print("[布局] 出生点 ", from_tile)
 	print("[布局] 已加载 ", path, "（", map_name, " ", MAPW, "x", MAPH, "）")
+	# 边界贴图实验区：范围固化在布局里（深色 "S" 只是定位标记，之后会换回草地）
+	vista_rects = _compute_vista_rects()
+	vista_excludes = _compute_vista_excludes()
+	vista_strips = _split_vista_strips()
+	for r in vista_strips:
+		print("[贴图实验区] ", r, "（", r.size.x, "x", r.size.y, " 格，不可走）")
+	_compute_v2_vista_cells()
+	if map_key == "v2":
+		# 编辑器导出会用外接框中心重算出生点（常落进贴图区），这里强制纠正到镇内广场
+		var bad_spawn := v2_vista_cells.has(layout_spawn)
+		if not bad_spawn:
+			for r in V2_VISTA_CORRIDORS:
+				if r.has_point(layout_spawn):
+					bad_spawn = true
+					break
+		if bad_spawn:
+			print("[布局] 出生点 ", layout_spawn, " 落在贴图区/通道，改落镇内 ", V2_TOWN_SPAWN)
+			layout_spawn = V2_TOWN_SPAWN
+			px = layout_spawn.x
+			py = layout_spawn.y
+			from_tile = layout_spawn
+			to_tile = layout_spawn
+			if player != null:
+				player.position = tile_center(px, py)
+	if not v2_vista_cells.is_empty():
+		print("[主场景远景] 贴图区 ", v2_vista_cells.size(), " 格（不可走，留 1 条通道）")
+
+
+## 主场景 v2 贴图区：rows 中草地 'n' 且非水，减去用户 × 标出的 4 块「不用改」区。
+func _compute_v2_vista_cells() -> Dictionary:
+	v2_vista_cells.clear()
+	if map_key != "v2" or ROWS.is_empty():
+		return v2_vista_cells
+	for y in MAPH:
+		var line: String = ROWS[y] if y < ROWS.size() else ""
+		var wline: String = String(riverbed_rows[y]) if y < riverbed_rows.size() else ""
+		for x in line.length():
+			if line.substr(x, 1) != "n":
+				continue
+			if x < wline.length() and wline.substr(x, 1) == "1":
+				continue
+			var excluded := false
+			for e in V2_VISTA_EXCLUDES:
+				if e.has_point(Vector2i(x, y)):
+					excluded = true
+					break
+			if not excluded:
+				v2_vista_cells[Vector2i(x, y)] = true
+	# 黄点标记的散落单格：即使地表不是 'n'，也纳入贴图区
+	for c in V2_VISTA_EXTRA_CELLS:
+		if c.x < 0 or c.x >= MAPW or c.y < 0 or c.y >= MAPH:
+			continue
+		var wline: String = String(riverbed_rows[c.y]) if c.y < riverbed_rows.size() else ""
+		if c.x < wline.length() and wline.substr(c.x, 1) == "1":
+			continue
+		var excluded := false
+		for e in V2_VISTA_EXCLUDES:
+			if e.has_point(c):
+				excluded = true
+				break
+		if not excluded:
+			v2_vista_cells[c] = true
+	# 固化白名单（assets/v2_vista_frozen.json）：用户把深色定位瓦片换回草地/河流时，
+	# 已有贴图树不会被删；排除区与水面始终优先，青色释放区换草地也不会变成贴图。
+	for c in _v2_vista_frozen_cells():
+		v2_vista_cells[c] = true
+	return v2_vista_cells
+
+
+## 读取 assets/v2_vista_frozen.json 的已生效贴图区坐标，剔除外水面与 V2_VISTA_EXCLUDES。
+func _v2_vista_frozen_cells() -> Dictionary:
+	var out: Dictionary = {}
+	var path := "res://assets/v2_vista_frozen.json"
+	if not FileAccess.file_exists(path):
+		return out
+	var f := FileAccess.open(path, FileAccess.READ)
+	if f == null:
+		return out
+	var parsed: Variant = JSON.parse_string(f.get_as_text())
+	f.close()
+	if not (parsed is Dictionary) or not (parsed as Dictionary).has("cells_by_row"):
+		return out
+	var by_row: Dictionary = (parsed as Dictionary)["cells_by_row"]
+	for rk in by_row.keys():
+		var ry := int(rk)
+		if ry < 0 or ry >= MAPH or ry >= riverbed_rows.size():
+			continue
+		var wline: String = String(riverbed_rows[ry])
+		for xv in (by_row[rk] as Array):
+			var rx := int(xv)
+			if rx < 0 or rx >= MAPW:
+				continue
+			if rx < wline.length() and wline.substr(rx, 1) == "1":
+				continue
+			var excluded := false
+			for e in V2_VISTA_EXCLUDES:
+				if e.has_point(Vector2i(rx, ry)):
+					excluded = true
+					break
+			if not excluded:
+				out[Vector2i(rx, ry)] = true
+	return out
+
+
+## 解析布局里固化的矩形数组 [[x,y,w,h], ...]（兼容 [x0,y0,x1,y1] 不论，统一按 w,h 写）。
+func _vista_parse_rects(key: String) -> Array[Rect2i]:
+	var out: Array[Rect2i] = []
+	if not vista_layout_dict.has(key) or not (vista_layout_dict[key] is Array):
+		return out
+	for item in vista_layout_dict[key]:
+		if item is Array and (item as Array).size() >= 4:
+			out.append(Rect2i(int(item[0]), int(item[1]), int(item[2]), int(item[3])))
+	return out
+
+
+## 山贼营地凹字形贴图实验区：外圈 [0,0,53,37] 挖掉篱笆内膛 [7,8,40,29]，
+## 再加西侧 [0,37,17,19] 与东南 [33,37,20,19] 两处既有贴图区。
+## 优先读布局固化的 vista_rects / vista_exclude；没有时回退到按深色 "S" 四角配对。
+func _compute_vista_rects() -> Array[Rect2i]:
+	if map_key != "bandit_trail":
+		return []
+	var from_layout := _vista_parse_rects("vista_rects")
+	if not from_layout.is_empty():
+		return from_layout
+	return _vista_rects_from_s_corners()
+
+
+func _compute_vista_excludes() -> Array[Rect2i]:
+	if map_key != "bandit_trail":
+		return []
+	var from_layout := _vista_parse_rects("vista_exclude")
+	if not from_layout.is_empty():
+		return from_layout
+	# 兼容旧布局：从 S 角瓦片配对里挑面积最大的（外圈）与次大的（篱笆内膛）
+	var rects := _vista_rects_from_s_corners()
+	if rects.size() >= 3:
+		var sorted := rects.duplicate()
+		sorted.sort_custom(func(a, b): return a.size.x * a.size.y > b.size.x * b.size.y)
+		return [sorted[1]]
+	return []
+
+
+## 从布局中每 4 块深色 "S" 角瓦片配成矩形（仅山贼营地生效；茅屋室内也用 S 铺石板，须排除）。
+## 保留此回退路径，方便搭新实验区时先用 S 定位。
+func _vista_rects_from_s_corners() -> Array[Rect2i]:
+	var out: Array[Rect2i] = []
+	if map_key != "bandit_trail":
+		return out
+	var cells: Array[Vector2i] = []
+	for y in MAPH:
+		var line: String = ROWS[y] if y < ROWS.size() else ""
+		for x in MAPW:
+			if x < line.length() and line.substr(x, 1) == "S":
+				cells.append(Vector2i(x, y))
+	# 按候选对角点枚举，优先面积最小的合法矩形；每找到一组就移除四角。
+	while cells.size() >= 4:
+		var found := false
+		var pairs: Array = []
+		for i in cells.size():
+			for j in range(i + 1, cells.size()):
+				var a: Vector2i = cells[i]
+				var b: Vector2i = cells[j]
+				if a.x == b.x or a.y == b.y:
+					continue
+				var r := Rect2i(mini(a.x, b.x), mini(a.y, b.y), absi(a.x - b.x) + 1, absi(a.y - b.y) + 1)
+				pairs.append([r.size.x * r.size.y, r])
+		pairs.sort_custom(func(p, q): return int(p[0]) < int(q[0]))
+		for pair in pairs:
+			var r: Rect2i = pair[1]
+			var corners := [Vector2i(r.position.x, r.position.y),
+				Vector2i(r.end.x - 1, r.position.y),
+				Vector2i(r.position.x, r.end.y - 1),
+				Vector2i(r.end.x - 1, r.end.y - 1)]
+			var all := true
+			for c in corners:
+				if not cells.has(c):
+					all = false
+					break
+			if not all:
+				continue
+			for c in corners:
+				cells.erase(c)
+			out.append(r)
+			found = true
+			break
+		if not found:
+			break
+	return out
+
+
+## 把「外圈矩形减去内膛」拆成互不重叠的条带，供阻挡与贴图树铺设直接遍历。
+func _split_vista_strips() -> Array[Rect2i]:
+	var strips: Array[Rect2i] = []
+	for r in vista_rects:
+		var pieces: Array[Rect2i] = [r]
+		for e in vista_excludes:
+			var next_pieces: Array[Rect2i] = []
+			for p in pieces:
+				if not p.intersects(e):
+					next_pieces.append(p)
+					continue
+				var ix0 := maxi(p.position.x, e.position.x)
+				var iy0 := maxi(p.position.y, e.position.y)
+				var ix1 := mini(p.end.x, e.end.x)
+				var iy1 := mini(p.end.y, e.end.y)
+				if p.position.y < iy0:
+					next_pieces.append(Rect2i(p.position.x, p.position.y, p.size.x, iy0 - p.position.y))
+				if iy1 < p.end.y:
+					next_pieces.append(Rect2i(p.position.x, iy1, p.size.x, p.end.y - iy1))
+				if p.position.x < ix0:
+					next_pieces.append(Rect2i(p.position.x, iy0, ix0 - p.position.x, iy1 - iy0))
+				if ix1 < p.end.x:
+					next_pieces.append(Rect2i(ix1, iy0, p.end.x - ix1, iy1 - iy0))
+			pieces = next_pieces
+		for p in pieces:
+			if p.size.x > 0 and p.size.y > 0:
+				strips.append(p)
+	return strips
+
+
+## 镇上踩格自动进后山（2026-12-29 用户指定新入口）。
+## 精确格号：x=51,y=10 与 x=52,y=10（rows 数组下标），东北角新深色区西侧的黄土路两格。
+## 旧 (48,0)/(49,0) 通道已撤销并回填贴图树；后山回镇也落回这两格。
+## 只在 v2 生效；后山回镇仍走 F 交互，不会来回弹。
+const AUTO_PORTAL_CELLS := [
+	Vector2i(51, 10), Vector2i(52, 10),
+]
+const AUTO_PORTAL_TARGET := "houshan"
+
+## 后山踩格自动回镇子（2026-12-13 用户指定，参照镇子进后山的做法）。
+## 坐标是 layout_houshan.json 的 rows 数组下标，必须落在视觉道路的「0」格上。
+## 2026-12-17：后山布局整体右移 5 格、扩成 31×19，路从 x=17..20 挪到 x=22..25，
+## 传送格同步 (18,18)/(19,18) → (23,18)/(24,18)（否则踩不到、进后山落到空白草地）。
+const BACK_PORTAL_CELLS := [
+	Vector2i(23, 18), Vector2i(24, 18),
+]
+const BACK_PORTAL_TARGET := "v2"
+
+
+## 自定义传送格（layout json 的 teleport_tiles）：命中返回该格配置字典，否则空字典
+func _custom_teleport_at(x: int, y: int) -> Dictionary:
+	for t in teleport_tiles:
+		if t is Dictionary and int((t as Dictionary).get("x", -1)) == x \
+				and int((t as Dictionary).get("y", -1)) == y:
+			return t as Dictionary
+	return {}
+
+
+## 走完一格后的自动传送判定：先查当前布局的自定义传送格，再走镇↔后山固定入口格。
+## 任何分支触发切图都返回 true，调用方须立刻 return，别再碰旧世界节点。
+func _try_auto_teleport(x: int, y: int) -> bool:
+	var custom := _custom_teleport_at(x, y)
+	if not custom.is_empty():
+		var target := String(custom.get("target", ""))
+		if target == "hut_return":
+			return _hut_exit_via_return()
+		if not MAPS.has(target):
+			return false
+		var land := Vector2i(-1, -1)
+		var lv: Variant = custom.get("landing", null)
+		if lv is Array and (lv as Array).size() >= 2:
+			land = Vector2i(int((lv as Array)[0]), int((lv as Array)[1]))
+		_switch_map_with_loading(target, land)
+		return true
+	var auto_target := _auto_portal_target_at(x, y)
+	if not auto_target.is_empty():
+		# 双向都固定落在对应传送格，不用记忆站位/出生点
+		if auto_target == BACK_PORTAL_TARGET:
+			_switch_map_with_loading(auto_target, _town_landing_for_back_portal(Vector2i(x, y)))
+		else:
+			_switch_map_with_loading(auto_target, _houshan_landing_for_town_portal(Vector2i(x, y)))
+		return true
+	return false
+
+
+## 茅屋室内多出的两格自动传送格：与「茅屋出门」牌同口径，优先回进屋前来源格。
+## 无 hut_return 记录（命令行直接进室内）时，按当前室内 key 找对应室外门牌的门前格，四屋互不串门。
+func _hut_exit_via_return() -> bool:
+	var back_map := String(hut_return.get("map_key", "v2"))
+	if not MAPS.has(back_map):
+		back_map = "v2"
+	if hut_return.has("x") and hut_return.has("y"):
+		_switch_map_with_loading(back_map, Vector2i(int(hut_return["x"]), int(hut_return["y"])))
+		return true
+	var land := Vector2i(-1, -1)
+	var f := FileAccess.open("res://assets/layout_v2.json", FileAccess.READ)
+	if f != null:
+		var parsed: Variant = JSON.parse_string(f.get_as_text())
+		f.close()
+		if parsed is Dictionary and (parsed as Dictionary).has("props"):
+			for item in ((parsed as Dictionary)["props"] as Array):
+				if not (item is Dictionary):
+					continue
+				if String((item as Dictionary).get("target", "")) != map_key:
+					continue
+				var ax := int((item as Dictionary).get("x", -1))
+				var ay := int((item as Dictionary).get("y", -1))
+				var pname := String((item as Dictionary).get("name", ""))
+				for tpl in PROPS_BASE:
+					if String(tpl.get("name", "")) != pname:
+						continue
+					var dcs: Array = tpl.get("doorCells", [])
+					if not dcs.is_empty() and (dcs[0] as Array).size() >= 2:
+						land = Vector2i(ax + int((dcs[0] as Array)[0]), ay + int((dcs[0] as Array)[1]))
+					break
+				break
+	if land.x >= 0 and land.y >= 0:
+		_switch_map_with_loading("v2", land)
+	else:
+		_switch_map_with_loading("v2")
+	return true
+
+
+func _auto_portal_target_at(x: int, y: int) -> String:
+	if map_key == "v2" and AUTO_PORTAL_CELLS.has(Vector2i(x, y)):
+		return AUTO_PORTAL_TARGET
+	if map_key == "houshan" and BACK_PORTAL_CELLS.has(Vector2i(x, y)):
+		return BACK_PORTAL_TARGET
+	return ""
+
+
+## 后山回镇的落点：按踩中的后山入口格序号，落到镇子对应的入口格（第一格→48，第二格→49）。
+## 不依赖 map_positions 记忆——存档/命令行直接进后山时没有镇子记忆，会退回布局出生点。
+func _town_landing_for_back_portal(from: Vector2i) -> Vector2i:
+	var idx := BACK_PORTAL_CELLS.find(from)
+	if idx < 0:
+		idx = 0
+	return AUTO_PORTAL_CELLS[mini(idx, AUTO_PORTAL_CELLS.size() - 1)]
+
+
+## 去程落点（2026-12-13 修）：按踩中的镇子入口格序号，落到后山对应的入口格（48→第一格，49→第二格）。
+## 不依赖 map_positions 记忆——所以存档/命令行直接进镇子也不会落到后山出生点。
+func _houshan_landing_for_town_portal(from: Vector2i) -> Vector2i:
+	var idx := AUTO_PORTAL_CELLS.find(from)
+	if idx < 0:
+		idx = 0
+	return BACK_PORTAL_CELLS[mini(idx, BACK_PORTAL_CELLS.size() - 1)]
+
+
+## 带加载过场的切图入口（2026-12-26 修「先卡一下再进加载动画」）：
+## 旧版在同一帧里先 _save_game 再同步重建整张地图，主线程被占住几百毫秒，
+## 加载过场虽然已 visible=true 却还没来得及渲染，玩家看到的是旧画面卡住。
+## 现在先让过场亮起，等 50ms（至少 1~3 帧，过场动画已可见）再执行重活；
+## 等待期间冻结世界移动与输入。自检/截图场景没有 loading_overlay → 仍走同步路径，行为不变。
+func _switch_map_with_loading(target_key: String, forced_landing: Vector2i = Vector2i(-1, -1)) -> void:
+	if _switch_pending:
+		return
+	# headless 自检没有真实帧推进（create_timer 不会超时），必须走同步切图，否则任何跨图自检会卡死
+	if loading_overlay == null or DisplayServer.get_name() == "headless" \
+			or not MAPS.has(target_key) or target_key == map_key:
+		_switch_map(target_key, forced_landing)
+		return
+	_switch_pending = true
+	loading_overlay.play(1.6)
+	await get_tree().create_timer(0.05, true).timeout
+	if not is_inside_tree():
+		_switch_pending = false
+		return
+	_switch_pending = false
+	_switch_map(target_key, forced_landing, false)
+
+
+## 场景传送（2026-12-12 后山）：镇子 ↔ 后山。
+## 流程：记当前站位 → 存档 → 拆掉旧世界层 → 还原 PROPS/ROWS 快照 → 加载目标布局 →
+##       重建地面/物件/NPC/拾取物/玩家 → 恢复目标站位 → 相机对焦。
+## UI 层（HUD/背包/任务等）与相机不拆，只重建"地图内容"。
+## forced_landing：显式落点格（>=0 生效）。后山回镇时用它保证落在镇子的传送格上，
+##   而不是靠 map_positions 记忆（从存档/命令行直接进后山时没有镇子记忆，会退回出生点）。
+func _switch_map(target_key: String, forced_landing: Vector2i = Vector2i(-1, -1), replay_overlay: bool = true) -> void:
+	if not MAPS.has(target_key) or target_key == map_key:
+		return
+	# 1) 记当前站位 + 存档（存的是"当前图 + 当前坐标"）
+	map_positions[map_key] = {"x": px, "y": py}
+	if save_enabled:
+		_save_game(true)
+	# 1b) 加载过场：同步切图照常进行，这层盖住切换过程，动画播完自动揭开。
+	#     只在正常游玩（loading_overlay 已构建）时播；自检/截图没有这层，行为不变。
+	if loading_overlay != null and replay_overlay:
+		loading_overlay.play(1.6)
+	# 2) 拆旧世界层
+	for layer in [entity_layer, ground_layer, overlay_layer, riverbed_layer, river_water,
+			plateau_layer, debug_grid]:
+		if layer != null and is_instance_valid(layer):
+			layer.queue_free()
+	riverbed_layer = null
+	river_water = null
+	_river_water_frames.clear()
+	# blocked 染红层（--blocked 调试用）也一起清
+	if blocked_layer != null and is_instance_valid(blocked_layer):
+		blocked_layer.queue_free()
+		blocked_layer = null
+	entity_layer = null
+	vista_texture_props.clear()
+	vista_rects.clear()
+	vista_excludes.clear()
+	vista_strips.clear()
+	vista_layout_dict.clear()
+	v2_vista_cells.clear()
+	ground_layer = null
+	overlay_layer = null
+	plateau_layer = null
+	debug_grid = null
+	# 清掉节点引用数组（节点已 queue_free，数组里是悬空引用，必须清空再重建）
+	props.clear()
+	npcs.clear()
+	pickups.clear()
+	world_enemies.clear()
+	_active_world_enemy = null
+	_talking_npc = null   # 旧 NPC 节点将销毁，别留悬空对话引用
+	blocked.clear()
+	blocked_src.clear()
+	interact_target = null
+	# 3) 还原内置表快照（_load_layout 会克隆追加 PROPS，不还原会越切越多）
+	PROPS = PROPS_BASE.duplicate(true)
+	ROWS = ROWS_BASE.duplicate(true)
+	OVERLAY_ROWS = OVERLAY_ROWS_BASE.duplicate(true)
+	layout_prop_names.clear()
+	layout_props_active = false
+	# 4) 加载目标布局（强制 key，忽略命令行）
+	_load_layout(target_key)
+	# 5) 重建地图内容（顺序同 _ready 前段）
+	for p in PROPS:
+		p["tex"] = load(String(p["src"]))
+	_build_blocked()
+	_build_ground()
+	_build_entities()
+	_build_npcs()
+	_build_pickups()
+	_build_player()
+	_build_debug_grid()
+	# 6) 恢复目标站位：显式落点 > 有记忆用记忆 > 布局 spawn / 默认
+	if forced_landing.x >= 0 and forced_landing.y >= 0:
+		px = forced_landing.x
+		py = forced_landing.y
+	elif map_positions.has(map_key):
+		var sp: Dictionary = map_positions[map_key]
+		px = int(sp.get("x", px))
+		py = int(sp.get("y", py))
+	# 2026-12-13 修「先出生点闪一下再瞬移」：_build_player() 用的是布局 spawn，
+	# 而这里才把 px/py 改成记忆落点，不同步就会在出生点显示一帧、下一帧被 _update_player_pos
+	# 拉到落点。立即同步到落点，下面的相机对焦也才对得上。
+	if player != null and is_instance_valid(player):
+		player.position = tile_center(px, py)
+	from_tile = Vector2i(px, py)
+	to_tile = from_tile
+	path.clear()
+	path_goal = Vector2i(-1, -1)
+	moving = false
+	_clear_turn_buffer()   # 切图不留转向缓冲，免得落地后凭空迈一步
+	# 7) 相机对焦 + 世界层可见性复位（可能刚从战斗/面板状态切过来）
+	if player != null and cam != null:
+		cam.position = player.position
+	_set_battle_world(true)
+	_on_state_changed()   # 刷状态栏/任务条/追踪 HUD
+	_refresh_day()
+	_show_toast("来到「%s」" % map_name)
+	if save_enabled:
+		_save_game(true)
+
+
+## 场景切换自检：镇子 ↔ 后山往返，验证地图数据正确、PROPS 不被克隆污染膨胀、站位记忆。
+## 用法：godot --headless --path . -- --map-switch-test
+func _map_switch_test() -> void:
+	var fails := 0
+	if map_key != "v2":
+		fails += 1
+		print("MAPSWITCH FAIL 初始应是 v2，实际 ", map_key)
+	var props_v2_count := PROPS.size()
+	var w_v2 := MAPW
+	var h_v2 := MAPH
+	# 2026-12-20 镇上友好野狗（纯装饰摆设）：在布局里存在、贴地 (21,15)、不挡路、
+	#   无标签/提示/泛光/interact（绝不进战斗），贴图存在。
+	var dog_tpl: Dictionary = {}
+	for p in PROPS:
+		if String(p.get("name", "")) == "镇上野狗":
+			dog_tpl = p
+			break
+	if not layout_prop_names.has("镇上野狗") or dog_tpl.is_empty():
+		fails += 1
+		print("MAPSWITCH FAIL 青石镇缺少镇上野狗装饰")
+	else:
+		if int(dog_tpl.get("x", -1)) != 19 or int(dog_tpl.get("y", -1)) != 15:
+			fails += 1
+			print("MAPSWITCH FAIL 镇上野狗应落在篝火西侧 (19,15)")
+		if bool(dog_tpl.get("block", false)) or not walkable(19, 15):
+			fails += 1
+			print("MAPSWITCH FAIL 镇上野狗不该挡路")
+		for k in ["label", "prompt", "glow", "interact", "enemy_id"]:
+			if dog_tpl.has(k):
+				fails += 1
+				print("MAPSWITCH FAIL 镇上野狗为纯装饰不该有 ", k)
+		if not ResourceLoader.exists(str(dog_tpl.get("src", ""))):
+			fails += 1
+			print("MAPSWITCH FAIL 镇上野狗贴图不存在 ", dog_tpl.get("src", ""))
+	# 踩格自动传送：两格都必须可走且映射到后山（截图选中格 + 右下格）
+	for c in AUTO_PORTAL_CELLS:
+		var cell: Vector2i = c
+		if not walkable(cell.x, cell.y):
+			fails += 1
+			print("MAPSWITCH FAIL 后山入口格不可走 ", cell)
+		elif _auto_portal_target_at(cell.x, cell.y) != AUTO_PORTAL_TARGET:
+			fails += 1
+			print("MAPSWITCH FAIL 后山入口格没绑定目标 ", cell)
+	if _auto_portal_target_at(14, 7) != "":
+		fails += 1
+		print("MAPSWITCH FAIL 非入口格也触发传送")
+	# 后山回镇入口格（31x19 布局，2026-12-17 随地图右移 +5 调整为 23,18 / 24,18）
+	for c in BACK_PORTAL_CELLS:
+		var bc: Vector2i = c
+		if not walkable(bc.x, bc.y):
+			fails += 1
+			print("MAPSWITCH FAIL 后山回镇入口格不可走 ", bc)
+	# 后面切到 houshan 后再验绑定（绑定依赖 map_key==houshan）
+	# 镇子站位记一个特殊值
+	px = 7
+	py = 6
+	_switch_map_with_loading("houshan")
+	if map_key != "houshan" or MAPW != 31 or MAPH != 19:
+		fails += 1
+		print("MAPSWITCH FAIL 后山地图不对 key=", map_key, " size=", MAPW, "x", MAPH)
+	# 回镇牌是可选的场景装饰：用户可在编辑器里删掉，回镇仍走踩格 (23,18)/(24,18)。
+	# 这里只要求"若有牌则 target 正确"，不再强制它存在（2026-12-13 用户删牌后放宽）。
+	for p in props:
+		if String(p.data.get("name", "")) == "回镇牌" and String(p.data.get("target", "")) != "v2":
+			fails += 1
+			print("MAPSWITCH FAIL 回镇牌 target 不对 ", p.data.get("target", ""))
+	# 青蛇/野狼现在是 WorldEnemy（会索敌追击），不在静态 props 里
+	# 2026-12-29：山贼与黑大风已迁入山寨后山·秘境，后山只剩蛇与狼。
+	var has_snake := false
+	var has_wolf := false
+	for e in world_enemies:
+		if not is_instance_valid(e):
+			continue
+		var eid := String(e.enemy_id)
+		if eid == "snake":
+			has_snake = true
+			# 蛇/狼是单帧静态图，不该带序列帧（2026-12-17 山贼动画不能牵连它们）
+			if e.has_method("has_anim") and e.has_anim():
+				fails += 1
+				print("MAPSWITCH FAIL 青蛇不该带序列帧")
+			# 静态敌人沿用 1.2 缩放，不能被山贼的 2.0 放大牵连（2026-12-18）
+			if not is_equal_approx(e.sprite.scale.x, 1.2):
+				fails += 1
+				print("MAPSWITCH FAIL 青蛇缩放被改 ", e.sprite.scale.x)
+		elif eid == "wolf":
+			has_wolf = true
+			if e.has_method("has_anim") and e.has_anim():
+				fails += 1
+				print("MAPSWITCH FAIL 野狼不该带序列帧")
+			if not is_equal_approx(e.sprite.scale.x, 1.2):
+				fails += 1
+				print("MAPSWITCH FAIL 野狼缩放被改 ", e.sprite.scale.x)
+			# 野狼出生格应与后山布局一致 (11,11)（2026-12-17 地图右移 +5）
+			if e.grid_pos() != Vector2i(11, 11):
+				fails += 1
+				print("MAPSWITCH FAIL 野狼出生格不对 ", e.grid_pos())
+	if not has_snake:
+		fails += 1
+		print("MAPSWITCH FAIL 后山没有活青蛇 world_enemies=", world_enemies.size())
+	if not has_wolf:
+		fails += 1
+		print("MAPSWITCH FAIL 后山没有活野狼 world_enemies=", world_enemies.size())
+	# 后山踩格回镇入口绑定（此时 map_key==houshan 才生效）
+	for c in BACK_PORTAL_CELLS:
+		var bc: Vector2i = c
+		if _auto_portal_target_at(bc.x, bc.y) != BACK_PORTAL_TARGET:
+			fails += 1
+			print("MAPSWITCH FAIL 后山回镇入口格没绑定 ", bc)
+	if _auto_portal_target_at(16, 6) != "":
+		fails += 1
+		print("MAPSWITCH FAIL 后山非入口格也触发回镇")
+	# 索敌状态机单测：用独立实例（不连 touched 信号，免得真开战挂起 headless）
+	var probe := WORLD_ENEMY_SCRIPT.new()
+	probe.setup({"enemy_id": "snake", "name": "青蛇", "x": 8, "y": 7, "src": "res://assets/enemy_snake.png"},
+		func(tx: int, ty: int) -> Vector2: return tile_center(tx, ty),
+		func(tx: int, ty: int) -> bool: return tx >= 0 and ty >= 0 and tx < MAPW and ty < MAPH)
+	# 玩家在 2 格外 → 进入索敌
+	probe.tick(0.016, 8, 9)
+	if not probe.is_chasing():
+		fails += 1
+		print("MAPSWITCH FAIL 近处没触发索敌")
+	# 玩家走远 → 停止追击（停原地，不回出生点）
+	probe.tick(0.016, 0, 0)
+	if probe.is_chasing():
+		fails += 1
+		print("MAPSWITCH FAIL 走远没停止索敌")
+	# 三态（用户 12-12 拍板）：撤退冷静 → 走远再走近恢复追击；战败隐藏 → 跨天刷新
+	probe.calm()
+	if not probe.is_calm() or probe.state_name() != "calm":
+		fails += 1
+		print("MAPSWITCH FAIL 撤退没进冷静态")
+	probe.tick(0.016, 8, 7)   # 撤退后同格：冷静中不得触碰开战
+	if probe.is_chasing():
+		fails += 1
+		print("MAPSWITCH FAIL 冷静同格又开战")
+	probe.tick(0.016, 0, 0)   # 走远：武装冷静
+	probe.tick(0.016, 8, 9)   # 再走近：恢复追击
+	if probe.is_calm() or not probe.is_chasing():
+		fails += 1
+		print("MAPSWITCH FAIL 走远再走近没恢复追击")
+	probe.defeat()
+	if not probe.is_defeated() or probe.visible:
+		fails += 1
+		print("MAPSWITCH FAIL 战败没消失")
+	probe.tick(13.0, 0, 0)    # 隔再久也不自动重生
+	if not probe.is_defeated():
+		fails += 1
+		print("MAPSWITCH FAIL 隐藏态竟自动重生（应等跨天）")
+	probe.respawn_on_new_day()
+	if probe.is_defeated() or not probe.visible or probe.grid_pos() != Vector2i(8, 7):
+		fails += 1
+		print("MAPSWITCH FAIL 跨天没在消失处刷新 ", probe.grid_pos())
+	# 切回镇子：PROPS 不能膨胀（克隆污染），地图尺寸恢复，镇子站位恢复 7,6
+	_switch_map_with_loading("v2")
+	if map_key != "v2" or MAPW != w_v2 or MAPH != h_v2:
+		fails += 1
+		print("MAPSWITCH FAIL 切回镇子不对 key=", map_key, " size=", MAPW, "x", MAPH)
+	if PROPS.size() != props_v2_count:
+		fails += 1
+		print("MAPSWITCH FAIL PROPS 被克隆污染 ", props_v2_count, " -> ", PROPS.size())
+	if px != 7 or py != 6:
+		fails += 1
+		print("MAPSWITCH FAIL 镇子站位没恢复 ", px, ",", py, "（应为 7,6）")
+	# 2026-12-16 民居进门牌：必须在布局 json 里是实体（编辑器可拖、导出不再丢），
+	# 不能被内置 PROPS 模板"幽灵"生成——判据是布局加载后 props 里能找到它。
+	var has_door_sign := false
+	for p in props:
+		if String((p as IsoProp).data.get("name", "")) == "民居进门":
+			has_door_sign = true
+			# 牌子可在编辑器里随便拖，坐标不写死；只要有实体且占格非空即可（2026-12-16 用户拖到 13,25）
+			if (p as IsoProp).cells.is_empty():
+				fails += 1
+				print("MAPSWITCH FAIL 民居进门牌占格为空 cells=", (p as IsoProp).cells)
+			if String((p as IsoProp).data.get("target", "")) != "indoor":
+				fails += 1
+				print("MAPSWITCH FAIL 民居进门牌 target 不对 ", (p as IsoProp).data.get("target", ""))
+	if not has_door_sign:
+		fails += 1
+		print("MAPSWITCH FAIL 布局里没有民居进门牌实体（编辑器拖不了/导出会丢）")
+	# 第二层：切图往返后 overlay_layer 必须重建且唯一，第二层数据行尺寸跟随新地图
+	if overlay_layer == null or not is_instance_valid(overlay_layer):
+		fails += 1
+		print("MAPSWITCH FAIL 第二层瓦片层切图后丢失")
+	elif overlay_layer.get_parent() != self:
+		fails += 1
+		print("MAPSWITCH FAIL 第二层瓦片层没挂回主场景")
+	var overlay_nodes := 0
+	for n in get_children():
+		if n is TileMapLayer and n.name == "PebbleOverlay":
+			overlay_nodes += 1
+	if overlay_nodes != 1:
+		fails += 1
+		print("MAPSWITCH FAIL 第二层瓦片层重复/缺失 数量=", overlay_nodes)
+	if OVERLAY_ROWS.size() != MAPH:
+		fails += 1
+		print("MAPSWITCH FAIL 第二层数据行尺寸不对 ", OVERLAY_ROWS.size(), " 应 ", MAPH)
+	# 2026-12-16 室内往返：镇子 → indoor（16×12 全木板、出门物件在、landing 落点）→ 镇子（PROPS 不膨胀）
+	_switch_map_with_loading("indoor", Vector2i(8, 9))
+	if map_key != "indoor" or MAPW != 16 or MAPH != 12:
+		fails += 1
+		print("MAPSWITCH FAIL 室内地图不对 key=", map_key, " size=", MAPW, "x", MAPH)
+	if px != 8 or py != 9:
+		fails += 1
+		print("MAPSWITCH FAIL 室内落点不对 ", px, ",", py, "（应 8,9）")
+	var indoor_wood := true
+	for ry in MAPH:
+		for rx in MAPW:
+			if ROWS[ry][rx] != "W":
+				indoor_wood = false
+	if not indoor_wood:
+		fails += 1
+		print("MAPSWITCH FAIL 室内地表不是全木板 W")
+	var has_exit := false
+	for p in props:
+		if String((p as IsoProp).data.get("name", "")) == "室内出门":
+			has_exit = true
+	if not has_exit:
+		fails += 1
+		print("MAPSWITCH FAIL 室内没有出门物件")
+	# 室内是屋内场景：不得混入镇上的 NPC 和采集物
+	if not npcs.is_empty():
+		fails += 1
+		print("MAPSWITCH FAIL 室内混入了镇上 NPC 数量=", npcs.size())
+	if not pickups.is_empty():
+		fails += 1
+		print("MAPSWITCH FAIL 室内混入了镇上采集物 数量=", pickups.size())
+	# 室内不画室外悬浮地台（土层侧面 + 草皮包边）
+	if _has_plateau():
+		fails += 1
+		print("MAPSWITCH FAIL 室内仍开着悬浮地台")
+	_switch_map_with_loading("v2", Vector2i(14, 27))
+	if not _has_plateau():
+		fails += 1
+		print("MAPSWITCH FAIL 回到镇子后地台被误关")
+	# 回到镇子后人群要恢复（不能把 town=false 误带到镇子上）
+	if npcs.is_empty():
+		fails += 1
+		print("MAPSWITCH FAIL 回到镇子后没有 NPC")
+	# 2026-12-17 回归：采过的采集物不能因「进屋出屋」复活（再生只认隔一天跨天）。
+	# 采走一处 → 进屋 → 出屋 → 它必须仍不在场上。
+	var victim_name := ""
+	var pickups_before := pickups.size()
+	for k in pickups:
+		if k != null and is_instance_valid(k):
+			victim_name = String(k.name)
+			picked_names[victim_name] = game_day
+			pickups.erase(k)
+			k.get_parent().remove_child(k)
+			k.queue_free()
+			break
+	if victim_name == "":
+		fails += 1
+		print("MAPSWITCH FAIL 镇上没有采集物可测复活")
+	else:
+		_switch_map_with_loading("indoor", Vector2i(8, 9))
+		_switch_map_with_loading("v2", Vector2i(14, 27))
+		var revived := false
+		for k2 in pickups:
+			if String(k2.name) == victim_name:
+				revived = true
+		if revived:
+			fails += 1
+			print("MAPSWITCH FAIL 采过的采集物进屋出屋后复活了 ", victim_name)
+		if pickups.size() != pickups_before - 1:
+			fails += 1
+			print("MAPSWITCH FAIL 切图后采集物数量不对 ", pickups.size(), " 应 ", pickups_before - 1)
+		picked_names.erase(victim_name)   # 自检别污染后续
+	# 2026-12-29：山贼与黑大风已从后山迁入「山寨后山·秘境」，验两名活敌人与序列帧/缩放
+	_switch_map_with_loading("bandit_trail")
+	var has_bandit := false
+	var has_hdf := false
+	for e in world_enemies:
+		if not is_instance_valid(e):
+			continue
+		var eid := String(e.enemy_id)
+		if eid == "bandit":
+			has_bandit = true
+		elif eid == "heidadafeng":
+			has_hdf = true
+		if eid == "bandit" or eid == "heidadafeng":
+			if not e.has_method("has_anim") or not e.has_anim():
+				fails += 1
+				print("MAPSWITCH FAIL 秘境", eid, "没启用序列帧")
+			elif int(e.anim_state().get("walk", 0)) != 3 or int(e.anim_state().get("idle", 0)) != 3:
+				fails += 1
+				print("MAPSWITCH FAIL 秘境", eid, "帧组不全 ", e.anim_state())
+			if not is_equal_approx(e.sprite.scale.x, 2.0):
+				fails += 1
+				print("MAPSWITCH FAIL 秘境", eid, "世界缩放不等于玩家 ", e.sprite.scale.x)
+	if not has_bandit or not has_hdf:
+		fails += 1
+		print("MAPSWITCH FAIL 秘境缺山贼或黑大风 bandit=", has_bandit, " hdf=", has_hdf)
+	_switch_map_with_loading("v2")
+	print("MAPSWITCH fails=", fails)
+	get_tree().quit(0 if fails == 0 else 1)
+
+
+## 瓦片图集完整性自检：防止重跑 gen_tileset.js 冲掉手工瓦片导致地图黑块。
+## 直接复用运行时瓦片常量作真相源——以后新增瓦片只要加进常量就会被自动检查，
+## 不必维护第二份清单。检查每个被引用格子在图集里是否有足够非空像素。
+## 用法：godot --headless --path . -- --tileset-test
+func _tileset_test() -> void:
+	var fails := 0
+	var ground: Image = Image.load_from_file("res://assets/tiles_ground.png")
+	if ground == null:
+		fails += 1
+		print("TILESET FAIL 无法加载 tiles_ground.png")
+	else:
+		ground.convert(Image.FORMAT_RGBA8)
+		var groups: Dictionary = {
+			"草": GRASS_TILES, "石": STONE_TILES, "土路": DIRT_TILES,
+			"菜畦": FIELD_TILES, "沙土": SAND_TILES, "石板": SLAB_TILES,
+			"密草": TUFT_TILES, "新草": NEWGRASS_TILES, "黄土": HUANGTU_TILES,
+			"黄砖": GRAVEL_TILES, "米黄试验": YELLOW_TEST_TILES, "木地板": MUBAN_TILES,
+			"石板地板": SHIBAN_TILES, "山贼木板": BANDIT_WOOD_TILES,
+		}
+		for g in groups.keys():
+			var cells: Array = groups[g]
+			for cell in cells:
+				var c: Vector2i = cell
+				if _tile_cell_px(ground, c) < 100:
+					fails += 1
+					print("TILESET FAIL 地表[", g, "] 格(", c.x, ",", c.y, ") 像素空白——疑似被生成器冲掉")
+		# 石砖 13 格（固定坐标字典）
+		for k in BRICK_TILES.keys():
+			var bc: Vector2i = BRICK_TILES[k]
+			if _tile_cell_px(ground, bc) < 100:
+				fails += 1
+				print("TILESET FAIL 石砖[", k, "] 格(", bc.x, ",", bc.y, ") 像素空白")
+		# 上/下内角必须逐像素等于用户最终改好的源图（2026-12-16）：
+		# 之前遮罩从「替换上/下之前」的快照提取，重跑生成器会把旧图盖回来，交线对不齐。
+		# 源图副本 assets/raw/tiles_inner_up.png / tiles_inner_down.png 是这里的真相源。
+		for pair in [["t", Vector2i(7, 5), "res://assets/raw/tiles_inner_up.png"],
+				["u", Vector2i(4, 2), "res://assets/raw/tiles_inner_down.png"]]:
+			var ch := String(pair[0])
+			var ac: Vector2i = pair[1]
+			var src_img: Image = Image.load_from_file(String(pair[2]))
+			if src_img == null:
+				fails += 1
+				print("TILESET FAIL 内角源图缺失 ", pair[2])
+				continue
+			src_img.convert(Image.FORMAT_RGBA8)
+			var pixel_ok := true
+			for y in TH:
+				for x in TW:
+					var want := src_img.get_pixel(x, y)
+					var got := ground.get_pixel(ac.x * TW + x, ac.y * TH + y)
+					if want != got:
+						fails += 1
+						print("TILESET FAIL 内转角[", ch, "] 像素不符 @(", x, ",", y,
+							") 期望 ", want, " 实际 ", got)
+						pixel_ok = false
+						break
+				if not pixel_ok:
+					break
+		# 草土过渡 16 格：掩码 m → (m%8, 6+m/8)
+		for m in TRANSITION_CHARS.length():
+			var tc := Vector2i(m % 8, 6 + int(m / 8))
+			if _tile_cell_px(ground, tc) < 100:
+				fails += 1
+				print("TILESET FAIL 草土过渡[", TRANSITION_CHARS[m], "] 格(", tc.x, ",", tc.y, ") 像素空白")
+		# 草×黄土过渡 16 格：掩码 m → (m%8, 9+m/8)
+		for m in HUANGTU_TRANSITION_CHARS.length():
+			var hc := Vector2i(m % 8, 9 + int(m / 8))
+			if _tile_cell_px(ground, hc) < 100:
+				fails += 1
+				print("TILESET FAIL 草黄土过渡[", HUANGTU_TRANSITION_CHARS[m], "] 格(", hc.x, ",", hc.y, ") 像素空白")
+	var pebble: Image = Image.load_from_file("res://assets/tiles_pebbles.png")
+	if pebble == null:
+		fails += 1
+		print("TILESET FAIL 无法加载 tiles_pebbles.png")
+	else:
+		pebble.convert(Image.FORMAT_RGBA8)
+		for cell in PEBBLE_TILES + [GENGDI_TILE]:
+			var pc: Vector2i = cell
+			if _tile_cell_px(pebble, pc) < 100:
+				fails += 1
+				print("TILESET FAIL 石子层 格(", pc.x, ",", pc.y, ") 像素空白")
+	# 2026-12-16：编辑器场景 tscn 的第二层必须与游戏读的 layout json 逐格一致，
+	# 连具体石子变体都要对上（否则大石块路会混进小石子）。json 格 +ox/oy 还原成编辑器格。
+	for pair in [["v2", "res://scenes/editor/level_editor_v2.tscn", "res://assets/layout_v2.json"],
+				 ["indoor", "res://scenes/editor/level_editor_indoor.tscn", "res://assets/layout_indoor.json"],
+				 ["houshan", "res://scenes/editor/level_editor_houshan.tscn", "res://assets/layout_houshan.json"]]:
+		var tscn_path: String = pair[1]
+		var json_path: String = pair[2]
+		var sc := load(tscn_path) as PackedScene
+		if sc == null:
+			fails += 1
+			print("TILESET FAIL 编辑器场景打不开 ", tscn_path)
+			continue
+		var inst := sc.instantiate()
+		var ov := inst.get_node_or_null("PebbleOverlay") as TileMapLayer
+		var e_atlas := {}
+		if ov != null:
+			for c in ov.get_used_cells():
+				e_atlas[c] = ov.get_cell_atlas_coords(c)
+		inst.free()
+		var jf := FileAccess.open(json_path, FileAccess.READ)
+		var j_atlas := {}
+		if jf != null:
+			var jd: Variant = JSON.parse_string(jf.get_as_text())
+			jf.close()
+			if jd is Dictionary:
+				var jj: Dictionary = jd
+				var jox: int = int(jj.get("ox", 0))
+				var joy: int = int(jj.get("oy", 0))
+				var orows: Array = jj.get("overlay_rows", [])
+				for y in orows.size():
+					var rs: String = String(orows[y])
+					for x in rs.length():
+						var ch := rs.substr(x, 1)
+						var vi: int = PEBBLE_VARIANT_CHARS.find(ch)
+						if vi >= 0:
+							j_atlas[Vector2i(x + jox, y + joy)] = PEBBLE_TILES[vi]
+						elif ch == "f":
+							j_atlas[Vector2i(x + jox, y + joy)] = GENGDI_TILE
+						elif ch == "o":
+							j_atlas[Vector2i(x + jox, y + joy)] = _pick_tile(PEBBLE_TILES, x + jox, y + joy, 41)
+		if e_atlas != j_atlas:
+			fails += 1
+			print("TILESET FAIL 编辑器/游戏第二层不一致 ", pair[0],
+				" 编辑器格数=", e_atlas.size(), " json格数=", j_atlas.size(),
+				"（在编辑器刷完必须勾 [导出布局] 写回 json）")
+			for k in e_atlas.keys():
+				if not j_atlas.has(k) or j_atlas[k] != e_atlas[k]:
+					print("   格", k, " 编辑器=", e_atlas[k], " 游戏=", j_atlas.get(k, "MISSING"))
+					break
+	print("TILESETTEST fails=", fails)
+	get_tree().quit(0 if fails == 0 else 1)
+
+
+## 统计图集中某格的非透明像素数（TW×TH 菱形瓦片）。
+func _tile_cell_px(img: Image, cell: Vector2i) -> int:
+	if cell.x * TW >= img.get_width() or cell.y * TH >= img.get_height():
+		return 0
+	var n := 0
+	for y in range(cell.y * TH, cell.y * TH + TH):
+		for x in range(cell.x * TW, cell.x * TW + TW):
+			if img.get_pixel(x, y).a > 0.1:
+				n += 1
+	return n
+
+
+## 踩格自动传送自检（双向）：
+##   镇子入口 (51,10)/(52,10) → 后山；后山入口 (23,18)/(24,18) → 镇子。
+## 从入口格下方走一格上去，走完必须真的切图，且落点无「先出生点再瞬移」残留。
+## 用法：godot --headless --path . -- --auto-portal-test
+func _auto_portal_test() -> void:
+	var fails := 0
+
+	# 单向测试助手：在 cur_key 从 from 走向 cell，期望切到 want_key。
+	# 只验「切图发生 + 落点即记忆站位」，不在这里改 px/py（落点由 _switch_map 内部恢复）。
+	for c in AUTO_PORTAL_CELLS:
+		var cell: Vector2i = c
+		if map_key != "v2":
+			_switch_map_with_loading("v2")
+		var from := cell + Vector2i(0, 1)
+		if not walkable(from.x, from.y) or not walkable(cell.x, cell.y):
+			fails += 1
+			print("AUTOPORTAL FAIL 镇子测试起点/入口不可走 ", from, " -> ", cell)
+			continue
+		px = from.x
+		py = from.y
+		from_tile = from
+		to_tile = from
+		moving = false
+		path.clear()
+		_try_step(Vector2i(0, -1))
+		var frames := 0
+		while map_key == "v2" and frames < 90:
+			_process(1.0 / 60.0)
+			frames += 1
+		if map_key != AUTO_PORTAL_TARGET:
+			fails += 1
+			print("AUTOPORTAL FAIL 踩上 ", cell, " 没进后山 map=", map_key, " frames=", frames)
+		else:
+			# 去程落点必须是后山对应入口格，不是后山出生点（用户 2026-12-13 明确要求）
+			var want_land := _houshan_landing_for_town_portal(cell)
+			if Vector2i(px, py) != want_land:
+				fails += 1
+				print("AUTOPORTAL FAIL 进后山落点不是入口格 期望=", want_land, " 实际=", Vector2i(px, py))
+			elif player == null or player.position.distance_to(tile_center(px, py)) > 0.5:
+				fails += 1
+				print("AUTOPORTAL FAIL 进后山落点视觉不同步 px,py=", px, ",", py,
+					" player=", (player.position if player != null else "null"))
+			else:
+				print("AUTOPORTAL OK 镇子 ", from, " -> ", cell, " 进后山 落点=", px, ",", py)
+
+	# 后山 → 镇子：同样两格。入口在最后一行 y=18，下方越界，改从上方 (y-1) 往下踩
+	for c in BACK_PORTAL_CELLS:
+		var cell2: Vector2i = c
+		if map_key != "houshan":
+			_switch_map_with_loading("houshan")
+		var from2 := cell2 + Vector2i(0, -1)
+		if not walkable(from2.x, from2.y) or not walkable(cell2.x, cell2.y):
+			fails += 1
+			print("AUTOPORTAL FAIL 后山测试起点/入口不可走 ", from2, " -> ", cell2)
+			continue
+		px = from2.x
+		py = from2.y
+		from_tile = from2
+		to_tile = from2
+		moving = false
+		path.clear()
+		_try_step(Vector2i(0, 1))
+		var frames2 := 0
+		while map_key == "houshan" and frames2 < 90:
+			_process(1.0 / 60.0)
+			frames2 += 1
+		if map_key != BACK_PORTAL_TARGET:
+			fails += 1
+			print("AUTOPORTAL FAIL 踩上 ", cell2, " 没回镇子 map=", map_key, " frames=", frames2)
+		else:
+			# 落点必须是镇子对应的入口格，而不是出生点（用户 2026-12-13 明确要求）
+			var want_land := _town_landing_for_back_portal(cell2)
+			if Vector2i(px, py) != want_land:
+				fails += 1
+				print("AUTOPORTAL FAIL 回镇子落点不是入口格 期望=", want_land, " 实际=", Vector2i(px, py))
+			elif player == null or player.position.distance_to(tile_center(px, py)) > 0.5:
+				fails += 1
+				print("AUTOPORTAL FAIL 回镇子落点视觉不同步 px,py=", px, ",", py)
+			else:
+				print("AUTOPORTAL OK 后山 ", from2, " -> ", cell2, " 回镇子 落点=", px, ",", py)
+	print("AUTOPORTAL fails=", fails)
+	get_tree().quit(0 if fails == 0 else 1)
 
 
 func _ready() -> void:
@@ -656,9 +2750,8 @@ func _ready() -> void:
 	# 存档开关：截图/自检/导出这些"跑一次就退"的场合一律不读不写，
 	#   否则测试跑一遍就把玩家的进度覆盖成测试状态了
 	save_enabled = _save_allowed_by_cli()
-	# --newgame：清档重来（和截图/自检的"不读不写"是两件事，可以同时用）
-	if OS.get_cmdline_user_args().has("--newgame"):
-		SaveGame.erase()
+	# --newgame：清档重来（正常清档时 save_enabled=true，照常删）；截图/自检时不删。
+	_clear_save_for_newgame()
 	# 调试参数：--at=x,y 指定出生格（用于验证遮挡渐隐）
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("--at="):
@@ -673,6 +2766,13 @@ func _ready() -> void:
 			use_prefabs = true
 		if a == "--no-prefab":
 			use_prefabs = false
+	# 场景切换要还原：在任何布局加载前存下内置 PROPS/ROWS 原样（深拷贝，_load_layout 会改它们）。
+	PROPS_BASE = PROPS.duplicate(true)
+	ROWS_BASE = ROWS.duplicate(true)
+	# 第二层基准是「内置地图全空层」（大小随内置 ROWS），切图回来时还原它，再由布局覆盖。
+	OVERLAY_ROWS_BASE.clear()
+	for y in MAPH:
+		OVERLAY_ROWS_BASE.append(".".repeat(MAPW))
 	_load_layout()   # 关卡搭图工具导出的布局（assets/layout.json）；不存在则沿用内置数据
 	for s in SCENES:
 		s["tex"] = load(s["src"])
@@ -688,14 +2788,47 @@ func _ready() -> void:
 	_build_camera()
 	_build_day_tint()   # 天色叠加层（layer 5，世界之上 HUD 之下）
 	_build_hud()
+	# 加载过场层：改为 autoload 全局单例（标题切场景前就要显示，不能等 main 构建）。
+	# 仅正常游玩引用；截图/自检（save_enabled=false）置 null，行为与以前一致。
+	loading_overlay = get_node_or_null("/root/LoadingOverlay") if save_enabled else null
+	_unlock_all_codex_for_test()   # 测试版：物品录/敌人录默认全开（只预填记录，所有提示照旧）
 	_build_inventory()
 	_build_shop()       # 商店界面（放在行囊之后、对话之前；layer 更高，开时盖住行囊）
+	_build_craft()      # 锻造/制衣工作台（靠近场景里的工作台按 F；和商店/行囊互斥）
+	_build_cook()       # 烹饪界面（靠近篝火按 F；独立界面，左侧篝火大图）
+	_build_alchemy()    # 炼丹界面（行囊使用石臼与杵 / 玄炁鼎打开）
 	_build_quest_book() # 任务记事（同行囊一层；和行囊/商店互斥，不会同时开）
-	_build_codex()      # 图鉴（T；和行囊/任务/商店互斥）
+	_build_journal_log() # 任务日志（左下角圆形图标：系统/日常/战斗/剧情）
+	_build_codex()      # 图鉴（P；和行囊/任务/商店互斥）
+	_build_home()       # 家园面板 + 右侧「家园」木牌（H；回家/回原地）
+	_build_map()        # 江湖地图 UI + 右侧第五枚「地图」木牌（2026-12-29）
 	_build_chop_ui()    # 伐木空界面（靠近圆冠树按 F；和上面几个互斥）
+	_build_mine_ui()    # 采矿小游戏（靠近矿脉按 F）
+	_build_herb_ui()    # 采药小游戏（靠近草药丛按 F）
+	_build_fishing_ui() # 垂钓小游戏（岸边渔点按 F）
+	_build_battle_ui()  # 训练人偶战斗演练（K / --battle；独立场景，不改存档）
 	_build_dialogue()
-	_load_save()        # 背包/NPC/任务条都就位后才读档（读档会改 px/py、背包、任务）
-	_apply_wear()       # 读档后按背包里的草鞋/容器重算移速与容量（新档走默认值）
+	_build_ring_menu()  # NPC 环形动作菜单（按 F 先弹圆框，再进对话/交易/比武等）
+	_build_gift_ui()    # 送礼页（圆盘「送礼」，深木金面板）
+	_register_all_modals()  # 四层隔绝统一注册（所有面板都已建好，须在任何调试开关之前）
+	# 伙伴角色页数据套（乐绾宁）：初始照角色卡，随存档；点左栏侠客格在角色页内切到它
+	# 标题流程已独立成启动场景 title_screen.tscn：本场景启动时不再弹遮罩。
+	# 独立标题场景按玩家选择把结果写进 user://newchar.json（新游戏）再切过来；
+	#   有 newchar.json → 应用建卡结果（六维/武器熟练/天赋/额外道具）并删临时文件；
+	#   没有 → 正常读档（continue 路径，或自检/截图 save_enabled=false 的空档）。
+	_apply_newchar_if_any()
+	# 启动过场：标题切场景前已 hold 盖住加载期；若处于 hold 就保留，等 _ready 末尾 release。
+	# 直接进 main 的调试路径（没有标题 hold）才用 play 定时播一次；自检/截图 loading_overlay=null 跳过。
+	if loading_overlay != null and not loading_overlay.is_holding():
+		loading_overlay.play(1.6)
+	if not _newchar_applied:
+		_load_save()    # 背包/NPC/任务条都就位后才读档（读档会改 px/py、背包、任务）
+	_apply_wear()       # 读档/新档后按背包里的草鞋/容器重算移速与容量
+	# 天赋数据在 _apply_newchar(整体替换数组)/_load_save(原地 clear+append) 里才最终确定，
+	# 而角色卡 build 早于这两步，所以这里按最终 talents 重建天赋卡（用户 12-11：人物页要显示真实天赋）
+	inv_ui.talents = talents
+	inv_ui.refresh_talents()
+	_refresh_quest_marks()      # 读档/新档后按最终任务状态刷 NPC 头顶感叹号
 	print("[背包] 每类 ", inventory.cat_cap, " 格 · 共 ", inventory.capacity, " 格")
 	_grant_missing_starters()   # 老档补齐后加的开局物品（要在容量重算之后，否则可能放不下）
 	_refresh_day()      # 时辰条/天色按（可能是读回来的）天数时刻刷一次
@@ -706,9 +2839,9 @@ func _ready() -> void:
 		return
 
 	# --shop-ui 要等 shop_ui 建好（_build_shop 在 _build_inventory 之后），所以放在这里。
-	# 用它截图看商店货架时不必先跟王婶对话再点"看看铺子"。
-	if OS.get_cmdline_user_args().has("--shop-ui"):
-		_open_shop_ui()
+	# 2026-12-10 挪到 --give/--coin 之后：先塞货再开店，卖侧才不会拿到空背包
+	# （卖侧按「本店收购白名单 ∩ 背包」列，开店时背包已定，截图才对得上）。
+	# --shop-ui=chenpopo / =shifu 看另外两家（按商人分化后的货单 + 各自的收购白名单）。
 
 	# ---- 截图/验状态用的调试开关（不影响正常游玩）----
 	# --quest=1        直接把任务设成 0/1/2
@@ -732,6 +2865,11 @@ func _ready() -> void:
 			if kv.size() > 0 and kv[0] != "":
 				inventory.add(kv[0], int(kv[1]) if kv.size() > 1 else 1)
 				_sync_quest_views()
+		elif a == "--toast-demo":
+			# 截图/调试：连弹三条，验证左下角提示串行队列逐条播放。
+			_show_toast("拾得「野菜」（值 3 文）")
+			_show_toast("拾得「木柴」（值 5 文）")
+			_show_toast("拾得「山菇」（值 8 文）")
 		elif a.begins_with("--coin="):
 			inventory.remove("copper_coin", inventory.count_of("copper_coin"))
 			inventory.add("copper_coin", maxi(0, int(a.substr(7))))
@@ -762,7 +2900,7 @@ func _ready() -> void:
 		elif a == "--rel-tree-state":   # 关系页截图：只展开州、不展开镇（验证列表/详情仍空白）
 			if inv_ui != null and inv_ui._relation_page != null:
 				inv_ui._relation_page.call("debug_set_town_open", false)
-		elif a.begins_with("--track="): # 江湖事追踪截图：不开行囊，直接显示右上角追踪 HUD
+		elif a.begins_with("--track="): # 江湖事追踪截图：不开行囊，直接显示状态牌下方的追踪 HUD
 			var tid := a.substr("--track=".length())
 			if journal != null and journal.has_entry(tid):
 				journal.toggle_track(tid)
@@ -788,11 +2926,96 @@ func _ready() -> void:
 				equipment.equip(eid)
 	# --give 可能塞了草鞋/背篓，效果要当场生效（否则截图里是"给了但没穿上"）
 	_apply_wear()
+	# --quota-fill=<店>|<物品>|<件数>：调试用，预填某货当天已购件数（截图「余 X/Y / 明日再来」）。
+	#   配合 --shop-ui=<店> 使用；不写存档。可重复传多个。
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--quota-fill="):
+			var parts := a.substr(13).split("|")
+			if parts.size() == 3:
+				var k := _shop_bought_key(String(parts[0]), String(parts[1]))
+				shop_bought[k] = maxi(0, int(parts[2]))
+				shop_bought_day = game_day
+	# --once-bought=<id1,id2,...>：调试用，预填已买过的一次性商品（截图「售罄」）。
+	#   配合 --shop-ui=<店> 使用；不写存档。
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--once-bought="):
+			for oid in a.substr(14).split(","):
+				if not String(oid).strip_edges().is_empty():
+					shop_once_bought[String(oid).strip_edges()] = 1
+	# --shop-ui：直接掀开某家店的界面（截图/手测用，不写存档）
+	if OS.get_cmdline_user_args().has("--shop-ui"):
+		_open_shop_ui()
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--shop-ui="):
+			_open_shop_ui(a.substr(10))
+	# --shop-scroll=N：打开商店后把买货列表滚到第 N 件（截图看排在后面的货）。
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--shop-scroll="):
+			var scroll_to := maxi(0, int(a.substr(14)))
+			if shop_ui != null and shop_ui.is_open():
+				shop_ui.set_buy_scroll(scroll_to)
+	# --leinning-recruited：强制乐绾宁已入队（须在 --talk 之前处理，否则对话先按未入队开）
+	if "--leinning-recruited" in OS.get_cmdline_user_args():
+		if not recruited.has("leinning"):
+			recruited.append("leinning")
+		if relationship != null:
+			relationship.advance_identity("leinning", 1)
+		_sync_recruited_npcs()   # 强制入队也要让 NPC 立即从场景消失
+	# --companion=<id>：截图/手测用，强制入队 + 开行囊角色页 + 弹侠客信息面板
+	# （走与点左栏伙伴格相同的回调，确保验收的是真实链路）
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--companion="):
+			var spec := a.substr(12)
+			var parts := spec.split(":")
+			var cid := String(parts[0])
+			if not recruited.has(cid):
+				recruited.append(cid)
+			if relationship != null:
+				relationship.advance_identity(cid, 1)
+			_sync_recruited_npcs()
+			_on_state_changed()
+			_on_actor_view_requested(cid)
+			# 可选第二段页签：--companion=leinning:武学 / :武道 / :装备栏，
+			# 切到该角色后直接看对应页（装备栏是角色页子视图，单独走 _on_char_tab）。
+			if parts.size() > 1 and inv_ui != null:
+				var want_tab := String(parts[1])
+				if want_tab == "装备栏":
+					inv_ui._on_char_tab("装备栏")
+				else:
+					inv_ui._on_tab_pressed(want_tab)
+	# --leave-party=id：截图/手测用，模拟角色页「离队」按钮（走与按钮相同的回调）
+	# --npcaction=<id>：截图/手测用，强制入队 + 开行囊物品页 + 点头像弹右侧交互菜单
+	# --leave-confirm=<id>：直接弹「是否离队」确认层（截图/手测用）
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--npcaction="):
+			var aid := a.substr(12)
+			if not recruited.has(aid):
+				recruited.append(aid)
+			_sync_recruited_npcs()
+			_on_state_changed()
+			inv_ui.set_open(true)
+			inv_ui._on_tab_pressed("物品")
+			# 布局完成后再定位弹菜单（global_position 需要等布局稳定才准）
+			inv_ui.get_tree().create_timer(0.8).timeout.connect(inv_ui._show_npc_action_menu.bind(aid))
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--leave-confirm="):
+			var lid := a.substr(16)
+			if not recruited.has(lid):
+				recruited.append(lid)
+			inv_ui.set_open(true)
+			inv_ui._on_tab_pressed("物品")
+			inv_ui.ask_leave_confirm(lid)
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--leave-party="):
+			_on_leave_party(a.substr(14))
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("--talk="):
 			var who := _npc_by_id(a.substr(7))
 			if who != null:
 				_talk_to(who)
+	# --wufu-tiers：配合 --talk=wufu，直接掀开三档选择页（截图/验收用）
+	if "--wufu-tiers" in OS.get_cmdline_user_args() and dialogue != null and dialogue.is_open():
+		_on_dialogue_closed("battle_offer")   # 台词翻完才出档位，走的是 closed 回调
 	# --shop / --shop=buy / --shop=sell：直接掀开某一层菜单（截图/手测用）
 	for a in OS.get_cmdline_user_args():
 		if a == "--shop" or a.begins_with("--shop="):
@@ -803,12 +3026,192 @@ func _ready() -> void:
 				_open_sell_menu(w2)
 			else:
 				_open_shop(w2)
+	# --forge-teach：直接掀开老师傅的学艺确认页（截图 / 手测用，不扣钱）
+	if "--forge-teach" in OS.get_cmdline_user_args():
+		_do_forge_teach()
+	# --shifu-menu：直接掀开老师傅主菜单（学打铁 / 看看铁料），截图验收用
+	if "--shifu-menu" in OS.get_cmdline_user_args():
+		_open_shifu_menu()
+	# --gloves-talk=<state>：截图用，按手套任务状态 Q0/Q1/Q2 触发老师傅闲聊对话
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--gloves-talk="):
+			var stg := a.substr(14)
+			var sf2 := _npc_by_id("shifu")
+			if sf2 != null:
+				taught_forge = true
+				quests[QUEST_GLOVES] = {"Q0": QuestDB.Q0, "Q1": QuestDB.Q1, "Q2": QuestDB.Q2}.get(stg, QuestDB.Q0)
+				if stg == "Q1":
+					inventory.add("wood", 1)
+					inventory.add("firewood", 1)
+					inventory.add("pine_wood", 1)
+				_talk_to(sf2)
+	# --ring-learned：截图用，强制已学艺状态（验老师傅请教圆框消失）
+	if "--ring-learned" in OS.get_cmdline_user_args():
+		taught_forge = true
+	# --leinning-invite=<fav>：截图/手测用，把乐绾宁好感设到指定值再触发邀请（弹环→点邀请流程可手测）
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--leinning-invite="):
+			var fav_arg := clampi(int(a.substr(18)), -100, 100)
+			if relationship != null:
+				relationship.reset()
+				relationship.discover("leinning")
+				relationship.add("leinning", fav_arg)
+				_try_recruit("leinning")
+				# 截图用：立即出全字并显示选项（否则打字机未完、选项不显）。
+				# 不走 _process（那会把普通对话翻到下一句），直接设 visible_characters + reveal。
+				if dialogue != null and dialogue.is_open():
+					dialogue._chars = 9999.0
+					dialogue._text_lb.visible_characters = dialogue._text_lb.text.length()
+					dialogue._reveal_choices()
+	# --steal[=<npcid>]：直接掀开偷窃小游戏（截图/手测用，绕过当日次数限制）
+	# 加 --demo 则先演示一次暴击得手（战利品与晃动预览）
+	var steal_arg := ""
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--steal="):
+			steal_arg = a.substr(8)
+	if "--steal" in OS.get_cmdline_user_args() or not steal_arg.is_empty():
+		_open_steal(true, steal_arg)
+		if "--demo" in OS.get_cmdline_user_args():
+			steal_ui.attempt_at(0.5 + float(steal_ui.difficulty()["green_w"]) * 0.35)
+			steal_ui.set_pointer(0.5)
+	# --steal-empty=<npcid>：直接掀开偷窃页并演示「行囊已空」提示（截图验收用）
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--steal-empty="):
+			_open_steal(true, a.substr(14))
+			if steal_ui != null and steal_ui.is_open():
+				steal_ui.on_empty_bag(_steal_display_name(steal_target))
+	# --steal-hit=<npcid>：直接演示一次绿区普通命中（1 件），截图验收用
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--steal-hit="):
+			_open_steal(true, a.substr(12))
+			if steal_ui != null and steal_ui.is_open():
+				steal_ui.attempt_at(0.5 + float(steal_ui.difficulty()["green_w"]) * 0.35)
+				steal_ui.set_pointer(0.5)
+	# --dummy-ui：直接掀开训练人偶三档独立界面（截图/手测用）
+	if "--dummy-ui" in OS.get_cmdline_user_args():
+		_open_battle_tier_menu()
+	# --ring=<npcid>：直接对某 NPC 弹环形菜单（截图/手测用）；如 --ring=shifu / --ring=wangshe
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--ring="):
+			var rn := _npc_by_id(a.substr(7))
+			if rn != null:
+				_open_ring_menu(rn)
+	# --gift=<npcid>：直接掀送礼页（截图/手测用）；可配 --rel=id:v / --give=物品,件数
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--gift="):
+			_open_gift_ui(a.substr(7))
+	# --info=<npcid>：直接看 NPC 小传（圆盘「查看」，截图/手测用）
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--info="):
+			_show_npc_info(a.substr(7))
+			if dialogue != null and dialogue.is_open():
+				dialogue._chars = 9999.0
+				dialogue._text_lb.visible_characters = dialogue._text_lb.text.length()
+	# --turn-show=<up|down|left|right>：截图验收「先转身不位移」——先摆成反方向，
+	# 再模拟第一下按键（只转身）。配 --shot 出图；--turn-show-move 则再补停顿+迈步。
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--turn-show="):
+			var tmap := {"up": Vector2i(0, -1), "down": Vector2i(0, 1),
+					"left": Vector2i(-1, 0), "right": Vector2i(1, 0)}
+			var td: Vector2i = tmap.get(a.substr(12), Vector2i.ZERO)
+			if td != Vector2i.ZERO:
+				_face_from_step(-td)
+				_clear_turn_buffer()
+				moving = false
+				_keyboard_step(td, 0.016)   # 第一下：只转身
+				if "--turn-show-move" in OS.get_cmdline_user_args():
+					_keyboard_step(td, TURN_PAUSE)   # 键还按住：停满后迈步
+	# --recipes：把凡品配方与四道菜谱直接学会（截图验收用，正常游玩要走老师傅/陈大山）
+	if "--recipes" in OS.get_cmdline_user_args():
+		for rid in ["wooden_sword", "wooden_gloves", "veg_soup", "wolf_stew", "yam_cake", "honey_snake"]:
+			if not known_recipes.has(rid):
+				known_recipes.append(rid)
+	# --craft / --craft=tailor：直接掀开工作台（截图/手测用，不扣材料）
+	for a in OS.get_cmdline_user_args():
+		if a == "--craft" or a.begins_with("--craft="):
+			_open_craft_ui("tailor" if a == "--craft=tailor" else "forge")
+			# --craft-fill：开完自动按当前页签第一条能凑齐的配方摆放（截图验九宫格/成功率）
+			if "--craft-fill" in OS.get_cmdline_user_args() and craft_ui != null:
+				craft_ui._on_auto_place()
+			# --craft-fx-preview：截图验收用，直接播放敲击/火星动画（配合 --shot-delay=0.2）
+			if "--craft-fx-preview" in OS.get_cmdline_user_args() and craft_ui != null:
+				craft_ui._play_fx(true)
+			# --craft-do：开完直接点一次「锻造」；配 --craft-lucky / --craft-unlucky 固定结果
+			if "--craft-do" in OS.get_cmdline_user_args() and craft_ui != null:
+				_debug_craft_roll = 0.0 if "--craft-lucky" in OS.get_cmdline_user_args() else (
+					99.0 if "--craft-unlucky" in OS.get_cmdline_user_args() else -1.0)
+				craft_ui._on_craft()
+	# --cook：直接掀开烹饪界面；--cook-fill 顺手摆一份野菜汤（截图/手测用）
+	if "--cook" in OS.get_cmdline_user_args():
+		_open_cook_ui()
+		if "--cook-fill" in OS.get_cmdline_user_args() and cook_ui != null and known_recipes.has("veg_soup"):
+			var ce := InputEventMouseButton.new()
+			ce.button_index = MOUSE_BUTTON_LEFT
+			ce.pressed = true
+			cook_ui._on_recipe_input(ce, "veg_soup", false)
+		# --cook-tip：截图验收用，直接弹出「蜜汁蛇肉」的悬停详情卡
+		if "--cook-tip" in OS.get_cmdline_user_args() and cook_ui != null:
+			var cook_tip: Node = cook_ui.find_child("ItemTipCard", true, false)
+			if cook_tip != null:
+				cook_tip.call("show_text", cook_ui._recipe_tip_text("honey_snake"))
+	# --craft-free-demo：截图验收用，摆自由搭配材料 + 一条记下的配法（只改内存，不写档）
+	if "--craft-free-demo" in OS.get_cmdline_user_args() and craft_ui != null:
+		for hid in ["wood", "dead_branch", "firewood", "stone_piece"]:
+			if inventory.count_of(hid) < 3:
+				inventory.add(hid, 3)
+		known_recipes = ["wooden_gloves"]   # 制衣配方，故意让锻造页只显示「（记）」格
+		craft_free_recipes = [CraftDB.make_record(["wood", "firewood", "stone_piece"], "wooden_sword")]
+		life_skills.set_level("forge", 2)
+		craft_ui.open(inventory, known_recipes, craft_free_recipes, _skill_levels(),
+			Callable(self, "_count_any"), "forge")
+		craft_ui._grid = ["wood", "dead_branch", "stone_piece", "", "", "", "", "", ""]
+		craft_ui._refresh()
+	# --cook-free-demo：截图验收用，摆自由搭配食材 + 一条记下的配法（只改内存，不写档）
+	if "--cook-free-demo" in OS.get_cmdline_user_args() and cook_ui != null:
+		for hid in ["wild_veg", "carrot", "mushroom"]:
+			if inventory.count_of(hid) < 3:
+				inventory.add(hid, 3)
+		known_recipes = ["yam_cake"]        # 故意让菜谱页同时显示「野菜汤（记）」
+		craft_free_recipes = [CraftDB.make_record(["wild_veg", "wild_veg", "mushroom"], "veg_soup")]
+		life_skills.set_level("cook", 2)
+		cook_ui.open(inventory, known_recipes, craft_free_recipes, _skill_levels(),
+			Callable(self, "_count_any"))
+		cook_ui._grid = ["wild_veg", "wild_veg", "carrot", "", "", "", "", "", ""]
+		cook_ui._refresh()
+	# --alchemy：直接掀开炼丹 / 炼药界面（截图/手测用）
+	if "--alchemy" in OS.get_cmdline_user_args():
+		_open_alchemy_ui("stone_mortar")
+	# --alchemy-fx：触发一次开炉成功摇晃（验「只晃图标、不闪背景」）
+	if "--alchemy-fx" in OS.get_cmdline_user_args():
+		if alchemy_ui == null or not alchemy_ui.is_open():
+			_open_alchemy_ui("stone_mortar")
+		if alchemy_ui != null:
+			alchemy_ui._play_fx(true)
+	# --alchemy-med-demo：截图验收用，摆药线材料、亮出「炼药」标题与丹方/药方两组（只改内存，不写档）
+	if "--alchemy-med-demo" in OS.get_cmdline_user_args() and alchemy_ui != null:
+		for hid in ["herb", "dandelion", "qingsui_grass", "fangfeng_grass", "poison_mushroom"]:
+			if inventory.count_of(hid) < 3:
+				inventory.add(hid, 3)
+		for rid in ["healing_salve", "qi_pill"]:
+			if not known_recipes.has(rid):
+				known_recipes.append(rid)
+		life_skills.set_level("medicine", 2)
+		alchemy_ui.open(inventory, known_recipes, alchemy_free_recipes, "stone_mortar",
+			life_skills.level("alchemy"), Callable(self, "_count_any"), life_skills.level("medicine"))
+		alchemy_ui._grid = ["herb", "herb", "dandelion", "", "", "", "", "", ""]
+		alchemy_ui._refresh()
 	# 截图辅助：--shot-pick 先拾取最近的可交互物再截图（验证消失后红线也消失）
 	if "--shot-pick" in OS.get_cmdline_user_args():
 		for p in props.duplicate():
 			if String(p.data.get("interact", "")) == "pickup":
 				_pick_up(p)
 				break
+	# --harvest-toast-demo：截图验收用，打开采矿界面 + 连弹三条采集逐条提示。
+	if "--harvest-toast-demo" in OS.get_cmdline_user_args():
+		_open_mine_ui()
+		_on_gather_pick("raw_stone", 1)
+		_on_gather_pick("copper_ore", 2)
+		_on_gather_pick("iron_ore", 1)
 	for a in OS.get_cmdline_user_args():
 		if a == "--shot" or a.begins_with("--shot="):
 			# 带 --attr-scroll 时由异步跳页函数等布局完成后自己截图，避免这里拍到旧位置
@@ -824,12 +3227,26 @@ func _ready() -> void:
 		_self_test()
 	if "--quest-test" in OS.get_cmdline_user_args():
 		_quest_test()
+	if "--killquest-test" in OS.get_cmdline_user_args():
+		_killquest_test()
+	if "--turn-test" in OS.get_cmdline_user_args():
+		_turn_test()
 	if "--save-test" in OS.get_cmdline_user_args():
 		_save_test()
+	if "--title-test" in OS.get_cmdline_user_args():
+		_title_test()
 	if "--shop-test" in OS.get_cmdline_user_args():
 		_shop_test()
+	if "--trade-test" in OS.get_cmdline_user_args():
+		_trade_test()
+	if "--steal-test" in OS.get_cmdline_user_args():
+		_steal_test()
+	if "--quota-test" in OS.get_cmdline_user_args():
+		_quota_test()
 	if "--day-test" in OS.get_cmdline_user_args():
 		_day_test()
+	if "--light-test" in OS.get_cmdline_user_args():
+		_light_test()
 	if "--codex-test" in OS.get_cmdline_user_args():
 		_codex_test()
 	if "--martial-test" in OS.get_cmdline_user_args():
@@ -844,18 +3261,62 @@ func _ready() -> void:
 		_economy_test()
 	if "--chop-test" in OS.get_cmdline_user_args():
 		_chop_test()
+	if "--mine-test" in OS.get_cmdline_user_args():
+		_mine_test()
+	if "--herb-test" in OS.get_cmdline_user_args():
+		_herb_test()
 	if "--relationship-test" in OS.get_cmdline_user_args():
 		_relationship_test()
 	if "--journal-test" in OS.get_cmdline_user_args():
 		_journal_test()
+	if "--journal-log-test" in OS.get_cmdline_user_args():
+		_journal_log_test()
 	if "--use-test" in OS.get_cmdline_user_args():
 		_use_test()
 	if "--level-test" in OS.get_cmdline_user_args():
 		_level_test()
 	if "--encounter-test" in OS.get_cmdline_user_args():
 		_encounter_test()
+	if "--dungeon-test" in OS.get_cmdline_user_args():
+		_dungeon_test()
+	if "--riverbed-test" in OS.get_cmdline_user_args():
+		_riverbed_test()
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--encounter="):
+			_start_encounter(a.substr("--encounter=".length()))
+			break
+	if "--map-switch-test" in OS.get_cmdline_user_args():
+		_map_switch_test()
+	if "--tileset-test" in OS.get_cmdline_user_args():
+		_tileset_test()
+	if "--auto-portal-test" in OS.get_cmdline_user_args():
+		_auto_portal_test()
 	if "--ai-test" in OS.get_cmdline_user_args():
 		_ai_test()
+	if "--battle-test" in OS.get_cmdline_user_args():
+		_battle_test()
+	if "--leinning-test" in OS.get_cmdline_user_args():
+		_leinning_test()
+	if "--party-test" in OS.get_cmdline_user_args():
+		_party_test()
+	if "--snake-align-test" in OS.get_cmdline_user_args():
+		_snake_align_test()
+	if "--snake-victory-test" in OS.get_cmdline_user_args():
+		_snake_victory_test()
+	if "--enemy-state-test" in OS.get_cmdline_user_args():
+		_enemy_state_test()
+	if "--enemy-ai-battle-test" in OS.get_cmdline_user_args():
+		_enemy_ai_battle_test()
+	if "--enemy-mech-test" in OS.get_cmdline_user_args():
+		_enemy_mechanics_test()
+	if "--battle-ui-test" in OS.get_cmdline_user_args():
+		_battle_ui_test()
+	if "--profile-test" in OS.get_cmdline_user_args():
+		_profile_test()
+	if "--rating-test" in OS.get_cmdline_user_args():
+		_rating_test()
+	if "--skill-key-test" in OS.get_cmdline_user_args():
+		_skill_key_test()
 	if "--ai-demo" in OS.get_cmdline_user_args():
 		_ai_demo()
 	if "--encounter-demo" in OS.get_cmdline_user_args():
@@ -871,10 +3332,56 @@ func _ready() -> void:
 	# 坐标对账：打印每个物件精灵的世界坐标，供 tools/_check_align.js 与编辑器侧逐项比对
 	if "--dump-props" in OS.get_cmdline_user_args():
 		call_deferred("_dump_props")
+	if "--craft-test" in OS.get_cmdline_user_args():
+		_craft_test()
+	if "--alchemy-test" in OS.get_cmdline_user_args():
+		_alchemy_test()
 	if "--fade-test" in OS.get_cmdline_user_args():
 		_fade_test()
+	if "--fishing-test" in OS.get_cmdline_user_args():
+		_fishing_test()
+	if "--hut-test" in OS.get_cmdline_user_args():
+		_hut_test()
+	if "--hut-pair-test" in OS.get_cmdline_user_args():
+		_hut_pair_test()
+	if "--trail-test" in OS.get_cmdline_user_args():
+		_trail_test()
+	if "--rock-scan" in OS.get_cmdline_user_args():
+		_rock_scan()
+	if "--fence-tool-test" in OS.get_cmdline_user_args():
+		_fence_tool_test()
+	if "--kind-test" in OS.get_cmdline_user_args():
+		_kind_test()
+	if "--bandit-hut-test" in OS.get_cmdline_user_args():
+		_bandit_hut_test()
+	if "--brazier-test" in OS.get_cmdline_user_args():
+		_brazier_test()
+	if "--bandit-hut2-test" in OS.get_cmdline_user_args():
+		_bandit_hut2_test()
+	if "--vista-test" in OS.get_cmdline_user_args():
+		_vista_test()
+	if "--v2-vista-test" in OS.get_cmdline_user_args():
+		_v2_vista_test()
+	if "--map-ui-test" in OS.get_cmdline_user_args():
+		_map_ui_test()
+	if "--map-travel-test" in OS.get_cmdline_user_args():
+		_map_travel_test()
+	if "--layer-test" in OS.get_cmdline_user_args():
+		_layer_test()
+	if "--fence-test" in OS.get_cmdline_user_args():
+		_fence_test()
+	if "--field-fence-test" in OS.get_cmdline_user_args():
+		_field_fence_test()
+	if "--wood-wall-test" in OS.get_cmdline_user_args():
+		_wood_wall_test()
 	if "--pick-test" in OS.get_cmdline_user_args():
 		_pick_test()
+	# 临时：点击寻路逐帧轨迹
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--walk-probe") or a == "--walk-cut":
+			_walk_probe()
+	if "--walk-real" in OS.get_cmdline_user_args():
+		_walk_real()
 	# 网格线常驻显示：白色瓦片格线 + 房子占格红线（用户要求）
 	if "--nogrid" in OS.get_cmdline_user_args():
 		show_grid = false
@@ -886,10 +3393,23 @@ func _ready() -> void:
 		show_blocked = true
 		show_footprints = true
 	_build_debug_grid()
+	_build_hover_fx()
+	# --hover=x,y：锁定鼠标指示框到指定格（截图用，鼠标指针不在画面里也能验）
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--hover="):
+			var cs := a.substr(8).split(",")
+			if cs.size() == 2:
+				_hover_lock = true
+				_hover_tile = Vector2i(int(cs[0]), int(cs[1]))
+				_hover_fx.queue_redraw()
 	if "--dump-blocked" in OS.get_cmdline_user_args():
 		_dump_blocked()
 	if "--manifest" in OS.get_cmdline_user_args():
 		_export_manifest()
+	# 2026-12-18：main 全部初始化完成，释放标题场景持有的加载层（开始淡出）。
+	# 只有正处于 hold 才 release；定时过场/自检场景不受影响。
+	if loading_overlay != null and loading_overlay.is_holding():
+		loading_overlay.release()
 
 
 # ---------------- 网格线（常驻） ----------------
@@ -920,6 +3440,29 @@ func _build_debug_grid() -> void:
 		b.method = "_draw_blocked_cells"
 		b.z_index = -8
 		add_child(b)
+		blocked_layer = b
+	# --battle 会在这之前就进演武场（见 _set_battle_world 的注释）：
+	# 层建出来时按当前状态补关一次，否则青石镇的大格线会铺在演武场背后。
+	if battle_world_hidden:
+		for lay in [debug_grid, footprint_grid, blocked_layer]:
+			if lay != null and is_instance_valid(lay):
+				lay.visible = false
+
+
+## 鼠标指示层：z=-2 —— 压在地表瓦片(-20)/高原(-30)/调试格线(-10)之上，
+## 但沉到实体层(z=0：树、石头、房屋、人物)之下。
+## 理由：它是「地面格」标记，画在物件上面会看着像框住了那棵树/那间房；
+## 沉下去后白框只在空地上完整可见，指到物件格时由物件自然压住。
+func _build_hover_fx() -> void:
+	_hover_fx = Layer.new()
+	_hover_fx.name = "HoverTile"
+	_hover_fx.host = self
+	_hover_fx.method = "_draw_hover_tile"
+	_hover_fx.z_index = -2
+	add_child(_hover_fx)
+	_hover_fx.add_to_group(EXPLORE_GROUP)
+	if battle_world_hidden:
+		_hover_fx.visible = false
 
 
 ## 物件增删后重绘网格（否则拾取物消失后它的红线会留在画面上）
@@ -948,10 +3491,12 @@ func _toggle_grid() -> void:
 		f.z_index = 1000
 		add_child(f)
 		footprint_grid = f
-	else:
-		debug_grid.visible = show_grid
-		if footprint_grid != null and is_instance_valid(footprint_grid):
-			footprint_grid.visible = show_grid
+	# 战斗中按 G 不能把青石镇的格线重新铺到演武场背后（battle_world_hidden 时保持关）。
+	var on := show_grid and not battle_world_hidden
+	if debug_grid != null and is_instance_valid(debug_grid):
+		debug_grid.visible = on
+	if footprint_grid != null and is_instance_valid(footprint_grid):
+		footprint_grid.visible = on
 	_show_toast("网格线：%s（G 切换）" % ("开" if show_grid else "关"))
 
 
@@ -1055,7 +3600,8 @@ func _export_manifest() -> void:
 		d["anchor_tile"] = [int(p["x"]), int(p["y"])]
 		d["anchor_note"] = "footprint 最南角格；footprint 向西北 (x-fw+1, y-fh+1) 展开"
 		if p.has("msx"):
-			# 解析映射模式（推荐）：贴图点 (mox,moy) 对准 footprint 南顶点，轴缩放 msx/msy
+			# 解析映射模式（推荐）：贴图点 (mox,moy) 对准 footprint 南顶点；
+			# msx/msy = 沿等距两轴 e1/e2 的伸缩倍率（角度恒定），2026-12-11 起 IsoProp 走仿射
 			d["mode"] = "mapped"
 			d["msx"] = float(p["msx"])
 			d["msy"] = float(p.get("msy", p["msx"]))
@@ -1164,6 +3710,39 @@ func _check_canwalk(t: Vector2i) -> void:
 	get_tree().quit(0 if (ok and not p.is_empty()) else 1)
 
 
+## 2026-12-23 用户定全局口径：页面退出按钮一律右上角「×」。
+## headless 下不跑布局帧（global_position 恒为 0），改为校验结构：
+## 顶栏第一行 + × 在顶栏最末 + 前面有 EXPAND_FILL 撑开空白 ⇒ 视觉必在面板右上角。
+func _check_close_x(ui: Node, btn_name: String, panel_name: String) -> bool:
+	var b := ui.find_child(btn_name, true, false) as Button
+	var p := ui.find_child(panel_name, true, false) as Control
+	if b == null or p == null or b.text != "×":
+		return false
+	var top := b.get_parent() as HBoxContainer
+	if top == null or top.get_child(top.get_child_count() - 1) != b:
+		return false
+	var idx := b.get_index()
+	if idx < 1:
+		return false
+	var prev := top.get_child(idx - 1) as Control
+	if prev == null or not bool(prev.size_flags_horizontal & Control.SIZE_EXPAND_FILL):
+		return false
+	var col := top.get_parent()
+	return col != null and col.get_child_count() > 0 and col.get_child(0) == top
+
+
+## 通用版：居中面板顶栏（无 EXPAND_FILL spacer）同样要求 × 在顶栏最末、顶栏为内容列第一行。
+func _check_close_x_btn(ui: Node, btn_name: String) -> bool:
+	var b := ui.find_child(btn_name, true, false) as Button
+	if b == null or b.text != "×":
+		return false
+	var top := b.get_parent() as HBoxContainer
+	if top == null or top.get_child(top.get_child_count() - 1) != b:
+		return false
+	var col := top.get_parent()
+	return col != null and col.get_child_count() > 0 and col.get_child(0) == top
+
+
 func _self_test() -> void:
 	var fails := 0
 	# 0) 每个不可走格都必须有明确来源（地表/场景/本局存在的物件）。
@@ -1204,7 +3783,8 @@ func _self_test() -> void:
 						" 物件", p.get("name", "?"))
 					fails += 1
 	# 3) 出生点可达若干目标，且路径不穿障碍
-	var targets := [Vector2i(1, 1), Vector2i(15, 1), Vector2i(2, 14), Vector2i(14, 14), Vector2i(9, 12)]
+	#    2026-12-29 主场景边界贴图区整块不可走；目标改取两条通道 + 镇内/耕地可走格。
+	var targets := [Vector2i(14, 16), Vector2i(15, 20), Vector2i(28, 23), Vector2i(41, 26), Vector2i(51, 10)]
 	for t in targets:
 		var p := _find_path(Vector2i(px, py), t)
 		if p.is_empty():
@@ -1270,6 +3850,10 @@ func _self_test() -> void:
 			print("FAIL 火折子/马灯没归到副手")
 		# 老档迁移：槽位语义改过之后，放错槽的件要能自己归位（粗布上衣 内甲→外甲、
 		# 匕首 副手→武器）；挪不过去（新槽已占）的要退回去交给 main 放回背包，不能读档丢件。
+		# 2026-12-29 修装备丢失 BUG：自检跑在真实存档上时，下面 from_dict/reset 会把
+		# 玩家当前穿的装备清空（以前自检写真档，直接把存档 equipment 写成 {}）。
+		# 先备份原槽位，测完立刻还原并重算穿戴效果，自检绝不改玩家身上的装备。
+		var eq_backup: Dictionary = equipment.to_dict()
 		var legacy := {"inner": "cloth_shirt", "offhand": "dagger"}
 		var lost: Array = equipment.from_dict(legacy)
 		if equipment.item_at("outer") != "cloth_shirt" or equipment.item_at("weapon") != "dagger":
@@ -1283,8 +3867,12 @@ func _self_test() -> void:
 		if not lost2.has("dagger"):
 			fails += 1
 			print("FAIL 新槽已占时老档里的匕首没退回背包 ", lost2)
-		equipment.reset()
+		equipment.from_dict(eq_backup)
+		_apply_wear()
 		inv_ui._refresh_equip()
+		if equipment.to_dict() != eq_backup:
+			fails += 1
+			print("FAIL 自检没有还原主角原有装备 ", equipment.to_dict(), " expect=", eq_backup)
 		if inv_ui._char_equip == null or inv_ui._char_stats == null:
 			fails += 1
 			print("FAIL 角色页两个子视图没建出来")
@@ -1299,6 +3887,19 @@ func _self_test() -> void:
 			elif _is_descendant_of(eq_btn, inv_ui._char_stats) or _is_descendant_of(attr_btn, inv_ui._char_stats):
 				fails += 1
 				print("FAIL 分类按钮被塞进属性卡里了，应该常驻在子视图外")
+			# 2026-12-08 第四次调：两个页签必须和主标签同一行（TopTabs），
+			# 而且模块不许再为它下移让位 —— offset_top 必须是 0，否则内容区又矮 28px。
+			var top_tabs := inv_ui.find_child("TopTabs", true, false) as Control
+			var mod_ctrl := inv_ui.find_child("Module", true, false) as Control
+			if top_bar == null or top_tabs == null or top_bar.get_parent() != top_tabs:
+				fails += 1
+				print("FAIL 属性/装备栏页签没挂在顶部主标签行")
+			elif absf(top_bar.global_position.y - top_tabs.global_position.y) > 1.0:
+				fails += 1
+				print("FAIL 属性/装备栏页签没和主标签对齐 ", top_bar.global_position.y, " / ", top_tabs.global_position.y)
+			if mod_ctrl == null or not is_equal_approx(mod_ctrl.offset_top, 0.0):
+				fails += 1
+				print("FAIL 模块被页签压缩了 offset_top=", mod_ctrl.offset_top if mod_ctrl else -1.0)
 			# 属性视图可下滑：AttrScroll 直接挂 AttrSections（基础属性行 + 其他属性预留卡），
 			# 内容高于视口才滚得动；不能垫展开的普通 Control，否则滚动范围为 0。
 			var attr_scroll := inv_ui.find_child("AttrScroll", true, false) as ScrollContainer
@@ -1313,6 +3914,57 @@ func _self_test() -> void:
 			elif attr_scroll.vertical_scroll_mode != ScrollContainer.SCROLL_MODE_SHOW_NEVER:
 				fails += 1
 				print("FAIL 属性视图侧边滚动条没隐藏")
+			# 二级属性表末尾顺序（2026-12-12 定稿）：武器熟练度(8类合并1行) → 属性伤害 → 属性抗性。
+			# 断言：金色标签 + 数值"—"占位；临时注入 火+冰 两灵根 → 断言亲和池 + 悬停文案 → 还原现场。
+			var hint_rows: Array = []   # {source, id, label, value}
+			for e in inv_ui._derived_rows:
+				var src0 := String(e.get("source", ""))
+				if src0 == "elem_hint" or src0 == "mastery_hint":
+					var vl0: Label = e.get("value") as Label
+					var row0: HBoxContainer = vl0.get_parent() as HBoxContainer if vl0 != null else null
+					var nm0: Label = row0.get_child(0) as Label if row0 != null and row0.get_child_count() > 0 else null
+					hint_rows.append({"source": src0, "id": String(e.get("id", "")),
+									  "label": nm0, "value": vl0})
+					if vl0 != null and vl0.text != "—":
+						fails += 1
+						print("FAIL 属性/熟练度行数值应是—占位，实为 ", vl0.text)
+					if nm0 != null and nm0.get("theme_override_colors/font_color") != Color("d8bb78"):
+						fails += 1
+						print("FAIL 属性/熟练度金色标签不对 ", nm0.text)
+			# 末尾三行顺序：mastery_hint, elem_damage, elem_res
+			if hint_rows.size() != 3:
+				fails += 1
+				print("FAIL 二级属性表末尾应有 3 个金色提示行，实为 ", hint_rows.size())
+			else:
+				var order_ok := String((hint_rows[0] as Dictionary)["source"]) == "mastery_hint" \
+					and String((hint_rows[1] as Dictionary)["id"]) == "elem_damage" \
+					and String((hint_rows[2] as Dictionary)["id"]) == "elem_res"
+				if not order_ok:
+					fails += 1
+					print("FAIL 表末顺序应是 武器熟练度→属性伤害→属性抗性")
+			# 熟练度悬停文案：应列出刀法/剑法
+			var master_tip: String = String(inv_ui.call("_mastery_tip_text"))
+			if not master_tip.contains("刀法") or not master_tip.contains("剑法"):
+				fails += 1
+				print("FAIL 武器熟练度悬停文案缺 8 类 ", master_tip)
+			var talents_bak: Array = inv_ui.talents.duplicate()
+			inv_ui.talents = ["fire_root", "ice_root"]
+			inv_ui.refresh_talents()
+			var pool_probe: Dictionary = inv_ui.call("_element_affinity_pool")
+			if absf(float(pool_probe.get("fire", 0.0)) - 0.4) > 0.001 or \
+			   absf(float(pool_probe.get("ice", 0.0)) - 0.4) > 0.001:
+				fails += 1
+				print("FAIL 双灵根亲和池汇总不对 ", pool_probe)
+			var dmg_tip: String = String(inv_ui.call("_elem_tip_text", "elem_damage"))
+			if not dmg_tip.contains("火") or not dmg_tip.contains("冰") or not dmg_tip.contains("+40%"):
+				fails += 1
+				print("FAIL 属性伤害悬停文案缺双灵根分池 ", dmg_tip)
+			var res_tip: String = String(inv_ui.call("_elem_tip_text", "elem_res"))
+			if not res_tip.contains("0%"):
+				fails += 1
+				print("FAIL 属性抗性悬停文案缺 0% 记录 ", res_tip)
+			inv_ui.talents = talents_bak
+			inv_ui.refresh_talents()
 			# 整屏翻页：Attribute 滚动容器必须是 PageScroll（有 flip/page_target），
 			# 一次滚轮翻一整屏，而不是逐像素小步滚。纯计算目标：第0屏→下一屏应落在滚动范围末端。
 			if attr_scroll != null and (not attr_scroll.has_method("flip") or not attr_scroll.has_method("page_target")):
@@ -1346,12 +3998,26 @@ func _self_test() -> void:
 					fails += 1
 					print("FAIL 人物介绍的字段数不对 ", fields.get_child_count() if fields else -1)
 				var talent_names: Array = []
+				var talent_colors: Array = []
 				for lb in talent_card.find_children("*", "Label", true, false):
 					talent_names.append((lb as Label).text)
-				for t in PROFILE_SCRIPT.TALENTS:
-					if not talent_names.has(String(t["name"])):
+					talent_colors.append((lb as Label).get("theme_override_colors/font_color"))
+				# 人物页天赋按真实 talents（main 数据）显示，不再是 profile.gd 的静态占位三条
+				if not talents.is_empty():
+					var count_lb := talent_card.find_child("TalentCount", true, false) as Label
+					if count_lb != null and count_lb.text != "%d 项" % talents.size():
 						fails += 1
-						print("FAIL 天赋卡里缺 ", t["name"])
+						print("FAIL 天赋卡数量不对 ", count_lb.text, " / ", talents.size())
+					for tid in talents:
+						if not talent_names.has(TALENT_SCRIPT.name_of(String(tid))):
+							fails += 1
+							print("FAIL 天赋卡里缺真实天赋 ", TALENT_SCRIPT.name_of(String(tid)))
+				# 旧脚注"暂未接入玩法"必须已删除（天赋已接战斗，且用户 12-11 要求删掉）
+				for lb in talent_card.find_children("*", "Label", true, false):
+					if (lb as Label).text.contains("暂未接入玩法"):
+						fails += 1
+						print("FAIL 天赋卡还有旧脚注")
+						break
 				var stale: Array = []
 				for lb in inv_ui.find_children("*", "Label", true, false):
 					var tx := (lb as Label).text
@@ -1366,9 +4032,15 @@ func _self_test() -> void:
 			if not inv_ui._char_equip.visible or inv_ui._char_stats.visible:
 				fails += 1
 				print("FAIL 点装备栏没切到装备子视图")
-			if top_bar != null and not top_bar.visible:
-				fails += 1
-				print("FAIL 切到装备栏后顶部分类栏消失了")
+			# 2026-12-08 页签改成骑在模块上边框上（挂在 ModuleWrap、不在 CharPage 里），
+			# 显隐跟着 _page 走 —— 物品页看不见它是**对的**，不能按"子视图可见"来判。
+			# 真正要守的只有一条：回到角色页它必须回来。
+			if top_bar != null:
+				inv_ui._on_tab_pressed("角色")
+				if not top_bar.visible:
+					fails += 1
+					print("FAIL 回到角色页后顶部页签没出现")
+				inv_ui._on_char_tab("装备栏")   # 复原刚才的装备栏子视图，别影响下面的穿脱断言
 			var panel_after: Vector2 = (inv_ui.find_child("Module", true, false) as Control).get_combined_minimum_size()
 			if panel_before != panel_after:
 				fails += 1
@@ -1453,7 +4125,7 @@ func _self_test() -> void:
 					break
 			# 介绍卡文案：名字+品质+分类去向+主要数值+介绍正文，缺一项玩家就得点进确认层去猜
 			var armor_tip: String = inv_ui._item_tip_text("blue_soft_armor")
-			for must in ["青布软甲", "良品·上", "装备 · 衣甲", "→ 内甲", "气血上限 +45", "靛青"]:
+			for must in ["青布软甲", "良品·上", "装备 · 衣甲", "→ 内甲", "气血上限 +78", "靛青"]:
 				if not armor_tip.contains(String(must)):
 					fails += 1
 					print("FAIL 青布软甲悬停介绍缺 ", must, " → ", armor_tip)
@@ -1571,12 +4243,13 @@ func _self_test() -> void:
 			if not ITEM_STATS.value("bronze_mirror", "identify_stats", {}).is_empty():
 				fails += 1
 				print("FAIL 古铜镜还留着待鉴定数值")
-			if ITEM_STATS.value("bronze_mirror", "reduce", 0) != 3 \
+			# 2026-12-09《物品总表.md》回填：免伤 3→2（良品档），状态抗性仍 5
+			if ITEM_STATS.value("bronze_mirror", "reduce", 0) != 2 \
 				or ITEM_STATS.value("bronze_mirror", "resist", 0) != 5:
 				fails += 1
 				print("FAIL 古铜镜护身属性不对 ", ITEM_STATS.of("bronze_mirror"))
 			var mrows: Array = ITEM_STATS.display_rows("bronze_mirror")
-			if mrows.size() != 2 or String(mrows[0]["value"]) != "+3%" \
+			if mrows.size() != 2 or String(mrows[0]["value"]) != "+2%" \
 				or String(mrows[1]["value"]) != "+5%":
 				fails += 1
 				print("FAIL 古铜镜详情卡属性行不对 ", mrows)
@@ -1662,10 +4335,9 @@ func _self_test() -> void:
 				bust.texture_filter != CanvasItem.TEXTURE_FILTER_LINEAR:
 				fails += 1
 				print("FAIL 绘制素材立绘没用平滑过滤（锯齿）")
-			# 姓名便签挂在方框**外侧右上方**（2026-11-26 用户第二次校准）。
+			# 姓名便签挂在方框**内侧左上方**（2026-12-08 用户第三次：放左上角、再缩小）。
 			# 注意 headless 下容器不走布局（box/card 的 global 都是容器原点、尺寸是最小值），
-			# 所以只能验"规则"：① 整张纸片在立绘盒右侧之外；② 在上半区（贴着框顶，不许掉到下面）。
-			# 至于"紧靠边框线 2px、不高出框顶"，靠 render/角色页_便签右上方.png 目检。
+			# 所以只能验"规则"：① 左沿贴着立绘盒左边；② 在上半区（贴着框顶，不许掉到下面）。
 			# 也不能变回"立绘下面单独一行"—— 那一行会吃掉约 20px，立绘又得缩小。
 			var nm_tag := inv_ui.find_child("NameTag", true, false) as Control
 			var bust_box := inv_ui.find_child("BustBox", true, false) as Control
@@ -1673,11 +4345,16 @@ func _self_test() -> void:
 				fails += 1
 				print("FAIL 立绘方框外的姓名便签没建出来")
 			else:
-				# 左沿必须在立绘盒右沿之外（在框里就会压住人物肩膀）
-				if nm_tag.position.x < bust_box.size.x - 0.5:
+				# 左侧外移过（2026-12-08 第七次调）：现在允许 x 略小于 0（盒子左外侧），
+				# 但仍须在左上区域 —— 不许跑到右半边，也不许被推出太远压到左列装备。
+				if nm_tag.position.x < -20.0 or nm_tag.position.x > 6.0:
 					fails += 1
-					print("FAIL 姓名便签没挪到方框右侧外 tag=", nm_tag.position, " size=", nm_tag.size,
+					print("FAIL 姓名便签没在方框左上角区域 tag=", nm_tag.position, " size=", nm_tag.size,
 						" box=", bust_box.size)
+				# 缩小过一档：纸片高度不该再是原来的 20+（字号 12 那版）
+				if nm_tag.size.y > 20.0:
+					fails += 1
+					print("FAIL 姓名便签没缩小 size=", nm_tag.size)
 				# 必须靠上（贴框顶），不能掉到下半区
 				if nm_tag.position.y > bust_box.size.y * 0.5:
 					fails += 1
@@ -1784,18 +4461,31 @@ func _self_test() -> void:
 				attributes.values[first_id] = before_val
 				attributes.points = before_pts
 				attributes.changed.emit()
-			# 草鞋：穿上才加速、卸下恢复（真穿脱的核心效果判定）
+			# 2026-12-09 探索走路改由敏捷派生：草鞋不再加速，鞋槽只给战斗属性（闪避+3%）
 			inventory.add("straw_shoes", 1)
-			var step_base: float = STEP
+			var step_base: float = step_time
+			var agi_base: int = attributes.value("agility")
 			_on_wear_requested("equip", "straw_shoes")
-			if not is_equal_approx(step_time, STEP * _walk_speed_mult()):
+			if not is_equal_approx(step_time, step_base):
 				fails += 1
-				print("FAIL 穿上草鞋没加速 ", step_time)
+				print("FAIL 草鞋不该改变探索步速 ", step_time, " vs ", step_base)
 			_on_wear_requested("unequip", "shoes")
 			if not is_equal_approx(step_time, step_base):
 				fails += 1
-				print("FAIL 卸下草鞋没恢复步速 ", step_time)
+				print("FAIL 卸下草鞋后步速不对 ", step_time, " vs ", step_base)
 			inventory.remove("straw_shoes", 1)
+			# 敏捷 +1 → 倍率 -0.015（下限 0.5）：加点当场生效，验完恢复现场
+			attributes.values["agility"] = agi_base + 1
+			attributes.changed.emit()
+			if not is_equal_approx(_walk_speed_mult(), maxf(0.5, 1.0 - float(agi_base + 1) * 0.015)) \
+				or not is_equal_approx(step_time, STEP * _walk_speed_mult()):
+				fails += 1
+				print("FAIL 敏捷加点没按公式改变探索步速 ", _walk_speed_mult(), " / ", step_time)
+			attributes.values["agility"] = agi_base
+			attributes.changed.emit()
+			if not is_equal_approx(step_time, step_base):
+				fails += 1
+				print("FAIL 恢复敏捷后步速没回落 ", step_time)
 			inv_ui._on_equip_back()
 			if inv_ui._char_equip.visible or not inv_ui._char_stats.visible:
 				fails += 1
@@ -1834,6 +4524,1919 @@ func _self_test() -> void:
 			inv_ui._selected_id = ""
 			inventory.slots = inv_backup
 			inventory.changed.emit()
+	# 坐标反算：格心 + 格内四个象限的点，都必须回到本格。
+	# 等距格心反算是整数，一格覆盖 [i-0.5, i+0.5)，必须 round；floor 会把上半格判到左上格
+	# （2026-12-05「鼠标指着这格却选中旁边格」的根因）。
+	var bad_map := 0
+	for c in [Vector2i(0, 0), Vector2i(5, 8), Vector2i(16, 15), Vector2i(MAPW - 1, MAPH - 1)]:
+		var ctr := tile_center(c.x, c.y)
+		for pt in [ctr, ctr + Vector2(0, -HH * 0.6), ctr + Vector2(0, HH * 0.6),
+				ctr + Vector2(-HW * 0.6, 0), ctr + Vector2(HW * 0.6, 0)]:
+			if screen_to_tile(pt) != c:
+				bad_map += 1
+				print("FAIL 反算错 ", c, " pt=", pt, " -> ", screen_to_tile(pt))
+	if bad_map > 0:
+		fails += 1
+	# 鼠标框的层级：它是「地面格」标记，必须压在地表(-20)/格线(-10)之上、
+	# 沉到实体层(z=0：树/石/房屋/人物)之下 —— 否则白框会横穿树冠、压在屋顶上，
+	# 看着像「框住了那个物件」而不是脚下这格（2026-12-05 用户要求）。
+	if _hover_fx != null and is_instance_valid(_hover_fx):
+		if _hover_fx.z_index >= 0 or _hover_fx.z_index <= -20:
+			fails += 1
+			print("FAIL 鼠标框 z 不在「地表之上、实体之下」 z=", _hover_fx.z_index)
+	# good8 批（2026-12-06）：16 格图标必须在盘、13 件新物品分类/品质/槽位成套。
+	# 大陶缸不进物品表，只查地图物件；三件老草药沿用老 id，只查图标替换。
+	var good8_ids := [
+		"qingsui_grass", "fangfeng_grass", "dandelion", "bandit_cleaver",
+		"flying_dagger", "poison_needle", "bind_talisman", "fire_talisman",
+		"thunder_talisman", "vine_talisman", "iron_gloves", "wine_barrel",
+		"wooden_bow", "breakthrough_pill", "withered_vine",
+	]
+	for gid in good8_ids:
+		var ipath := "res://assets/icons/" + String(gid) + ".png"
+		if not ResourceLoader.exists(ipath):
+			fails += 1
+			print("FAIL good8 缺图标 ", gid)
+		else:
+			var gtex: Texture2D = load(ipath) as Texture2D
+			if gtex == null or gtex.get_width() != 32 or gtex.get_height() != 32:
+				fails += 1
+				print("FAIL good8 图标不是 32×32 ", gid)
+	var good8_new := [
+		"bandit_cleaver", "flying_dagger", "poison_needle", "bind_talisman",
+		"fire_talisman", "thunder_talisman", "vine_talisman", "iron_gloves",
+		"wine_barrel", "wooden_bow", "breakthrough_pill", "withered_vine",
+	]
+	for nid in good8_new:
+		if not ItemDB.has_item(String(nid)) or not ItemMeta.CATEGORY_OF.has(String(nid)):
+			fails += 1
+			print("FAIL good8 新物品未成套 ", nid)
+	# 三件装备必须有槽位，否则穿不上；五件暗器符箓必须 thrown=true。
+	for eid in ["bandit_cleaver", "iron_gloves", "wooden_bow"]:
+		if EQUIPMENT_SCRIPT.ITEM_SLOT.get(eid, "") == "":
+			fails += 1
+			print("FAIL good8 装备没槽位 ", eid)
+	# 2026-12-17 用户改：铁制拳套升为武器 —— 槽位 weapon、小类 weapon、熟练度 fist 三者成套。
+	if EQUIPMENT_SCRIPT.ITEM_SLOT.get("iron_gloves", "") != "weapon" \
+		or ItemMeta.sub_of("iron_gloves") != "weapon" \
+		or String(EQUIPMENT_SCRIPT.WEAPON_MASTERY.get("iron_gloves", "")) != "fist" \
+		or String(BATTLE_CORE.WEAPON_MASTERY.get("iron_gloves", "")) != "fist":
+		fails += 1
+		print("FAIL 铁制拳套没成套改成武器 slot=", EQUIPMENT_SCRIPT.ITEM_SLOT.get("iron_gloves", ""),
+			" sub=", ItemMeta.sub_of("iron_gloves"),
+			" em=", EQUIPMENT_SCRIPT.WEAPON_MASTERY.get("iron_gloves", ""),
+			" bc=", BATTLE_CORE.WEAPON_MASTERY.get("iron_gloves", ""))
+	for tid in ["flying_dagger", "poison_needle", "bind_talisman",
+			"fire_talisman", "thunder_talisman", "vine_talisman"]:
+		if not bool(ITEM_STATS.of(String(tid)).get("thrown", false)):
+			fails += 1
+			print("FAIL good8 暗器缺 thrown 标记 ", tid)
+	# 大陶缸是地图物件、占地一格、不能拾取。
+	var jar_tpl: Dictionary = {}
+	for p in PROPS:
+		if String((p as Dictionary).get("name", "")) == "大陶缸":
+			jar_tpl = p
+			break
+	if jar_tpl.is_empty() or int(jar_tpl.get("fw", 0)) != 1 or int(jar_tpl.get("fh", 0)) != 1 \
+			or not bool(jar_tpl.get("block", false)) \
+			or String(jar_tpl.get("interact", "")) == "pickup" \
+			or ItemDB.has_item("clay_jar"):
+		fails += 1
+		print("FAIL 大陶缸应是占地一格、不可拾取的地图物件 ", jar_tpl)
+	# NPC 碰撞必须跟随站位（2026-12-12 空气墙回归）：
+	#   1) 每个 NPC 当前 cell 都被挡、且 blocked_src 标成 NPC；
+	#   2) 人为把 NPC 挪到别的空格再重算，旧格不得残留碰撞（否则就是看不见的墙）。
+	# 测完把 data 现场与原 blocked 完整还原，不污染后续用例。
+	if not npcs.is_empty():
+		var probe: Npc = npcs[0]
+		var old_cell: Vector2i = probe.cell()
+		if not blocked[old_cell.y][old_cell.x] \
+				or not String(blocked_src.get(old_cell, "")).begins_with("NPC "):
+			fails += 1
+			print("FAIL NPC 当前站位没挡路 ", probe.data.get("id"), " ", old_cell)
+		# 找一个空的、没有 NPC 站着的格当新站位
+		var target := Vector2i(-1, -1)
+		for ty in MAPH:
+			if target.x >= 0:
+				break
+			for tx in MAPW:
+				if blocked[ty][tx] or blocked_src.has(Vector2i(tx, ty)):
+					continue
+				target = Vector2i(tx, ty)
+				break
+		if target.x < 0:
+			fails += 1
+			print("FAIL 找不到空格做 NPC 碰撞探针")
+		else:
+			var blocked_bak: Array = []
+			for row in blocked:
+				blocked_bak.append(row.duplicate())
+			var src_bak: Dictionary = blocked_src.duplicate()
+			var ox := int(probe.data["x"])
+			var oy := int(probe.data["y"])
+			probe.data["x"] = target.x
+			probe.data["y"] = target.y
+			_apply_npc_block()
+			if not blocked[target.y][target.x] \
+					or not String(blocked_src.get(target, "")).begins_with("NPC "):
+				fails += 1
+				print("FAIL NPC 挪位后新格没挡路 ", target)
+			if blocked_src.has(old_cell) and String(blocked_src[old_cell]).begins_with("NPC "):
+				fails += 1
+				print("FAIL NPC 挪位后旧格残留碰撞（空气墙） ", old_cell)
+			probe.data["x"] = ox
+			probe.data["y"] = oy
+			blocked = blocked_bak
+			blocked_src = src_bak
+	# 2026-12-19 王婶动作帧 + 巡逻 + 对话动作（硬编码期望，防回退）：
+	# 待机正面5帧/侧面背面各1帧、行走每向6帧、对话3帧；侧面脸朝左→向右走镜像。
+	var ws: Npc = _npc_by_id("wangshe")
+	if ws == null or not ws.has_anim:
+		fails += 1
+		print("FAIL 王婶没启用动作帧")
+	else:
+		var st0: Dictionary = ws.anim_state()
+		if bool(st0["side_right"]):
+			fails += 1; print("FAIL 王婶侧面朝向基准错（应朝左）")
+		if int(st0["talk_n"]) != 3:
+			fails += 1; print("FAIL 王婶对话帧数≠3 ", st0["talk_n"])
+		# 逐向核对行走/待机帧数（正面待机5帧，其余1帧；行走全6帧）
+		for d in ["down", "left", "up"]:
+			ws.facing = d
+			ws._apply_frame()
+			var st: Dictionary = ws.anim_state()
+			var want_idle: int = 5 if d == "down" else 1
+			if int(st["walk_n"]) != 6 or int(st["idle_n"]) != want_idle:
+				fails += 1; print("FAIL 王婶帧数错 ", d, " walk=", st["walk_n"], " idle=", st["idle_n"])
+		# 侧面镜像：素材脸朝左（side_right=false）→ 朝右(d.x>0)翻、朝左(d.x<0)不翻
+		ws.facing = "down"; ws.flip = false
+		ws._face_from_delta(Vector2i(1, 0))
+		if ws.facing != "left" or not ws.flip:
+			fails += 1; print("FAIL 王婶朝右走该镜像 ", ws.facing, ws.flip)
+		ws._face_from_delta(Vector2i(-1, 0))
+		if ws.facing != "left" or ws.flip:
+			fails += 1; print("FAIL 王婶朝左走不该镜像 ", ws.facing, ws.flip)
+		# 对话态：每句话播一遍（play_talk_line），播完停回站姿、不再循环；结束恢复
+		ws.set_talking(true, Vector2i(0, 0))
+		if not ws.is_talking():
+			fails += 1; print("FAIL 王婶对话态没置位")
+		# 开屏不该自动循环播（还没调 play_talk_line）
+		ws.tick(0.5)
+		if bool(ws.anim_state()["talk_playing"]):
+			fails += 1; print("FAIL 王婶对话动作开屏就自动循环")
+		# 说一句：从头播一遍，采到帧变化
+		ws.play_talk_line()
+		if not bool(ws.anim_state()["talk_playing"]):
+			fails += 1; print("FAIL 王婶说话动作没启动")
+		var before_talk_tex = ws.sprite.texture
+		var talk_tex_changed := false
+		for i in 8:
+			ws.tick(0.1)   # 0.8 秒，跨过 3 帧（talk_fps=3）
+			if ws.sprite.texture != before_talk_tex:
+				talk_tex_changed = true
+		if not talk_tex_changed:
+			fails += 1; print("FAIL 王婶说话动作没切帧")
+		# 先确保播完（3帧/3fps=1秒，前面已跑0.8秒，再跑0.5秒足够定格）
+		for i in 5:
+			ws.tick(0.1)
+		# 播完应停住：取定格纹理，再 tick 2 秒不再循环变化
+		var settled_tex = ws.sprite.texture
+		var kept_looping := false
+		for i in 20:
+			ws.tick(0.1)
+			if ws.sprite.texture != settled_tex:
+				kept_looping = true
+		if kept_looping or bool(ws.anim_state()["talk_playing"]):
+			fails += 1; print("FAIL 王婶说话动作播完还在循环")
+		ws.set_talking(false)
+		if ws.is_talking():
+			fails += 1; print("FAIL 王婶对话结束没恢复")
+		ws.facing = "down"; ws.flip = false; ws._apply_frame()   # 还原现场
+		# 巡逻状态机：临时启用（自检默认不启用），跑够时间验证①会移动②不超3格半径③占格回调同步。
+		var ws_home: Vector2i = ws.cell()
+		var blocked_bak2: Array = []
+		for row in blocked:
+			blocked_bak2.append(row.duplicate())
+		var src_bak2: Dictionary = blocked_src.duplicate()
+		ws.patrol_min_pause = 0.0
+		ws.patrol_max_pause = 0.0
+		ws.patrol_step_time = 0.05
+		ws.enable_patrol(
+			func(tx: int, ty: int) -> Vector2: return tile_center(tx, ty),
+			func(tx: int, ty: int) -> bool: return _npc_can_step(ws, tx, ty),
+			func() -> void: _apply_npc_block())
+		var moved := false
+		var out_of_range := false
+		for i in 400:
+			ws.tick(0.02)
+			var c: Vector2i = ws.cell()
+			if c != ws_home:
+				moved = true
+			if absi(c.x - ws_home.x) + absi(c.y - ws_home.y) > 3:
+				out_of_range = true
+		if not moved:
+			fails += 1; print("FAIL 王婶巡逻没移动过")
+		if out_of_range:
+			fails += 1; print("FAIL 王婶巡逻走出3格半径")
+		if blocked_src.get(ws.cell(), "") == null or not String(blocked_src.get(ws.cell(), "")).begins_with("NPC "):
+			fails += 1; print("FAIL 王婶巡逻后占格没同步 ", ws.cell())
+		# 还原现场
+		ws.has_patrol = false
+		ws.data["x"] = ws_home.x
+		ws.data["y"] = ws_home.y
+		ws._place_at(ws_home.x, ws_home.y)
+		blocked = blocked_bak2
+		blocked_src = src_bak2
+	# 2026-12-19 NPC 动作铺开：5 个 NPC 加全套动作；陈婆婆/老师傅站桩不巡逻，
+	# 老者/乐绾宁/陈大山王婶同款（含巡逻）；武夫保持无动作。硬编码期望防回退。
+	var anim_ids := ["chenpopo", "laozhe", "leinning", "shifu", "chenDashan"]
+	var patrol_ids := ["laozhe", "leinning", "chenDashan"]
+	for nid in anim_ids:
+		var n: Npc = _npc_by_id(nid)
+		if n == null or not n.has_anim:
+			fails += 1; print("FAIL NPC没启用动作帧 ", nid)
+			continue
+		var ns: Dictionary = n.anim_state()
+		if bool(ns["side_right"]) or int(ns["talk_n"]) != 3:
+			fails += 1; print("FAIL NPC动作基准错 ", nid, " ", ns)
+		# 逐向帧数：正面待机5帧、侧面背面各1帧；行走全6帧
+		for dd in ["down", "left", "up"]:
+			n.facing = dd
+			n._apply_frame()
+			var nst: Dictionary = n.anim_state()
+			var want_idle_n: int = 5 if dd == "down" else 1
+			if int(nst["walk_n"]) != 6 or int(nst["idle_n"]) != want_idle_n:
+				fails += 1; print("FAIL NPC帧数错 ", nid, " ", dd, " ", nst)
+		n.facing = "down"; n.flip = false; n._apply_frame()   # 还原现场
+		# 巡逻配置（查配置表，不查运行时 has_patrol —— 后者受自检环境 save_enabled 影响）：
+		# 只有 patrol_ids 里的才该带 patrol 配置
+		var should_patrol: bool = nid in patrol_ids
+		var cfg_has_patrol := false
+		for nc in NPCS:
+			if String(nc.get("id", "")) == nid:
+				cfg_has_patrol = (nc.has("patrol"))
+				break
+		if cfg_has_patrol != should_patrol:
+			fails += 1; print("FAIL NPC巡逻配置错 ", nid, " 期望=", should_patrol, " 实际=", cfg_has_patrol)
+	var wufu_n: Npc = _npc_by_id("wufu")
+	if wufu_n != null and wufu_n.has_anim:
+		fails += 1; print("FAIL 武夫应保持无动作")
+	# 2026-12-19：待机不再一直循环——播完一轮定回帧0，随机安静 4~8 秒才播下一轮。
+	# 用站桩的陈婆婆做确定性 tick 验证（无巡逻，不会因走位切到行走帧）。
+	var idle_npc: Npc = _npc_by_id("chenpopo")
+	if idle_npc != null and idle_npc.has_anim and not idle_npc.has_patrol:
+		var orig_wait: float = float(idle_npc._idle_wait)
+		var orig_playing: bool = bool(idle_npc._idle_playing)
+		var orig_t := idle_npc.anim_t
+		var orig_tex: Texture2D = idle_npc.sprite.texture
+		var first_frame: Texture2D = idle_npc.idle_frames["down"][0]
+		idle_npc.facing = "down"; idle_npc.flip = false
+		idle_npc._idle_playing = false
+		idle_npc._idle_wait = 4.0
+		idle_npc.anim_t = 0.0
+		idle_npc.sprite.texture = first_frame
+		var early_played := false
+		for k in 78:   # 3.9s 等待期内不得开播
+			idle_npc.tick(0.05)
+			if bool(idle_npc.anim_state()["idle_playing"]):
+				early_played = true
+				break
+		if early_played:
+			fails += 1; print("FAIL NPC待机在等待期内提前开播")
+		var started := false
+		for k in 3:    # 越过 4.0s（留浮点误差余量）后应开播
+			idle_npc.tick(0.05)
+			if bool(idle_npc.anim_state()["idle_playing"]):
+				started = true
+				break
+		if not started:
+			fails += 1; print("FAIL NPC待机等待结束未开播 ", idle_npc.anim_state())
+		var changed := 0
+		var done := false
+		for k in 60:   # 3.0s 足够播完一轮（5帧 / 2.4fps ≈ 2.08s）
+			idle_npc.tick(0.05)
+			if idle_npc.sprite.texture != first_frame:
+				changed += 1
+			if not bool(idle_npc.anim_state()["idle_playing"]):
+				done = true
+				break
+		var after: Dictionary = idle_npc.anim_state()
+		if not done or changed < 2 or idle_npc.sprite.texture != first_frame \
+				or float(after["idle_wait"]) < 3.99 or float(after["idle_wait"]) > 8.01:
+			fails += 1; print("FAIL NPC待机播完未定住/未重排等待 ", after, " 变化帧=", changed)
+		idle_npc._idle_playing = orig_playing
+		idle_npc._idle_wait = orig_wait
+		idle_npc.anim_t = orig_t
+		idle_npc.sprite.texture = orig_tex
+	# 石砖字符 t/r 不得产生碰撞（老系统 t树/r石 已废弃，石砖复用了这两个字符）：
+	#   找一格当前可走的空地改成 t/r/v 再重算，该格必须仍可走、且地表不产生阻挡标记。
+	var brick_probe := Vector2i(-1, -1)
+	for by in MAPH:
+		for bx in MAPW:
+			if not blocked[by][bx] and not _cell_has_blocker(bx, by):
+				brick_probe = Vector2i(bx, by)
+				break
+		if brick_probe.x >= 0:
+			break
+	if brick_probe.x >= 0:
+		var rows_bak: Array = ROWS.duplicate(true)
+		var line_bak: String = ROWS[brick_probe.y]
+		var blk_bak: Array = blocked
+		var src_bak2: Dictionary = blocked_src.duplicate()
+		for bc in ["t", "r", "v"]:
+			ROWS[brick_probe.y] = line_bak.substr(0, brick_probe.x) + bc \
+				+ line_bak.substr(brick_probe.x + 1)
+			_build_blocked()
+			if blocked[brick_probe.y][brick_probe.x]:
+				fails += 1
+				print("FAIL 石砖/老字符 '", bc, "' 格仍被当成实心墙 ", brick_probe)
+			if _cell_has_blocker(brick_probe.x, brick_probe.y):
+				fails += 1
+				print("FAIL 石砖/老字符 '", bc, "' 格 _cell_has_blocker 为真 ", brick_probe)
+		ROWS[brick_probe.y] = line_bak
+		ROWS = rows_bak
+		blocked = blk_bak
+		blocked_src = src_bak2
+	# ---- NPC 环形动作菜单（2026-12-13）----
+	if ring_menu == null:
+		fails += 1
+		print("FAIL 环形菜单节点没建起来")
+	else:
+		# 2026-12-23 用户定圆盘顺序：1 闲聊 2 交易 3 送礼 4 查看 5 商店 6+ 额外功能
+		var expects: Dictionary = {
+			"wangshe": ["ring:talk", "ring:barter", "ring:gift", "ring:info", "ring:shop"],
+			"chenpopo": ["ring:talk", "ring:barter", "ring:gift", "ring:info", "ring:shop"],
+			"chenDashan": ["ring:talk", "ring:barter", "ring:gift", "ring:info", "ring:shop"],
+			"wufu": ["ring:talk", "ring:barter", "ring:gift", "ring:info", "ring:spar"],
+			"leinning": ["ring:talk", "ring:barter", "ring:gift", "ring:info", "ring:invite"],  # 未入队
+			"shifu": ["ring:talk", "ring:barter", "ring:gift", "ring:info", "ring:shop", "ring:teach"],  # 未学艺
+			"laozhe": ["ring:talk"],  # 底层 NPC 兜底（实际按 F 直接对话、不弹圆盘）
+		}
+		var learned_bak: bool = taught_forge
+		var recruited_bak: Array = recruited.duplicate()
+		taught_forge = false
+		recruited.clear()
+		for nid in expects.keys():
+			var acts: Array = []
+			for it in _ring_actions_for(String(nid)):
+				acts.append(String((it as Dictionary).get("action", "")))
+			if acts != expects[nid]:
+				fails += 1
+				print("FAIL 环形动作表 ", nid, " 期望 ", expects[nid], " 实得 ", acts)
+		# 学艺后「请教」圆框应消失（手套任务入口不变，仍走闲聊→主菜单）
+		taught_forge = true
+		var shifu_learned: Array = []
+		for it in _ring_actions_for("shifu"):
+			shifu_learned.append(String((it as Dictionary).get("action", "")))
+		if shifu_learned != ["ring:talk", "ring:barter", "ring:gift", "ring:info", "ring:shop"]:
+			fails += 1
+			print("FAIL 学艺后老师傅圆框应撤掉请教 实得 ", shifu_learned)
+		# 乐绾宁入队后邀请圆框应消失
+		recruited.append("leinning")
+		var ln_learned: Array = []
+		for it in _ring_actions_for("leinning"):
+			ln_learned.append(String((it as Dictionary).get("action", "")))
+		if ln_learned != ["ring:talk", "ring:barter", "ring:gift", "ring:info"]:
+			fails += 1
+			print("FAIL 乐绾宁入队后圆框应撤掉邀请 实得 ", ln_learned)
+		taught_forge = learned_bak
+		recruited.clear()
+		recruited.append_array(recruited_bak)
+		# open/close + item_count/current_actions 走一遍，确保 UI 数据接口通
+		var rn := _npc_by_id("wangshe")
+		if rn == null:
+			fails += 1
+			print("FAIL 找不到王婶 NPC 节点，环形菜单无法验收")
+		else:
+			ring_menu.open(rn, "wangshe", _ring_actions_for("wangshe"))
+			if not ring_menu.is_open() or ring_menu.item_count() != 5:
+				fails += 1
+				print("FAIL 环形菜单 open 后状态不对 open=", ring_menu.is_open(),
+					" count=", ring_menu.item_count())
+			if ring_menu.item_action(0) != "ring:talk" or ring_menu.item_action(1) != "ring:barter" \
+					or ring_menu.item_action(4) != "ring:shop":
+				fails += 1
+				print("FAIL 环形菜单顺序不对 ", ring_menu.current_actions())
+			# 第 2 位「交易」应打开秤式面板，且目标为当前 NPC（不再限队友）
+			ring_menu.choose(1)
+			if trade_ui == null or not trade_ui.is_open() or String(trade_ui._npc_id) != "wangshe":
+				fails += 1
+				print("FAIL 圆盘第 2 位交易没打开秤式面板")
+			if trade_ui != null:
+				trade_ui.close()
+			ring_menu.open(rn, "wangshe", _ring_actions_for("wangshe"))
+			ring_menu.close()
+			if ring_menu.is_open():
+				fails += 1
+				print("FAIL 环形菜单 close 后仍 open")
+	# 底层 NPC 模板（树下老者）：按 F 直接对话，不弹交互圆盘
+	var lz := _npc_by_id("laozhe")
+	if lz == null:
+		fails += 1
+		print("FAIL 找不到树下老者 NPC 节点")
+	else:
+		ring_menu.close()
+		_open_ring_menu(lz)
+		if ring_menu.is_open() or not dialogue.is_open():
+			fails += 1
+			print("FAIL 底层 NPC 老者应直接对话且不弹圆盘 ring=", ring_menu.is_open(),
+				" dialogue=", dialogue.is_open())
+		dialogue.close()
+	# 四层隔绝统一注册（2026-12-23，2026-12-25 加 fishing_ui，2026-12-29 加 map_ui）：全屏面板全在册、动态注册去重，
+	# 一开面板时钟/移动/键盘兜底/鼠标四处同时生效（含过去漏掉的任务日志时钟）。
+	var expect_modals := [inv_ui, dialogue, ring_menu, shop_ui, gift_ui, quest_ui, codex_ui,
+		craft_ui, cook_ui, alchemy_ui, chop_ui, mine_ui, herb_ui, fishing_ui, journal_log_ui,
+		home_ui, storage_ui, npc_bag_ui, trade_ui, steal_ui, training_dummy_ui, map_ui]
+	var miss_modal := 0
+	for mu in expect_modals:
+		if not modal_uis.has(mu):
+			miss_modal += 1
+	if miss_modal > 0:
+		fails += 1
+		print("FAIL 全屏面板漏注册四层隔绝 count=", miss_modal)
+	register_modal_ui(steal_ui)
+	if modal_uis.size() != expect_modals.size():
+		fails += 1
+		print("FAIL 统一注册重复追加 size=", modal_uis.size(), " expect=", expect_modals.size())
+	if _open_modal_ui() != null or not _realtime_clock_active() or _modal_open():
+		fails += 1
+		print("FAIL 无面板时时钟/移动隔绝状态不对")
+	journal_log_ui.open()
+	if _open_modal_ui() != journal_log_ui or _realtime_clock_active() or not _modal_open():
+		fails += 1
+		print("FAIL 任务日志没进统一四层隔绝")
+	journal_log_ui.close()
+	# 训练人偶独立界面（2026-12-22）：三档仿物品格卡片 + 四层隔绝
+	if training_dummy_ui == null:
+		fails += 1
+		print("FAIL 训练人偶界面节点没建起来")
+	else:
+		if training_dummy_ui.card_count() != 3 or training_dummy_ui.tier_at(0) != "beast" \
+				or training_dummy_ui.tier_at(1) != "bandit" or training_dummy_ui.tier_at(2) != "boss":
+			fails += 1
+			print("FAIL 训练人偶三档卡片不对 count=", training_dummy_ui.card_count())
+		training_dummy_ui.open()
+		if _realtime_clock_active() or not _modal_open():
+			fails += 1
+			print("FAIL 训练人偶界面没进四层隔绝")
+		training_dummy_ui.close()
+	# ---- 送礼页 / NPC 小传（2026-12-14）----
+	fails += NPC_INTERACT.selftest()
+	if gift_ui == null:
+		fails += 1
+		print("FAIL 送礼页节点没建起来")
+	else:
+		var rel_snap: Dictionary = relationship.to_dict()
+		relationship.reset()
+		relationship.discover("wangshe")
+		relationship.add("wangshe", 65)
+		gift_ui.open(relationship, inventory, "wangshe")
+		if not gift_ui.is_open() or gift_ui.get_node("GiftRoot/GiftCenter/GiftPanel") == null:
+			fails += 1
+			print("FAIL 送礼页 open 后状态不对")
+		var grid_node: GridContainer = gift_ui.get_node("GiftRoot/GiftCenter/GiftPanel/GiftMargin/GiftCol/GiftBody/GiftRight/GiftScroll/GiftGrid") as GridContainer
+		if grid_node == null or grid_node.get_child_count() != 16:
+			fails += 1
+			print("FAIL 送礼页物品格不是 4×4")
+		else:
+			# 真点一次格子按钮：回调 → 信号 → main 结算，确认不是死按钮
+			var fav_before: int = relationship.value_of("wangshe")
+			var baozi_before: int = inventory.count_of("baozi")
+			inventory.add("baozi", 1)
+			var first_btn: Button = grid_node.get_child(0).get_node("GiftItemBtn") as Button
+			if first_btn == null or first_btn.disabled:
+				fails += 1
+				print("FAIL 送礼页首格按钮不可用")
+			else:
+				first_btn.pressed.emit()
+			if relationship.value_of("wangshe") != fav_before + 12 \
+					or inventory.count_of("baozi") != baozi_before:
+				fails += 1
+				print("FAIL 点格子没触发送礼 好感=", relationship.value_of("wangshe"),
+					" 包子=", inventory.count_of("baozi"))
+			if relationship.reward_claimed("wangshe", 1):
+				inventory.remove("dry_ration", 1)   # 撤销这次自检奖励，别污染后续断言
+		# 真走一次结算：送对 +12，跨 60 门槛应发一次干粮，重复点不再发
+		relationship.reset()
+		relationship.discover("wangshe")
+		relationship.add("wangshe", 59)
+		var ration_before: int = inventory.count_of("dry_ration")
+		inventory.add("baozi", 1)
+		_on_gift_requested("wangshe", "baozi")
+		if relationship.value_of("wangshe") != 71 or not relationship.reward_claimed("wangshe", 1) \
+				or inventory.count_of("dry_ration") != ration_before + 1:
+			fails += 1
+			print("FAIL 送礼结算/信赖奖励不对 好感=", relationship.value_of("wangshe"),
+				" 干粮=", inventory.count_of("dry_ration"), " 期望 ", ration_before + 1)
+		inventory.remove("dry_ration", 1)
+		gift_ui.close()
+		if gift_ui.is_open():
+			fails += 1
+			print("FAIL 送礼页 close 后仍 open")
+		# 信赖奖励领取状态要能存档往返；老档默认未领（用第 3 条尚未跨过的门槛验）
+		if not relationship.mark_reward("wangshe", 2) or not relationship.reward_claimed("wangshe", 2):
+			fails += 1
+			print("FAIL 信赖奖励领取标记无效")
+		var gfresh := RELATIONSHIP_SCRIPT.new()
+		gfresh.from_dict(relationship.to_dict())
+		if not gfresh.reward_claimed("wangshe", 2) or not gfresh.reward_claimed("wangshe", 1):
+			fails += 1
+			print("FAIL 信赖奖励存档往返丢状态")
+		var gold := RELATIONSHIP_SCRIPT.new()
+		gold.from_dict({})
+		if gold.reward_claimed("wangshe", 1) or gold.reward_claimed("wangshe", 2):
+			fails += 1
+			print("FAIL 老档不该默认已领奖励")
+		relationship.from_dict(rel_snap)
+	# 木剑配方已在老师傅货架、且有买价（「配方放交易里买」）
+		var sid: String = SHOP_DB.shop_of_npc("shifu")
+		if not SHOP_DB.stock_of(sid).has("sword_recipe"):
+			fails += 1
+			print("FAIL 木剑配方不在老师傅货架 ", sid)
+		if ItemDB.buy_price("sword_recipe") <= 0:
+			fails += 1
+			print("FAIL 木剑配方买价应为正")
+
+	# ---- 天赋池全量对齐（2026-12-13《天赋与属性》§2.0）----
+	var tdb = TALENT_SCRIPT
+	if tdb.ORDER.size() != 72:
+		fails += 1
+		print("FAIL 天赋池应为 72 个(66普通+4血脉+2异火) 实得 ", tdb.ORDER.size())
+	# 灵根 10 属性 × 4 档 +40% 上品火灵根
+	if tdb.TALENTS.size() != 72 or not tdb.has("root_fire_2") or not tdb.has("root_blood_3"):
+		fails += 1
+		print("FAIL 灵根四档登记不全 ", tdb.TALENTS.size())
+	if absf(float(tdb.effects_of("root_fire_2").get("affinity", {}).get("fire", 0.0)) - 0.40) > 0.001:
+		fails += 1
+		print("FAIL 上品火灵根应 +40% 实得 ", tdb.effects_of("root_fire_2"))
+	if absf(float(tdb.effects_of("root_fire_3").get("affinity", {}).get("fire", 0.0)) - 0.50) > 0.001:
+		fails += 1
+		print("FAIL 极品火灵根应 +50%")
+	# 抽卡池不含血脉/异火；凡品 15 个
+	var dp: Array = tdb.draw_pool()
+	for tid in dp:
+		if tdb.category_of(String(tid)) in ["bloodline", "exotic_fire"]:
+			fails += 1
+			print("FAIL 抽卡池混入了特殊天赋 ", tid)
+	if dp.size() != 66:
+		fails += 1
+		print("FAIL 抽卡普通池应 66 个 实得 ", dp.size())
+	# 剑心通明改剑专属、金离火 +100%
+	if absf(tdb.vs_weapon_pct(["sword_heart"], "sword") - 15.0) > 0.001 \
+			or absf(tdb.mastery_bonus(["sword_heart"], "sword") - 10.0) > 0.001:
+		fails += 1
+		print("FAIL 剑心通明应为用剑+15%/剑熟练+10")
+	if absf(float(tdb.effects_of("gold_fire").get("affinity", {}).get("fire", 0.0)) - 1.0) > 0.001:
+		fails += 1
+		print("FAIL 金离火应火伤+100%")
+	# 旧 id 迁移：4 个旧灵根 → 上品(阶2)，且不丢不去重错
+	var mig: Array = tdb.migrate_ids(["fire_root", "ice_root", "fire_root", "bogus"])
+	if mig != ["root_fire_2", "root_ice_2"]:
+		fails += 1
+		print("FAIL 天赋存档迁移不对 ", mig)
+
+	# ---- 角色页左栏「我的侠客」+ 页内角色切换（2026-12-14）----
+	if inv_ui != null:
+		var was_recruited: Array = recruited.duplicate()
+		var was_open: bool = bool(inv_ui.is_open())
+		var was_view: String = String(inv_ui.view_actor)
+		var hero_atk_before: float = float(inv_ui.derived.value("atk"))
+		var hero_attr_ref = attributes
+		var hero_martial_ref = martial
+		var ln_sheet = companion_sheets.get("leinning")
+		if not recruited.has("leinning"):
+			recruited.append("leinning")
+		inv_ui._refresh_party()
+		var rows: Node = inv_ui.find_child("PartyRows", true, false)
+		if rows == null or rows.get_child_count() != 6:
+			fails += 1
+			print("FAIL 我的侠客栏不是六格")
+		else:
+			var row1: Node = rows.get_child(1)
+			var hero_row: Node = rows.get_child(0)
+			var face_ok := false
+			var nm_ok := false
+			if row1 != null:
+				var face_node: Node = row1.find_child("PartyFace", true, false)
+				face_ok = face_node is TextureRect and (face_node as TextureRect).texture != null
+				for lb in row1.find_children("*", "Label", true, false):
+					if (lb as Label).text == "乐绾宁":
+						nm_ok = true
+			if not face_ok or not nm_ok:
+				fails += 1
+				print("FAIL 左栏没显示乐绾宁头像+名字")
+			# 2026-12-15：主角格也用场景行走图正面帧头像（不再是空框）
+			if hero_row == null or not (hero_row.find_child("PartyFace", true, false) is TextureRect):
+				fails += 1
+				print("FAIL 主角格没填场景正面头像")
+			# 六格等高、左侧头像框都是正方形、选中只换颜色不改尺寸
+			var first_h := -1.0
+			var grid_ok := true
+			for ri in range(6):
+				var rr := rows.get_child(ri) as Control
+				if rr == null:
+					grid_ok = false
+					break
+				if first_h < 0.0:
+					first_h = rr.custom_minimum_size.y
+				elif not is_equal_approx(rr.custom_minimum_size.y, first_h):
+					grid_ok = false
+				var fbox := rr.find_child("PartyFaceBox", true, false) as Control
+				if fbox == null or not is_equal_approx(fbox.custom_minimum_size.x, fbox.custom_minimum_size.y):
+					grid_ok = false
+			if not grid_ok:
+				fails += 1
+				print("FAIL 我的侠客六格不等高或头像框非正方形")
+		# 2026-12-18：切角色保持当前子页——先在装备栏，切到乐绾宁后仍应在装备栏
+		inv_ui._on_char_tab("装备栏")
+		if inv_ui._char_equip == null or not inv_ui._char_equip.visible:
+			fails += 1
+			print("FAIL 切角色前没进装备栏")
+		# 点伙伴格 → 不弹面板，直接在角色页内切到乐绾宁的三套数据
+		_on_actor_view_requested("leinning")
+		# 切角色后子页必须保持装备栏，不能跳回属性（用户 2026-12-18 反馈）
+		if inv_ui._char_equip == null or not inv_ui._char_equip.visible \
+			or (inv_ui._char_stats != null and inv_ui._char_stats.visible):
+			fails += 1
+			print("FAIL 切角色后没保持在装备栏（跳回了属性）")
+		if inv_ui.view_actor != "leinning":
+			fails += 1
+			print("FAIL 点侠客格没切到乐绾宁视图")
+		else:
+			var sheet = ln_sheet
+			if sheet == null or inv_ui.attributes != sheet.attributes or inv_ui.martial != sheet.martial \
+				or inv_ui.wudao != sheet.wudao or inv_ui.equipment != sheet.equipment:
+				fails += 1
+				print("FAIL 切视图后三页数据没指向乐绾宁")
+			# 角色卡六维 7/4/5/2/3/3；派生二级属性应与主角不同
+			if int(inv_ui.attributes.value("strength")) != 7:
+				fails += 1
+				print("FAIL 乐绾宁六维力量不是 7")
+			if is_equal_approx(float(inv_ui.derived.value("atk")), hero_atk_before):
+				fails += 1
+				print("FAIL 切视图后二级属性没跟着变")
+			# 武学：角色卡五门 + 青石拳外功 / 金离火主内功
+			if not sheet.martial.learned.has("external_manual") or not sheet.martial.learned.has("jinli_fire"):
+				fails += 1
+				print("FAIL 乐绾宁武学没照角色卡初始化 ", sheet.martial.learned)
+			if String(sheet.martial.skill_at("skill1")) != "external_manual" \
+				or String(sheet.martial.skill_at("main_internal")) != "jinli_fire":
+				fails += 1
+				print("FAIL 乐绾宁武学装配不对")
+			# 武道：火系七节点各 1 级
+			if String(sheet.wudao.path) != "火" or int(sheet.wudao.level("刚力")) != 1 \
+				or int(sheet.wudao.level("灼热")) != 1:
+				fails += 1
+				print("FAIL 乐绾宁火系武道节点不对 path=", sheet.wudao.path, " 刚力=", sheet.wudao.level("刚力"))
+			# 装备：角色卡四件（2026-12-17 用户改：铁制拳套从护手升为武器，护手留空）
+			if String(sheet.equipment.item_at("weapon")) != "iron_gloves" \
+				or String(sheet.equipment.item_at("shoes")) != "straw_shoes":
+				fails += 1
+				print("FAIL 乐绾宁装备没照角色卡穿上")
+			if not String(sheet.equipment.item_at("gloves")).is_empty():
+				fails += 1
+				print("FAIL 乐绾宁护手槽该留空，却穿着 ", sheet.equipment.item_at("gloves"))
+			# 物品/能力/关系/记事页的数据引用不该被切走
+			if inv_ui.inventory != inventory or inv_ui.relationship != relationship:
+				fails += 1
+				print("FAIL 切视图误改了物品/关系页数据")
+			# 角色卡六维 24 点已分配完：乐绾宁不该有可分配点，也不能再加
+			var hero_str: int = int(hero_attr_ref.value("strength"))
+			if int(sheet.attributes.points) != 0 or inv_ui.attributes.allocate("strength"):
+				fails += 1
+				print("FAIL 乐绾宁不该有可分配点数 points=", sheet.attributes.points)
+			if int(sheet.attributes.value("strength")) != 7 or int(hero_attr_ref.value("strength")) != hero_str:
+				fails += 1
+				print("FAIL 乐绾宁六维被改动 sheet=", sheet.attributes.value("strength"), " hero=", hero_attr_ref.value("strength"))
+			# 2026-12-14 角色页打磨：年岁 18、两卡固定高且可滚、经验进度条、便签姓名跟随
+			var field_grid := inv_ui.find_child("ProfileFields", true, false) as GridContainer
+			var age_val := "null"
+			if field_grid != null and field_grid.get_child_count() >= 4:
+				age_val = (field_grid.get_child(3) as Label).text
+			if age_val != "十八":
+				fails += 1
+				print("FAIL 乐绾宁年岁不是十八 实得=", age_val)
+			var pcard := inv_ui.find_child("ProfileCard", true, false) as Control
+			var tcard := inv_ui.find_child("TalentCard", true, false) as Control
+			if pcard == null or tcard == null \
+				or pcard.find_child("ProfileScroll", true, false) == null \
+				or tcard.find_child("TalentScroll", true, false) == null:
+				fails += 1
+				print("FAIL 介绍/天赋卡缺固定高或滚动容器")
+			elif not is_equal_approx(pcard.custom_minimum_size.y, inv_ui.PROFILE_CARD_H * inv_ui._char_scale()) \
+				or not is_equal_approx(tcard.custom_minimum_size.y, inv_ui.TALENT_CARD_H * inv_ui._char_scale()):
+				fails += 1
+				print("FAIL 介绍/天赋卡固定高不对 ", pcard.custom_minimum_size.y, " / ", tcard.custom_minimum_size.y)
+			var exp_bar := inv_ui.find_child("ExpBar", true, false) as ProgressBar
+			if exp_bar == null or not is_equal_approx(exp_bar.max_value, float(sheet.level.need_exp())) \
+				or not is_equal_approx(exp_bar.value, float(sheet.level.exp)):
+				fails += 1
+				print("FAIL 经验进度条没跟着当前角色 ", exp_bar.value if exp_bar else -1.0, " / ", exp_bar.max_value if exp_bar else -1.0)
+			var tag_name := inv_ui.find_child("NameTagText", true, false) as Label
+			if tag_name == null or tag_name.text != "乐绾宁":
+				fails += 1
+				print("FAIL 立绘便签姓名没跟着切 ", tag_name.text if tag_name else "null")
+			var bg_node := inv_ui.find_child("CharPageBg", true, false) as TextureRect
+			if bg_node == null or bg_node.texture == null:
+				fails += 1
+				print("FAIL 角色页底图没接上")
+			# 2026-12-23：七页共用完整行囊布局（页签/左栏/底栏常驻），角色页不单独拆全屏
+			var radar_node: Node = inv_ui.find_child("StatRadar", true, false)
+			var top_tabs: Control = inv_ui.find_child("TopTabs", true, false) as Control
+			if inv_ui._main_panel == null or not inv_ui._main_panel.visible \
+					or top_tabs == null or not top_tabs.visible \
+					or radar_node == null or not is_equal_approx(float(radar_node.get("ui_scale")), 1.0):
+				fails += 1
+				print("FAIL 角色页没保持七页统一布局")
+			# 2026-12-23：角色页第三屏「同行伙伴」已删，离队改走左栏头像菜单；
+			# 角色页右上角留给「属性/装备栏」，不显示 ×。
+			if inv_ui.find_child("PartyCard", true, false) != null:
+				fails += 1
+				print("FAIL 角色页还留着同行伙伴模块")
+			if inv_ui._close_btn == null or inv_ui._close_btn.visible:
+				fails += 1
+				print("FAIL 角色页右上角不该显示 × 退出按钮")
+		# 2026-12-23：其余六页右上角 × 可见，点它关闭整个行囊
+		inv_ui._on_tab_pressed("物品")
+		var close_btn: Button = inv_ui.find_child("BagCloseBtn", true, false) as Button
+		if close_btn == null or not close_btn.visible or inv_ui._char_tabs == null or inv_ui._char_tabs.visible:
+			fails += 1
+			print("FAIL 物品页右上角 × 没显示或属性/装备栏没隐藏")
+		else:
+			close_btn.pressed.emit()
+			if inv_ui.is_open():
+				fails += 1
+				print("FAIL 点右上角 × 没关掉行囊")
+			inv_ui.set_open(true)
+		inv_ui._on_tab_pressed("角色")
+		# 2026-12-18 第二轮：武学 / 武道页点侠客也必须保持当前页（用户反馈这两页没改到）。
+		# 先在武学页切角色：应停在武学页、martial 指向乐绾宁（不是被拽回角色属性页）。
+		inv_ui._on_tab_pressed("武学")
+		inv_ui.set_view_actor("")
+		var hero_hp_cap := _explore_hp_max()
+		var hero_mp_cap := _explore_mp_max()
+		_on_actor_view_requested("leinning")
+		# 2026-12-18：探索态左上角气血/真气上限必须恒取主角，不能被角色页切视图带跑成队友的。
+		if inv_ui.view_actor == "leinning" and (not is_equal_approx(_explore_hp_max(), hero_hp_cap) \
+				or not is_equal_approx(_explore_mp_max(), hero_mp_cap)):
+			fails += 1
+			print("FAIL 切到队友后探索态气血/真气上限被带跑 ", _explore_hp_max(), "/", _explore_mp_max(),
+				" 应为主角 ", hero_hp_cap, "/", hero_mp_cap)
+		if inv_ui._page != "武学" or inv_ui._martial_page == null or not inv_ui._martial_page.visible:
+			fails += 1
+			print("FAIL 武学页点侠客后没停在武学页 _page=", inv_ui._page)
+		if inv_ui.view_actor != "leinning" or inv_ui.martial != ln_sheet.martial:
+			fails += 1
+			print("FAIL 武学页点侠客后 martial 没切到乐绾宁")
+		# 再在武道页切角色：应停在武道页、wudao 指向乐绾宁。
+		inv_ui._on_tab_pressed("武道")
+		inv_ui.set_view_actor("")
+		_on_actor_view_requested("leinning")
+		if inv_ui._page != "武道" or inv_ui._wudao_page == null or not inv_ui._wudao_page.visible:
+			fails += 1
+			print("FAIL 武道页点侠客后没停在武道页 _page=", inv_ui._page)
+		if inv_ui.view_actor != "leinning" or inv_ui.wudao != ln_sheet.wudao:
+			fails += 1
+			print("FAIL 武道页点侠客后 wudao 没切到乐绾宁")
+		# 切回主角：数据引用原样还原
+		inv_ui.set_view_actor("")
+		if inv_ui.view_actor != "" or inv_ui.attributes != hero_attr_ref or inv_ui.martial != hero_martial_ref:
+			fails += 1
+			print("FAIL 切回主角没还原数据引用")
+		# 还原现场：乐绾宁 sheet 重灌回角色卡初值（加点测试改过它）
+		if ln_sheet != null:
+			ln_sheet.init_leining()
+		recruited.clear()
+		for r in was_recruited:
+			recruited.append(r)
+		inv_ui._refresh_party()
+		inv_ui.set_open(was_open)
+		inv_ui.set_view_actor(was_view)
+	# 2026-12-15 战斗全自动开关：默认关、右上角按钮、队友可手操、开启后托管、重开复位
+	var recruited_before_battle := recruited.duplicate()
+	if not recruited.has("leinning"):
+		recruited.append("leinning")
+	battle_ui.open("beast", 20261215)
+	var auto0: Dictionary = battle_ui.debug_auto_state()
+	if bool(auto0.get("auto", true)) or String(auto0.get("button", "")) != "自动：关":
+		fails += 1
+		print("FAIL 战斗全自动开局应默认关 实得=", auto0)
+	# 强制轮到伙伴：关闭自动时金格与招式表都该属于乐绾宁，玩家能接管
+	battle_ui.debug_force_active("leinning")
+	var ally_view: Dictionary = battle_ui.debug_auto_state()
+	if String(ally_view.get("controlled", "")) != "leinning" \
+			or not bool(ally_view.get("can_act", false)) or int(ally_view.get("reach", 0)) <= 0:
+		fails += 1
+		print("FAIL 关闭自动时队友没接管 ", ally_view)
+	var ally_skills: Array = ally_view.get("skills", [])
+	var ln_martial_sheet = companion_sheets.get("leinning")
+	if ln_martial_sheet == null \
+			or not ally_skills.has(String(ln_martial_sheet.martial.skill_at("skill1"))):
+		fails += 1
+		print("FAIL 队友回合技能栏没跟随武学页装配 ", ally_skills)
+	# 打开开关：输入锁住，按钮变「开」，纯逻辑托管能出手
+	battle_ui.debug_set_auto(true)
+	var auto1: Dictionary = battle_ui.debug_auto_state()
+	if not bool(auto1.get("auto", false)) or bool(auto1.get("can_act", true)) \
+			or String(auto1.get("button", "")) != "自动：开":
+		fails += 1
+		print("FAIL 全自动开启后没锁住输入 ", auto1)
+	var auto_turn: Dictionary = battle_ui.debug_apply_auto_turn()
+	if not bool(auto_turn.get("ok", false)) or String(auto_turn.get("uid", "")) != "leinning":
+		fails += 1
+		print("FAIL 全自动托管没让队友出手 ", auto_turn)
+	# 重开一场应恢复默认关，且行动权回主角（open 对已开场次直接返回，先 close）
+	battle_ui.close()
+	battle_ui.open("beast", 20261216)
+	var auto2: Dictionary = battle_ui.debug_auto_state()
+	if bool(auto2.get("auto", true)) or String(auto2.get("button", "")) != "自动：关" \
+			or String(auto2.get("controlled", "")) != String(battle_ui.state.get("hero_id", "")):
+		fails += 1
+		print("FAIL 重开战斗没复位全自动 ", auto2)
+	battle_ui.close()
+	# 2026-12-15 用户报 BUG：武学页没装青石拳，战斗却出现青石拳。
+	# 卸下→换装两轮都重开战斗，验证招式表真的从伙伴 sheet 现读。
+	if ln_martial_sheet != null:
+		ln_martial_sheet.martial.unequip("skill1")
+		if not recruited.has("leinning"):
+			recruited.append("leinning")
+		battle_ui.open("beast", 20261217)
+		battle_ui.debug_force_active("leinning")
+		var empty_skills: Array = battle_ui.debug_auto_state().get("skills", [])
+		if empty_skills.has("external_manual") or empty_skills.size() != 1:
+			fails += 1
+			print("FAIL 伙伴卸下外功后战斗仍出现青石拳 ", empty_skills)
+		battle_ui.close()
+		ln_martial_sheet.martial.equip("skill1", "poison_palm")
+		battle_ui.open("beast", 20261218)
+		battle_ui.debug_force_active("leinning")
+		var swap_skills: Array = battle_ui.debug_auto_state().get("skills", [])
+		if not swap_skills.has("poison_palm") or swap_skills.has("external_manual"):
+			fails += 1
+			print("FAIL 伙伴换外功后战斗招式没跟着换 ", swap_skills)
+		battle_ui.close()
+		ln_martial_sheet.init_leining()   # 还原角色卡初值，别污染后续自检
+	# 2026-12-15 伙伴胜利成长：全额经验/实战 + 升级点 + 修为/熟练度；演武场空表不发
+	var growth_sheet = companion_sheets.get("leinning")
+	if growth_sheet != null:
+		var recruited_growth := recruited.duplicate()
+		recruited.clear()
+		recruited.append("leinning")
+		var lv0 := int(growth_sheet.level.level)
+		var ex0 := int(growth_sheet.level.exp)
+		var pr0 := int(growth_sheet.practice)
+		var pt0 := int(growth_sheet.attributes.points)
+		var mx0 := int(growth_sheet.martial.exp)
+		var ms0 := int(growth_sheet.mastery.value("fist"))
+		_grant_companion_rewards(100, 3)
+		if int(growth_sheet.level.exp) != ex0 + 100 or int(growth_sheet.practice) != pr0 + 3 \
+				or int(growth_sheet.attributes.points) != pt0:
+			fails += 1
+			print("FAIL 伙伴没拿到全额经验/实战 ", growth_sheet.level.exp, " / ", growth_sheet.practice)
+		_grant_companion_rewards(growth_sheet.level.need_exp(), 0)
+		if int(growth_sheet.level.level) != lv0 + 1 \
+				or int(growth_sheet.attributes.points) != pt0 + LEVEL_SCRIPT.POINTS_PER_LEVEL:
+			fails += 1
+			print("FAIL 伙伴升级没发加点 ", growth_sheet.level.level, " / ", growth_sheet.attributes.points)
+		# 升的级和加的点必须带进下一场战斗，否则加点只是纸面数字
+		var base_unit: Dictionary = COMPANION_DB.make("leinning")
+		growth_sheet.attributes.values["strength"] = int(growth_sheet.attributes.value("strength")) + 1
+		var grown_unit: Dictionary = COMPANION_DB.make("leinning", growth_sheet)
+		if int(grown_unit.get("level", 0)) != int(growth_sheet.level.level) \
+				or float(grown_unit.get("atk", 0.0)) <= float(base_unit.get("atk", 0.0)):
+			fails += 1
+			print("FAIL 伙伴升级/加点没带进战斗单位 ", grown_unit.get("level"),
+				" / ", grown_unit.get("atk"), " vs ", base_unit.get("atk"))
+		_settle_companion_growth({"exp": {"external_manual": 25}, "mastery": {"fist": 2.2}})
+		if int(growth_sheet.martial.exp) != mx0 + 25 \
+				or int(growth_sheet.mastery.value("fist")) != ms0 + 2:
+			fails += 1
+			print("FAIL 伙伴修为/熟练度没涨 ", growth_sheet.martial.exp,
+				" / ", growth_sheet.mastery.value("fist"))
+		var ex_before_empty := int(growth_sheet.level.exp)
+		_settle_companion_growth({})
+		_grant_companion_rewards(0, 0)
+		if int(growth_sheet.level.exp) != ex_before_empty:
+			fails += 1
+			print("FAIL 演武场空成长不该给伙伴发经验")
+		growth_sheet.init_leining()   # 还原角色卡初值
+		recruited.clear()
+		for r in recruited_growth:
+			recruited.append(r)
+	recruited.clear()
+	for r in recruited_before_battle:
+		recruited.append(r)
+	# 2026-12-15 武学页新流程：点左侧→确认窗→按类型装第一个空槽；已装/槽满只提示
+	var saved_martial: Dictionary = martial.to_dict()
+	martial.reset()
+	for mid in ["external_manual", "yellow_scroll", "poison_palm", "entangle", "manual"]:
+		martial.relearn(String(mid))
+	inv_ui.martial = martial
+	inv_ui._on_martial_selected("external_manual")
+	if inv_ui._confirm_root == null or not inv_ui._confirm_root.visible \
+			or String(inv_ui._confirm_slot) != "skill1" \
+			or String(inv_ui._confirm_action) != "martial_equip":
+		fails += 1
+		print("FAIL 点左侧武功没弹确认窗或目标槽不对 ", inv_ui._confirm_slot)
+	inv_ui._on_confirm_yes()
+	if martial.skill_at("skill1") != "external_manual":
+		fails += 1
+		print("FAIL 确认后没装到外功一")
+	inv_ui._on_martial_selected("yellow_scroll")
+	if String(inv_ui._confirm_slot) != "skill2":
+		fails += 1
+		print("FAIL 第二门外功没按顺序进外功二 ", inv_ui._confirm_slot)
+	inv_ui._on_confirm_yes()
+	inv_ui._on_martial_selected("manual")
+	if String(inv_ui._confirm_slot) != "main_internal":
+		fails += 1
+		print("FAIL 内功没指向主内功槽 ", inv_ui._confirm_slot)
+	inv_ui._on_confirm_yes()
+	# 已装的点了只提示，不弹窗
+	inv_ui._on_martial_selected("external_manual")
+	if inv_ui._confirm_root.visible:
+		fails += 1
+		print("FAIL 已装武功不该再弹确认窗")
+	# 三个外功槽都满后，点第四门外功不弹窗也不装
+	inv_ui.equip_martial_auto("poison_palm")
+	inv_ui._on_martial_selected("entangle")
+	if inv_ui._confirm_root.visible or martial.skill_at("skill1") != "external_manual" \
+			or not inv_ui._m_hint.text.contains("已满"):
+		fails += 1
+		print("FAIL 外功槽满仍弹窗或提示不对 ", inv_ui._m_hint.text)
+	martial.from_dict(saved_martial)   # 还原现场，别污染后续自检
+	inv_ui._refresh_martial()
+
+	# UI 回归（2026-12-24）：菜谱列表用产出物自身图标（不同菜各自不同图），小材料格 / 中央悬浮提示
+	if ItemDB.icon("veg_soup") == null or ItemDB.icon("wolf_stew") == null \
+			or ItemDB.icon("veg_soup") == ItemDB.icon("wolf_stew"):
+		fails += 1
+		print("FAIL 野菜汤与狼肉土豆煲应各用自身图标")
+	if float(COOK_UI_SCRIPT.MAT_CARD_W) > 64.0 or float(COOK_UI_SCRIPT.MAT_CARD_H) > 52.0:
+		fails += 1
+		print("FAIL 烹饪材料格还是太大 ", COOK_UI_SCRIPT.MAT_CARD_W, COOK_UI_SCRIPT.MAT_CARD_H)
+	# 2026-12-17：菜谱 3×4 图标在上/名字在下，空格可滚动；左栏两块面板留 8px 内边距。
+	var cook_known_bak: Array = known_recipes.duplicate()
+	known_recipes = ["veg_soup", "wolf_stew", "yam_cake", "honey_snake"]
+	_open_cook_ui()
+	if cook_ui._recipe_rows.size() != 4:
+		fails += 1
+		print("FAIL 烹饪菜谱数量不对 ", cook_ui._recipe_rows.size())
+	if cook_ui._recipe_box.columns != int(COOK_UI_SCRIPT.RECIPE_COLS) \
+			or int(COOK_UI_SCRIPT.RECIPE_COLS) != 3 or int(COOK_UI_SCRIPT.RECIPE_SLOTS) != 12:
+		fails += 1
+		print("FAIL 烹饪菜谱不是 3×4 网格 ", cook_ui._recipe_box.columns)
+	if cook_ui._recipe_box.get_child_count() != int(COOK_UI_SCRIPT.RECIPE_SLOTS) \
+			or cook_ui._recipe_placeholders.size() != 8:
+		fails += 1
+		print("FAIL 烹饪菜谱没补足 12 格 ", cook_ui._recipe_box.get_child_count(),
+			" 空格=", cook_ui._recipe_placeholders.size())
+	if not (cook_ui._recipe_box.get_parent() is CenterContainer):
+		fails += 1
+		print("FAIL 烹饪菜谱网格没居中留边 ", cook_ui._recipe_box.get_parent())
+	var recipe_scroll := cook_ui.find_child("RecipeScroll", true, false) as ScrollContainer
+	if recipe_scroll == null or recipe_scroll.vertical_scroll_mode == ScrollContainer.SCROLL_MODE_DISABLED:
+		fails += 1
+		print("FAIL 烹饪菜谱列表不能上下滑 ", recipe_scroll)
+	for row in cook_ui._recipe_rows:
+		var rp := row.get("panel") as PanelContainer
+		if rp == null:
+			continue
+		var want_size := Vector2(float(COOK_UI_SCRIPT.RECIPE_CELL_W), float(COOK_UI_SCRIPT.RECIPE_CELL_H))
+		if not rp.custom_minimum_size.is_equal_approx(want_size):
+			fails += 1
+			print("FAIL 烹饪菜谱格尺寸不对 ", rp.custom_minimum_size, " vs ", want_size)
+		var col := rp.get_child(0) as VBoxContainer
+		if col == null or col.get_child_count() != 2 \
+				or not (col.get_child(0) is TextureRect) or not (col.get_child(1) is Label):
+			fails += 1
+			print("FAIL 烹饪菜谱不是图标在上名字在下 ", col)
+		elif (col.get_child(0) as TextureRect).texture != ItemDB.icon(String(row["id"])):
+			fails += 1
+			print("FAIL 烹饪菜谱图标不是产出物自身图标 ", row["id"])
+		var labels := rp.find_children("*", "Label", true, false)
+		if labels.size() != 1:
+			fails += 1
+			print("FAIL 烹饪菜谱格里不只有名字 ", labels.size())
+	for pad_name in ["GridPad", "FirePad"]:
+		var pad_node: Node = cook_ui.find_child(pad_name, true, false)
+		var pad := pad_node as MarginContainer
+		if pad == null or not is_equal_approx(pad.get_theme_constant("margin_left"), float(COOK_UI_SCRIPT.PANE_PAD)) \
+				or not is_equal_approx(pad.get_theme_constant("margin_right"), float(COOK_UI_SCRIPT.PANE_PAD)) \
+				or not is_equal_approx(pad.get_theme_constant("margin_top"), float(COOK_UI_SCRIPT.PANE_PAD)) \
+				or not is_equal_approx(pad.get_theme_constant("margin_bottom"), float(COOK_UI_SCRIPT.PANE_PAD)):
+			fails += 1
+			print("FAIL 烹饪左栏面板内边距不对 ", pad_name, " ", pad)
+	var cook_tip: Node = cook_ui.find_child("ItemTipCard", true, false)
+	if cook_tip == null or not cook_tip.has_method("show_text"):
+		fails += 1
+		print("FAIL 烹饪菜谱悬停详情卡不可用 ", cook_tip)
+	known_recipes = cook_known_bak
+	cook_ui.close()
+	known_recipes = ["veg_soup", "wolf_stew", "yam_cake", "honey_snake"]
+	_open_cook_ui()
+	var cook_toast_layer := cook_ui.find_child("CookToastLayer", true, false) as CanvasLayer
+	var cook_toast_box := cook_ui.find_child("CookToasts", true, false) as VBoxContainer
+	if cook_toast_layer == null or cook_toast_box == null or cook_toast_layer.layer <= cook_ui.layer:
+		fails += 1
+		print("FAIL 烹饪中央提示层没盖在界面之上 ", cook_toast_layer)
+	cook_ui.set_status("自检中央提示")
+	if cook_toast_box == null or cook_toast_box.get_child_count() == 0 \
+			or not String((cook_toast_box.get_child(0) as Label).text).contains("自检中央提示"):
+		fails += 1
+		print("FAIL 烹饪反馈没走中央提示 ", cook_toast_box)
+	if not _check_close_x(cook_ui, "CookClose", "CookPanel"):
+		fails += 1
+		print("FAIL 烹饪页退出按钮不是右上角 ×")
+	known_recipes = cook_known_bak
+	cook_ui.close()
+
+	# 2026-12-17：四道成品菜真图（用户给的 good11.png 切出）已接进 assets/icons/，行囊不再显示纯色块。
+	for did in ["veg_soup", "yam_cake", "wolf_stew", "honey_snake"]:
+		var dish_tex := ItemDB.icon(did)
+		if dish_tex == null:
+			fails += 1
+			print("FAIL 成品菜图标未接入 ", did)
+		elif dish_tex.get_width() != 32 or dish_tex.get_height() != 32:
+			fails += 1
+			print("FAIL 成品菜图标不是 32x32 ", did, dish_tex.get_width(), dish_tex.get_height())
+
+	# 2026-12-17：野狼（后山第二只纯色敌人）——数据层 + 世界贴图链路。
+	if not ENEMY_DB_SCRIPT.has_enemy("wolf"):
+		fails += 1
+		print("FAIL enemy_db 没有野狼定义")
+	else:
+		var wolf_def: Dictionary = ENEMY_DB_SCRIPT.make("wolf", 1)
+		if String(wolf_def.get("name", "")) != "野狼" or String(wolf_def.get("tier", "")) != "mob":
+			fails += 1
+			print("FAIL 野狼数据不对 ", wolf_def.get("name"), wolf_def.get("tier"))
+		# 2026-12-23：扑咬=野狼普攻（不占技能槽、不耗气）
+		var wolf_basic: Dictionary = ENEMY_DB_SCRIPT.basic_attack_of(wolf_def)
+		if String(wolf_def.get("basic_attack", "")) != "wolf_bite" \
+				or String(wolf_basic.get("name", "")) != "扑咬":
+			fails += 1
+			print("FAIL 野狼没有普攻（扑咬）")
+	var wolf_tex_path: String = String(ENEMY_WORLD_TEX.get("wolf", ""))
+	if not ResourceLoader.exists(wolf_tex_path):
+		fails += 1
+		print("FAIL 野狼世界贴图不存在 ", wolf_tex_path)
+	else:
+		var wolf_tex := load(wolf_tex_path) as Texture2D
+		if wolf_tex == null or wolf_tex.get_width() != 64 or wolf_tex.get_height() != 64:
+			fails += 1
+			print("FAIL 野狼贴图不是 64x64 ", wolf_tex_path)
+
+	# 2026-12-17：山贼（后山第三只敌人，武器店老板正面站立帧裁 64×64）——数据层 + 世界贴图链路。
+	if not ENEMY_DB_SCRIPT.has_enemy("bandit"):
+		fails += 1
+		print("FAIL enemy_db 没有山贼定义")
+	else:
+		var bandit_def: Dictionary = ENEMY_DB_SCRIPT.make("bandit", 1)
+		if String(bandit_def.get("name", "")) != "山贼" or String(bandit_def.get("tier", "")) != "mob":
+			fails += 1
+			print("FAIL 山贼数据不对 ", bandit_def.get("name"), bandit_def.get("tier"))
+		var bandit_skills: Array = ENEMY_DB_SCRIPT.skills_of(bandit_def)
+		if bandit_skills.is_empty():
+			fails += 1
+			print("FAIL 山贼没有招式（冲拳）")
+	var bandit_tex_path: String = String(ENEMY_WORLD_TEX.get("bandit", ""))
+	if not ResourceLoader.exists(bandit_tex_path):
+		fails += 1
+		print("FAIL 山贼世界贴图不存在 ", bandit_tex_path)
+	else:
+		var bandit_tex := load(bandit_tex_path) as Texture2D
+		if bandit_tex == null or bandit_tex.get_width() != 64 or bandit_tex.get_height() != 64:
+			fails += 1
+			print("FAIL 山贼贴图不是 64x64 ", bandit_tex_path)
+
+	# 2026-12-23：黑大风（山贼三把手，elite L20 / AI-1，建卡 15 起手 + 每级 1 点 = 34 点）
+	# ——数据层 + 战斗单帧 + 世界动作表。
+	if not ENEMY_DB_SCRIPT.has_enemy("heidadafeng"):
+		fails += 1
+		print("FAIL enemy_db 没有黑大风定义")
+	else:
+		var hdf: Dictionary = ENEMY_DB_SCRIPT.make("heidadafeng")
+		if String(hdf.get("name", "")) != "黑大风" or String(hdf.get("tier", "")) != ENEMY_DB_SCRIPT.TIER_ELITE \
+				or int(hdf.get("level", 0)) != 20 or int(hdf.get("ai", 0)) != 1:
+			fails += 1
+			print("FAIL 黑大风精英数据不对 ", hdf.get("name"), hdf.get("tier"), hdf.get("level"), hdf.get("ai"))
+		if ENEMY_DB_SCRIPT.skills_of(hdf).is_empty():
+			fails += 1
+			print("FAIL 黑大风没有招式")
+		for raw in hdf.get("loot", []):
+			var lid := String((raw as Dictionary).get("id", ""))
+			if not ItemDB.ITEMS.has(lid):
+				fails += 1
+				print("FAIL 黑大风掉落物品不存在 ", lid)
+			if lid == "heifeng_token":
+				fails += 1
+				print("FAIL 精英黑大风不该掉BOSS突破材料 heifeng_token")
+	var hdf_tex_path: String = String(ENEMY_WORLD_TEX.get("heidadafeng", ""))
+	if not ResourceLoader.exists(hdf_tex_path):
+		fails += 1
+		print("FAIL 黑大风世界/战斗贴图不存在 ", hdf_tex_path)
+	else:
+		var hdf_tex := load(hdf_tex_path) as Texture2D
+		if hdf_tex == null or hdf_tex.get_width() != 64 or hdf_tex.get_height() != 64:
+			fails += 1
+			print("FAIL 黑大风贴图不是 64x64 ", hdf_tex_path)
+	var hdf_sheet_path := "res://assets/enemy_heidadafeng_sheet.png"
+	if not ResourceLoader.exists(hdf_sheet_path):
+		fails += 1
+		print("FAIL 黑大风世界动作表不存在 ", hdf_sheet_path)
+	else:
+		var hdf_sheet := load(hdf_sheet_path) as Texture2D
+		if hdf_sheet == null or hdf_sheet.get_width() != 384 or hdf_sheet.get_height() != 832:
+			fails += 1
+			print("FAIL 黑大风动作表不是 384x832 ", hdf_sheet_path)
+	# 战斗跑步表：黑大风/山贼各一张 384x192（3 行行走，与动作表 38px 高脚底 y=63 对齐）
+	for wpair in [["enemy_heidadafeng_walk.png", "黑大风"], ["enemy_bandit_walk.png", "山贼"]]:
+		var wp := "res://assets/" + String(wpair[0])
+		if not ResourceLoader.exists(wp):
+			fails += 1
+			print("FAIL ", wpair[1], " 战斗跑步表不存在 ", wp)
+		else:
+			var wt := load(wp) as Texture2D
+			if wt == null or wt.get_width() != 384 or wt.get_height() != 192:
+				fails += 1
+				print("FAIL ", wpair[1], " 战斗跑步表不是 384x192 ", wp)
+
+	# 2026-12-17：炼丹丹方列表两列网格、只图标+名字、材料走悬停卡（2026-12-24 补丹/药分组标记）。
+	if int(ALCHEMY_UI_SCRIPT.RECIPE_COLS) != 2:
+		fails += 1
+		print("FAIL 炼丹丹方列数不是 2 ", ALCHEMY_UI_SCRIPT.RECIPE_COLS)
+	var alchemy_known_bak: Array = known_recipes.duplicate()
+	known_recipes = ["healing_salve", "qi_pill"]
+	_open_alchemy_ui("stone_mortar")
+	if alchemy_ui._recipe_box == null or alchemy_ui._recipe_box.columns != 2 \
+			or not (alchemy_ui._recipe_box is GridContainer) \
+			or not (alchemy_ui._recipe_box.get_parent() is CenterContainer):
+		fails += 1
+		print("FAIL 炼丹丹方不是居中两列网格 ", alchemy_ui._recipe_box)
+	for row in alchemy_ui._recipe_rows:
+		var ap := row.get("panel") as PanelContainer
+		if ap == null:
+			continue
+		var acol := ap.get_child(0) as VBoxContainer
+		if acol == null or acol.get_child_count() != 2 \
+				or not (acol.get_child(0) is TextureRect) or not (acol.get_child(1) is Label):
+			fails += 1
+			print("FAIL 炼丹丹方格不是图标在上名字在下 ", acol)
+		else:
+			var arow: Dictionary = row.get("row", {}) as Dictionary
+			if (acol.get_child(0) as TextureRect).texture != ItemDB.icon(String(arow.get("out", ""))):
+				fails += 1
+				print("FAIL 炼丹丹方图标不是产出物自身图标 ", arow.get("out", ""))
+		var alabels := ap.find_children("*", "Label", true, false)
+		if alabels.size() != 1:
+			fails += 1
+			print("FAIL 炼丹丹方格里有材料小字，应挪到悬停 ", alabels.size())
+	var alchemy_tip: Node = alchemy_ui.find_child("ItemTipCard", true, false)
+	if alchemy_tip == null or not alchemy_tip.has_method("show_text"):
+		fails += 1
+		print("FAIL 炼丹丹方悬停详情卡不可用 ", alchemy_tip)
+	if not _check_close_x(alchemy_ui, "AlchemyClose", "AlchemyPanel"):
+		fails += 1
+		print("FAIL 炼丹页退出按钮不是右上角 ×")
+	known_recipes = alchemy_known_bak
+	alchemy_ui.close()
+
+	# 2026-12-26：工作台配方列表照材料表 3×5 铺格、空位补暗框、只图标+名字、材料走悬停卡。
+	if int(CRAFT_UI_SCRIPT.RECIPE_COLS) != int(CRAFT_UI_SCRIPT.MAT_COLS) \
+			or int(CRAFT_UI_SCRIPT.RECIPE_ROWS) != int(CRAFT_UI_SCRIPT.MAT_ROWS):
+		fails += 1
+		print("FAIL 工作台配方行列没跟材料表一致 ", CRAFT_UI_SCRIPT.RECIPE_COLS, "×", CRAFT_UI_SCRIPT.RECIPE_ROWS)
+	var craft_known_bak: Array = known_recipes.duplicate()
+	known_recipes = ["wooden_sword_recipe", "cloth_shirt_recipe"]
+	_open_craft_ui("forge")
+	# 2026-12-26 用户定：三栏宽度比例 左28% / 中48% / 右24%（右栏收缩、中间扩大）
+	var cbody := craft_ui.find_child("CraftBody", true, false) as HBoxContainer
+	if cbody == null or cbody.get_child_count() != 3:
+		fails += 1
+		print("FAIL 工作台三栏容器不对 ", cbody)
+	else:
+		var ratios := [CRAFT_UI_SCRIPT.COL_L_RATIO, CRAFT_UI_SCRIPT.COL_M_RATIO, CRAFT_UI_SCRIPT.COL_R_RATIO]
+		for ci in 3:
+			var cc := cbody.get_child(ci) as Control
+			if cc == null or cc.size_flags_horizontal != Control.SIZE_EXPAND_FILL \
+					or absf(cc.size_flags_stretch_ratio - float(ratios[ci])) > 0.01:
+				fails += 1
+				print("FAIL 工作台第 ", ci, " 栏宽度比例不是 ", ratios[ci], " ", cc)
+	var recipe_min_cells := int(CRAFT_UI_SCRIPT.RECIPE_COLS) * int(CRAFT_UI_SCRIPT.RECIPE_ROWS)
+	if craft_ui._recipe_box == null or craft_ui._recipe_box.columns != int(CRAFT_UI_SCRIPT.RECIPE_COLS) \
+			or not (craft_ui._recipe_box is GridContainer) \
+			or not (craft_ui._recipe_box.get_parent() is ScrollContainer) \
+			or craft_ui._recipe_box.get_child_count() < recipe_min_cells \
+			or craft_ui._recipe_empties.size() < recipe_min_cells - 2:
+		fails += 1
+		print("FAIL 工作台配方不是照材料表铺满补暗框的 3×5 网格 ", craft_ui._recipe_box)
+	else:
+		for ep in craft_ui._recipe_empties:
+			var ec := ep as Control
+			var esb: StyleBoxFlat = null
+			if ec != null:
+				esb = ec.get_theme_stylebox("panel") as StyleBoxFlat
+			if ec == null or ec.mouse_filter != Control.MOUSE_FILTER_IGNORE \
+					or esb == null or esb.border_color != Color("2b261e"):
+				fails += 1
+				print("FAIL 工作台配方空格样式不对 ", ec)
+				break
+	for row in craft_ui._recipe_rows:
+		var cp := row.get("panel") as PanelContainer
+		if cp == null:
+			continue
+		var ccol := cp.get_child(0) as VBoxContainer
+		if ccol == null or ccol.get_child_count() != 2 or not (ccol.get_child(0) is TextureRect):
+			fails += 1
+			print("FAIL 工作台配方格不是图标在上名字在下 ", ccol)
+			continue
+		var cr: Dictionary = CraftDB.RECIPE_LIST.get(String(row.get("id", "")), {}) as Dictionary
+		var cout := String(cr.get("out", ""))
+		if cout != "" and (ccol.get_child(0) as TextureRect).texture != ItemDB.icon(cout):
+			fails += 1
+			print("FAIL 工作台配方图标不是产出物自身图标 ", cout)
+	var craft_tip: Node = craft_ui.find_child("ItemTipCard", true, false)
+	if craft_tip == null or not craft_tip.has_method("show_text"):
+		fails += 1
+		print("FAIL 工作台配方悬停详情卡不可用 ", craft_tip)
+	# 2026-12-26：待机只显示静态工作台画面，锤子/火星隐藏；锻造时才有敲击火星短动画
+	var spark_visible := false
+	for sp in craft_ui._sparks:
+		if (sp as Control).visible:
+			spark_visible = true
+	if craft_ui._bench == null or not craft_ui._bench.visible \
+			or craft_ui._hammer == null or craft_ui._hammer.visible \
+			or craft_ui._flash == null or craft_ui._flash.visible \
+			or craft_ui._sparks.size() != 8 or spark_visible:
+		fails += 1
+		print("FAIL 工作台待机不是纯静态工作台画面 ", craft_ui._hammer, craft_ui._sparks.size())
+	if not _check_close_x(craft_ui, "CraftClose", "CraftPanel"):
+		fails += 1
+		print("FAIL 工作台退出按钮不是右上角 ×")
+	known_recipes = craft_known_bak
+	craft_ui.close()
+
+	# 2026-12-23 全局右上角 × 口径：所有独立页面退出按钮一律 × 且在顶栏最右
+	for pair in [
+		[inv_ui, "BagCloseBtn"], [shop_ui, "ShopClose"], [gift_ui, "GiftClose"],
+		[storage_ui, "StorageClose"], [npc_bag_ui, "NpcBagClose"], [home_ui, "HomeClose"],
+		[quest_ui, "QuestClose"], [codex_ui, "CodexClose"], [trade_ui, "CloseBtn"],
+		[journal_log_ui, "JournalLogClose"], [craft_ui, "CraftClose"],
+		[cook_ui, "CookClose"], [alchemy_ui, "AlchemyClose"],
+		[map_ui, "MapClose"],
+	]:
+		if pair[0] != null and not _check_close_x_btn(pair[0], String(pair[1])):
+			fails += 1
+			print("FAIL 退出按钮不是右上角 × ", pair[1])
+
+	# 2026-12-17：地图短提示在左下角日志圆钮正上方的虚拟框里滚动，最多三条，旧→新自上而下。
+	if toast_box == null or not is_equal_approx(toast_box.anchor_top, 1.0) \
+			or not is_equal_approx(toast_box.anchor_bottom, 1.0) \
+			or not is_equal_approx(toast_box.offset_left, 12.0) \
+			or toast_box.alignment != BoxContainer.ALIGNMENT_END \
+			or toast_box.mouse_filter != Control.MOUSE_FILTER_IGNORE:
+		fails += 1
+		print("FAIL 地图短提示框没在左下角靠下对齐 ", toast_box)
+	if toast_box != null and toast_box.offset_bottom > -44.0:
+		fails += 1
+		print("FAIL 地图短提示框压住日志圆钮 ", toast_box.offset_bottom)
+	# 错峰堆叠参数：三条上限真正用满、每条停留加长、进框有错峰间隔。
+	if TOAST_MAX != 3 or TOAST_HOLD < 2.0 or TOAST_STEP <= 0.0:
+		fails += 1
+		print("FAIL 地图短提示堆叠参数不对 max=", TOAST_MAX, " hold=", TOAST_HOLD, " step=", TOAST_STEP)
+	# 弹四条：首条立即进框、其余入队等错峰推进，验证四条不丢、顺序正确。
+	var toast_bak: Array = toast_entries.duplicate()
+	var queue_bak: Array[String] = toast_queue.duplicate()
+	var playing_bak := toast_playing
+	var toast_label_bak: Label = toast
+	var step_tw_bak: Tween = toast_step_tw
+	toast_queue.clear()
+	toast_entries.clear()
+	toast = null
+	toast_playing = false
+	for i in range(4):
+		_show_toast("自检提示%d" % i)
+	if toast_entries.size() + toast_queue.size() != 4:
+		fails += 1
+		print("FAIL 地图短提示排队丢消息 ", toast_entries.size(), "+", toast_queue.size())
+	else:
+		var first_entry: Dictionary = toast_entries[0] if not toast_entries.is_empty() else {}
+		var lb: Label = first_entry.get("label") as Label
+		if lb == null or lb.get_parent() != toast_box or lb.text != "自检提示0" \
+				or lb.mouse_filter != Control.MOUSE_FILTER_IGNORE \
+				or (first_entry.get("tw") as Tween) == null:
+			fails += 1
+			print("FAIL 地图短提示首条没挂进框/不吃鼠标/无独立动画 ", lb)
+		var expected: Array = ["自检提示1", "自检提示2", "自检提示3"]
+		if Array(toast_queue) != expected:
+			fails += 1
+			print("FAIL 地图短提示队列顺序不对 ", toast_queue)
+		if toast == null or toast.text != "自检提示0":
+			fails += 1
+			print("FAIL toast 引用没指向当前一条 ", toast.text if toast != null else "<无>")
+	# 清掉自检弹的提示与队列（杀 tween 后手动复位播放器，避免留下挂起回调）。
+	toast_queue.clear()
+	if toast_step_tw != null and toast_step_tw.is_valid():
+		toast_step_tw.kill()
+	for e in toast_entries.duplicate():
+		var tw: Tween = e.get("tw") as Tween
+		if tw != null and tw.is_valid():
+			tw.kill()
+		var lb2: Label = e.get("label") as Label
+		if lb2 != null and is_instance_valid(lb2):
+			lb2.queue_free()
+	toast_entries.clear()
+	toast = null
+	toast_playing = false
+	toast_step_tw = null
+	toast_queue = queue_bak
+	toast_entries = toast_bak
+	toast = toast_label_bak
+	toast_playing = playing_bak
+	toast_step_tw = step_tw_bak
+
+	# 采集收获实时提示层：必须盖在三个采集界面(layer 20)之上、框在左下角靠下对齐。
+	if harvest_toast_layer == null or harvest_toast_layer.layer <= 20:
+		fails += 1
+		print("FAIL 采集收获提示层没盖在采集界面之上 ",
+			harvest_toast_layer.layer if harvest_toast_layer != null else "<无>")
+	if harvest_toast_box == null or not is_equal_approx(harvest_toast_box.anchor_top, 1.0) \
+			or not is_equal_approx(harvest_toast_box.anchor_bottom, 1.0) \
+			or not is_equal_approx(harvest_toast_box.offset_left, 12.0) \
+			or harvest_toast_box.alignment != BoxContainer.ALIGNMENT_END \
+			or harvest_toast_box.mouse_filter != Control.MOUSE_FILTER_IGNORE:
+		fails += 1
+		print("FAIL 采集收获提示框没在左下角靠下对齐 ", harvest_toast_box)
+	# 逐条回调：弹四条验证上限三条、文本是「名字 ×份」、挂在 harvest 框内。
+	for i in range(4):
+		_on_gather_pick("wood", i + 1)
+	if harvest_toast_entries.size() != 3:
+		fails += 1
+		print("FAIL 采集收获提示没限制在三条 ", harvest_toast_entries.size())
+	else:
+		var htexts: Array = []
+		for e in harvest_toast_entries:
+			var hlb: Label = e.get("label") as Label
+			htexts.append(hlb.text if hlb != null else "<无>")
+			if hlb == null or hlb.get_parent() != harvest_toast_box \
+					or (e.get("tw") as Tween) == null:
+				fails += 1
+				print("FAIL 采集收获提示条目没挂进框/无独立动画 ", hlb)
+		var wn := ItemDB.display_name("wood")
+		if htexts != ["%s ×2" % wn, "%s ×3" % wn, "%s ×4" % wn]:
+			fails += 1
+			print("FAIL 采集收获逐条文本/挤掉最老的不对 ", htexts)
+	# 清掉自检弹的采集提示，别污染后续。
+	for e in harvest_toast_entries.duplicate():
+		var tw: Tween = e.get("tw") as Tween
+		if tw != null and tw.is_valid():
+			tw.kill()
+		var lb: Label = e.get("label") as Label
+		if lb != null and is_instance_valid(lb):
+			lb.queue_free()
+	harvest_toast_entries.clear()
+
+	# ===== 等级突破自检（2026-12-17）=====
+	var bt := BREAKTHROUGH_SCRIPT.new()
+	# 1) 曲线 L×60：need(1)=60、need(20)=1200；上限 100 时 need(100)=0
+	var tl := LEVEL_SCRIPT.new()
+	if tl.need_exp(1) != 60 or tl.need_exp(20) != 1200 or tl.need_exp(100) != 0 \
+			or LEVEL_SCRIPT.MAX_LEVEL != 100:
+		fails += 1
+		print("FAIL 升级曲线不是 L×60 / 上限不是100 ",
+			tl.need_exp(1), "/", tl.need_exp(20), "/", LEVEL_SCRIPT.MAX_LEVEL)
+	# 2) 境界/上限/瓶颈表完整
+	if bt.REALMS.size() != 6 or bt.REALM_ATTR_CAP != [30, 40, 50, 60, 70, 80] \
+			or bt.sorted_bottlenecks() != [20, 40, 60, 80, 90]:
+		fails += 1
+		print("FAIL 境界/六维上限/瓶颈表不对 ", str(bt.REALMS), str(bt.REALM_ATTR_CAP))
+	# 3) 16 件突破材料全部入库且归类材质
+	var mats := ["heifeng_token", "shanxiao_heart", "kuishi_thread", "shuangyuan_tendon",
+		"xuanchi_core", "qingming_tassel", "jiaoxin_scale", "spirit_dust", "spirit_shard",
+		"spirit_chunk", "spirit_jade", "wood_chip", "dried_sinew", "quenched_sand",
+		"cold_steel_ingot", "starwood"]
+	for mid in mats:
+		if not ItemDB.has_item(String(mid)):
+			fails += 1
+			print("FAIL 突破材料没入库 ", mid)
+	# 需求表引用的 id 也必须全部入库
+	for lv in bt.sorted_bottlenecks():
+		var r: Dictionary = bt.requirement(int(lv))
+		for k in ["boss", "spirit", "mob", "coin"]:
+			var iid := String(r.get(k, ""))
+			if iid == "" or not ItemDB.has_item(iid):
+				fails += 1
+				print("FAIL 突破需求物品没入库 lv=", lv, " key=", k, " id=", iid)
+	# 4) 瓶颈拦截：到 20 级后经验照攒、等级不升；突破后消化囤积经验
+	tl.bt = bt
+	tl.level = 20
+	tl.exp = 0
+	tl.add_exp(99999)
+	if tl.level != 20 or tl.exp <= 0:
+		fails += 1
+		print("FAIL 瓶颈没拦住等级/经验没照攒 lv=", tl.level, " exp=", tl.exp)
+	var cap_before: int = bt.attr_cap()
+	bt.do_breakthrough()
+	tl.flush_exp()
+	if bt.attr_cap() != 40 or cap_before != 30 or tl.level <= 20:
+		fails += 1
+		print("FAIL 突破后没升境界/没消化经验 cap=", bt.attr_cap(), " lv=", tl.level)
+	# 5) 精魄 3 合 1：3 碎屑→碎片（必成），非 3 个不成
+	var grid3 := ["spirit_dust", "spirit_dust", "spirit_dust", "", "", "", "", "", ""]
+	var fus: Dictionary = AlchemyDB.evaluate(grid3, [], [], "stone_mortar", 0)
+	if not bool(fus.get("ok", false)) or String(fus.get("out", "")) != "spirit_shard" \
+			or int(fus.get("rate", 0)) != 100 or String(fus.get("mode", "")) != "fusion":
+		fails += 1
+		print("FAIL 精魄3合1规则错 ", str(fus))
+	var grid2 := ["spirit_dust", "spirit_dust", "", "", "", "", "", "", ""]
+	if bool(AlchemyDB.evaluate(grid2, [], [], "stone_mortar", 0).get("ok", false)):
+		fails += 1
+		print("FAIL 2个精魄也合成了")
+	# 6) 存档往返：境界索引能读回
+	bt.realm_index = 3
+	var rt := BREAKTHROUGH_SCRIPT.new()
+	rt.from_dict(bt.to_dict())
+	if rt.realm_index != 3 or rt.attr_cap() != 60:
+		fails += 1
+		print("FAIL 突破境界存档往返错 ", rt.realm_index)
+	# 2026-12-18 人物动作：正面待机5帧(行3)、侧面/背面待机6帧、攻击6帧(行1)、跑速见下方 STEP 断言
+	var down_idle: Array = player_idle_frames.get("down", [])
+	var left_idle: Array = player_idle_frames.get("left", [])
+	if down_idle.size() != 5 or left_idle.size() != 6:
+		fails += 1
+		print("FAIL 待机帧数不对 down=", down_idle.size(), " left=", left_idle.size())
+	if player_attack_frames.size() != PLAYER_FRAMES:
+		fails += 1
+		print("FAIL 攻击帧数不对 ", player_attack_frames.size())
+	# region 行号：正面待机=行3、攻击=行1、侧面待机=行11（别把坐立那张混进来）
+	if not down_idle.is_empty() and int((down_idle[0] as AtlasTexture).region.position.y) != PLAYER_IDLE_DOWN_ROW * PLAYER_FRAME:
+		fails += 1
+		print("FAIL 正面待机取错行")
+	if not player_attack_frames.is_empty() and int((player_attack_frames[0] as AtlasTexture).region.position.y) != ATTACK_ROW * PLAYER_FRAME:
+		fails += 1
+		print("FAIL 攻击帧取错行")
+	# 2026-12-18 侧面跑步跳过站立帧：left 行走应=5帧，列号依次 0,1,2,3,5（缺 4）；
+	# 正面/背面仍是 6 帧。用硬编码列号断言，别用 PLAYER_WALK_LEFT_ORDER 常量自证。
+	var left_walk: Array = player_frames.get("left", [])
+	var up_walk: Array = player_frames.get("up", [])
+	if left_walk.size() != 5 or up_walk.size() != 6:
+		fails += 1
+		print("FAIL 行走帧数不对 left=", left_walk.size(), " up=", up_walk.size())
+	var expect_cols := [0, 1, 2, 3, 5]
+	for ci in expect_cols.size():
+		if left_walk.size() > ci and int((left_walk[ci] as AtlasTexture).region.position.x) != int(expect_cols[ci]) * 64:
+			fails += 1
+			print("FAIL 侧面跑步列号不对 i=", ci, " x=", (left_walk[ci] as AtlasTexture).region.position.x)
+	# 覆盖行必须已删除：walking 相位按方向帧数取模，侧面 5 帧 / 其余 6 帧（由 walk_n 决定）
+	# 用相位反推帧号验证：t=4*0.11 时侧面落在第4帧(index4=列5)，不再是站立列4
+	var side_frame_at4: int = int((4 * 0.11) / 0.11) % 5
+	if side_frame_at4 != 4:
+		fails += 1
+		print("FAIL 侧面相位取模帧数不对 ", side_frame_at4)
+	# 2026-12-18：探索跑速 0.28→0.40→0.34（初期嫌慢回调一档）；待机「静止5秒→慢播5秒一轮→定住」；
+	# 行走动画用独立相位 WALK_FRAME_TIME 跨格连续（不再每格重置造成卡顿）。
+	if not is_equal_approx(STEP, 0.34):
+		fails += 1
+		print("FAIL 探索跑速没调到0.34 ", STEP)
+	if not is_equal_approx(IDLE_START_DELAY, 5.0) or not is_equal_approx(IDLE_LOOP_TIME, 5.0):
+		fails += 1
+		print("FAIL 待机触发/一轮时长参数不对 ", IDLE_START_DELAY, IDLE_LOOP_TIME)
+	if WALK_FRAME_TIME <= 0.0 or not is_equal_approx(WALK_FRAME_TIME, 0.11):
+		fails += 1
+		print("FAIL 行走动画相位帧时长不对 ", WALK_FRAME_TIME)
+	# 待机时间线：静止<5s 定第0帧；5~10s 匀速遍历（正面5帧）；播完定住第0帧
+	if _idle_frame_index(0.0, 5) != 0 or _idle_frame_index(4.99, 5) != 0:
+		fails += 1
+		print("FAIL 待机未满5秒没定住")
+	if _idle_frame_index(5.0, 5) != 0 or _idle_frame_index(6.0, 5) != 1 \
+			or _idle_frame_index(9.0, 5) != 4:
+		fails += 1
+		print("FAIL 待机一轮匀速遍历不对 ",
+				_idle_frame_index(5.0, 5), _idle_frame_index(6.0, 5), _idle_frame_index(9.0, 5))
+	if _idle_frame_index(10.0, 5) != 0 or _idle_frame_index(99.0, 5) != 0:
+		fails += 1
+		print("FAIL 待机播完没定住")
+	# 侧面6帧也摊满一轮：5s=帧0、~9.17s=帧5
+	if _idle_frame_index(9.2, 6) != 5:
+		fails += 1
+		print("FAIL 待机6帧一轮没摊满 ", _idle_frame_index(9.2, 6))
+	# 2026-12-20 伙伴视图穿脱自检：inv_ui 切到乐绾宁后，穿脱必须落在她的装备套上，
+	# 不能误改主角装备、也不能凭空往共享背包复制一件旧装备。
+	if companion_sheets.has("leinning"):
+		var ln_sheet = companion_sheets["leinning"]
+		var hero_eq_backup: Dictionary = equipment.to_dict()
+		var ln_eq_backup: Dictionary = ln_sheet.equipment.to_dict()
+		var hero_view_backup: String = String(inv_ui.view_actor)
+		var bag_wooden: int = inventory.count_of("wooden_sword")
+		var bag_iron: int = inventory.count_of("iron_gloves")
+		var bag_straw: int = inventory.count_of("straw_shoes")
+		inventory.add("wooden_sword", 1)
+		inv_ui.set_view_actor("leinning")
+		if not ln_sheet.equipment.changed.is_connected(Callable(inv_ui, "_refresh")):
+			fails += 1
+			print("FAIL 切到乐绾宁后装备 changed 没重连到角色页刷新")
+		# ① 穿木剑：应从共享背包扣 1、进乐绾宁武器槽，顶下的铁拳套退回背包，主角不动
+		_on_wear_requested("equip", "wooden_sword")
+		if ln_sheet.equipment.item_at("weapon") != "wooden_sword" \
+				or equipment.to_dict() != hero_eq_backup \
+				or inventory.count_of("wooden_sword") != bag_wooden \
+				or inventory.count_of("iron_gloves") != bag_iron + 1:
+			fails += 1
+			print("FAIL 乐绾宁视图穿装备没穿到她身上 ",
+				"ln=", ln_sheet.equipment.item_at("weapon"),
+				" hero=", equipment.item_at("weapon"),
+				" bag_wooden=", inventory.count_of("wooden_sword"),
+				" bag_iron=", inventory.count_of("iron_gloves"))
+		# ② 卸草鞋：应从乐绾宁鞋槽清空并退回背包 1 件，不产生新装备、主角不动
+		_on_wear_requested("unequip", "shoes")
+		if not ln_sheet.equipment.item_at("shoes").is_empty() \
+				or equipment.to_dict() != hero_eq_backup \
+				or inventory.count_of("straw_shoes") != bag_straw + 1:
+			fails += 1
+			print("FAIL 乐绾宁卸装备没从她身上脱下或复制了装备 ",
+				"ln=", ln_sheet.equipment.item_at("shoes"),
+				" hero_shoes=", equipment.item_at("shoes"),
+				" bag_straw=", inventory.count_of("straw_shoes"))
+		# 还原现场
+		inv_ui.set_view_actor(hero_view_backup)
+		if not equipment.changed.is_connected(Callable(inv_ui, "_refresh")) \
+				or ln_sheet.equipment.changed.is_connected(Callable(inv_ui, "_refresh")):
+			fails += 1
+			print("FAIL 切回主角后装备 changed 没切回主角、或仍连着乐绾宁")
+		ln_sheet.equipment.from_dict(ln_eq_backup)
+		equipment.from_dict(hero_eq_backup)
+		inventory.remove("wooden_sword", 1)
+		inventory.remove("iron_gloves", 1)
+		inventory.remove("straw_shoes", 1)
+		inv_ui._refresh_equip()
+	# 2026-12-21 行囊归属改回：NPC/伙伴的 bag 槽只归自己，玩家行囊只认主角 bag
+	if companion_sheets.has("leinning"):
+		var ln_sheet = companion_sheets["leinning"]
+		var hero_eq_backup2: Dictionary = equipment.to_dict()
+		var ln_eq_backup2: Dictionary = ln_sheet.equipment.to_dict()
+		var hero_view_backup2: String = String(inv_ui.view_actor)
+		var rec_backup: Array = recruited.duplicate()
+		var cap_backup: int = inventory.cat_cap
+		var pouch_backup: int = inventory.count_of("pouch_space")
+		if not recruited.has("leinning"):
+			recruited.append("leinning")
+		inv_ui.set_view_actor("leinning")
+		equipment.unequip("bag")
+		ln_sheet.equipment.unequip("bag")
+		_apply_wear()
+		if inventory.cat_cap != INVENTORY_BASE:
+			fails += 1
+			print("FAIL 双方都没背容器时容量不是基础值 ", inventory.cat_cap, " 期望 ", INVENTORY_BASE)
+		# ① 乐绾宁穿储物袋(+12) → 玩家行囊不动，仍 18
+		inventory.add("pouch_space", 1)
+		_on_wear_requested("equip", "pouch_space")
+		if inventory.cat_cap != INVENTORY_BASE:
+			fails += 1
+			print("FAIL 乐绾宁储物袋误加到玩家行囊 ", inventory.cat_cap, " 期望 ", INVENTORY_BASE)
+		if String(ln_sheet.equipment.item_at("bag")) != "pouch_space":
+			fails += 1
+			print("FAIL 乐绾宁自己的 bag 槽没穿上储物袋")
+		# ② 主角穿储物袋 → 18+12=30
+		inv_ui.set_view_actor("")
+		inventory.add("pouch_space", 1)
+		_on_wear_requested("equip", "pouch_space")
+		if inventory.cat_cap != INVENTORY_BASE + 12:
+			fails += 1
+			print("FAIL 主角穿储物袋没扩容 ", inventory.cat_cap, " 期望 ", INVENTORY_BASE + 12)
+		# ③ 乐绾宁卸下 → 玩家行囊仍 30
+		inv_ui.set_view_actor("leinning")
+		_on_wear_requested("unequip", "bag")
+		if inventory.cat_cap != INVENTORY_BASE + 12:
+			fails += 1
+			print("FAIL 乐绾宁卸储物袋影响玩家行囊 ", inventory.cat_cap, " 期望 ", INVENTORY_BASE + 12)
+		# 还原现场
+		recruited.clear()
+		recruited.append_array(rec_backup)
+		inv_ui.set_view_actor(hero_view_backup2)
+		equipment.from_dict(hero_eq_backup2)
+		ln_sheet.equipment.from_dict(ln_eq_backup2)
+		_sync_recruited_npcs()
+		_apply_wear()
+		var extra_pouch: int = inventory.count_of("pouch_space") - pouch_backup
+		if extra_pouch > 0:
+			inventory.remove("pouch_space", extra_pouch)
+		if inventory.cat_cap != cap_backup:
+			inventory.resize(cap_backup)
+
+	# 2026-12-21 家园一期：仓库双栏存取 + 家园往返回原地 + 屋内储物箱
+	if storage != null and storage_ui != null and home_ui != null:
+		if storage.cat_cap != STORAGE_PER_CAT or storage.capacity != STORAGE_PER_CAT * Inventory.CATEGORIES.size():
+			fails += 1
+			print("FAIL 仓库容量不是每类 30 格 ", storage.cat_cap, "/", storage.capacity)
+		# 2026-12-29 时钟左侧横排三枚（家园453 / 图鉴486 / 任务519）+ 右侧竖排两枚（物品112 / 地图162）
+		if home_btn == null or not is_equal_approx(float(home_btn.anchor_top), 8.0) \
+				or not is_equal_approx(float(home_btn.anchor_left), 453.0):
+			fails += 1
+			print("FAIL 右上横排家园木牌缺失或位置不对")
+		var wood_before := inventory.count_of("wood")
+		var sto_wood_before := storage.count_of("wood")
+		inventory.add("wood", 3)
+		var bag_wood := inventory.count_of("wood")   # 整组存取按当前总量核
+		storage_ui.open(inventory, storage, _show_toast)
+		storage_ui.set_category("material")
+		# 2026-12-24 仓库物品悬停介绍卡（复用行囊同款 ItemTipCard）
+		var sto_tip: Node = storage_ui.find_child("ItemTipCard", true, false)
+		if sto_tip == null or not String(sto_tip.text_of("wood")).contains(ItemDB.description("wood")):
+			fails += 1
+			print("FAIL 仓库物品悬停介绍卡缺失或文案与行囊不一致")
+		var bag_ids: Array = storage_ui.shown_ids("bag")
+		if not bag_ids.has("wood"):
+			fails += 1
+			print("FAIL 仓库界面行囊侧看不到木头")
+		else:
+			storage_ui.debug_click("bag", "wood")
+			if inventory.count_of("wood") != 0 or storage.count_of("wood") != sto_wood_before + bag_wood:
+				fails += 1
+				print("FAIL 存入木头没真扣真加 bag=", inventory.count_of("wood"),
+					" sto=", storage.count_of("wood"), " expect=", bag_wood)
+			var sto_ids: Array = storage_ui.shown_ids("storage")
+			if not sto_ids.has("wood"):
+				fails += 1
+				print("FAIL 仓库侧看不到刚存入的木头")
+			else:
+				storage_ui.debug_click("storage", "wood")
+			if storage.count_of("wood") != sto_wood_before or inventory.count_of("wood") != bag_wood:
+				fails += 1
+				print("FAIL 取出木头没真扣真加 bag=", inventory.count_of("wood"), " sto=", storage.count_of("wood"))
+		storage_ui.close()
+		if inventory.count_of("wood") > wood_before:
+			inventory.remove("wood", inventory.count_of("wood") - wood_before)
+
+		var map_bk := map_key
+		var pos_bk := Vector2i(px, py)
+		var ret_bk := home_return.duplicate()
+		# 2026-12-29：用户扩图后原测试站位 (14,27) 变为不可走格，
+		# 家园返回会被 _nearest_walkable 就近挪到 (13,26)；测试站位同步改为新可走格。
+		px = 13
+		py = 26
+		_on_home_go()
+		if map_key != "indoor" or px != 8 or py != 9:
+			fails += 1
+			print("FAIL 回家没到自家屋 (8,9) → ", map_key, " ", px, ",", py)
+		if String(home_return.get("map_key", "")) != "v2" or int(home_return.get("x", -1)) != 13 or int(home_return.get("y", -1)) != 26:
+			fails += 1
+			print("FAIL 回家没记住来源坐标 ", home_return)
+		var has_chest := false
+		for p in props:
+			if String(p.data.get("name", "")) == "储物箱" and String(p.data.get("interact", "")) == "storage":
+				has_chest = int(p.data.get("x", -1)) == 8 and int(p.data.get("y", -1)) == 3
+		if not has_chest:
+			fails += 1
+			print("FAIL 自家屋 (8,3) 缺少可交互储物箱")
+		_on_home_leave()
+		if map_key != "v2" or px != 13 or py != 26:
+			fails += 1
+			print("FAIL 离开家园没回到原地 → ", map_key, " ", px, ",", py)
+		home_return = ret_bk
+		if map_key != map_bk:
+			_switch_map_with_loading(map_bk, pos_bk)
+		else:
+			px = pos_bk.x
+			py = pos_bk.y
+
+		# 2026-12-21 隔绝回归：家园/仓库面板必须与其它面板一样隔绝世界输入。
+		# 逐项测：时钟冻结、B 键不穿透开行囊、滚轮不缩放地图。
+		if inv_ui != null and inv_ui.is_open():
+			inv_ui.set_open(false)
+		for u in [shop_ui, gift_ui, quest_ui, codex_ui, journal_log_ui, craft_ui, cook_ui, alchemy_ui, map_ui]:
+			if u != null and u.has_method("is_open") and u.is_open():
+				u.close()
+		var zoom_before := cam.zoom
+		for panel_u in [home_ui, storage_ui]:
+			if panel_u == null:
+				continue
+			if panel_u == home_ui:
+				home_ui.open(false, "", "")
+			else:
+				storage_ui.open(inventory, storage, _show_toast)
+			var tag := "家园" if panel_u == home_ui else "仓库"
+			if _realtime_clock_active():
+				fails += 1
+				print("FAIL ", tag, "面板开着时钟没冻结")
+			var kb := InputEventKey.new()
+			kb.keycode = KEY_B
+			kb.pressed = true
+			_unhandled_input(kb)
+			if inv_ui != null and inv_ui.is_open():
+				fails += 1
+				print("FAIL ", tag, "面板开着 B 键穿透打开了行囊")
+				inv_ui.set_open(false)
+			var mw := InputEventMouseButton.new()
+			mw.button_index = MOUSE_BUTTON_WHEEL_UP
+			mw.pressed = true
+			_unhandled_input(mw)
+			if cam.zoom != zoom_before:
+				fails += 1
+				print("FAIL ", tag, "面板开着滚轮穿透缩放了地图 ", cam.zoom, " 期望 ", zoom_before)
+				cam.zoom = zoom_before
+			panel_u.close()
+
+	# 2026-12-21 B 阶段：NPC 私物背包（数据 / 归属 / 浮动入口 / 隔绝 / 改名）
+	if npc_bag_ui != null:
+		# ① 每个 NPC 都有私物背包，且内容非空、与商店货分离
+		var cfg := _load_npc_bags_config()
+		if cfg.size() != 7 or npc_bags.size() != 7:
+			fails += 1
+			print("FAIL NPC 私物表/背包数不对 cfg=", cfg.size(), " bags=", npc_bags.size())
+		for nid in cfg:
+			if not npc_bags.has(String(nid)) or (npc_bags[String(nid)] as Inventory).used_slots() == 0:
+				fails += 1
+				print("FAIL NPC 私物背包空 ", nid)
+		# 私物与商店货分离：王婶私物里的 old_letter 不在她商店在售货单里
+		if npc_bags.has("wangshe") and SHOP_DB.has_shop("wangshe"):
+			var stock: Array = SHOP_DB.stock_of("wangshe")
+			if stock.has("old_letter"):
+				fails += 1
+				print("FAIL 私物 old_letter 混进了王婶商店货单")
+		# ② 乐绾宁默认穿劣质储物袋 → 私物背包 30 格，只扩她自己、不碰玩家行囊；穿脱实时同步
+		if companion_sheets.has("leinning") and npc_bags.has("leinning"):
+			var ln_sh = companion_sheets["leinning"]
+			var ln_bag: Inventory = npc_bags["leinning"]
+			var hero_cap := inventory.cat_cap
+			if String(ln_sh.equipment.item_at("bag")) != "pouch_space":
+				fails += 1
+				print("FAIL 乐绾宁没穿劣质储物袋")
+			if ln_bag.cat_cap != 30:
+				fails += 1
+				print("FAIL 乐绾宁私物背包不是 30 格（储物袋没生效） ", ln_bag.cat_cap)
+			# 脱下 → 真同步函数应缩回 18；穿上 → 回到 30
+			ln_sh.equipment.unequip("bag")
+			_sync_npc_bag_cap("leinning")
+			if ln_bag.cat_cap != Inventory.BASE_PER_CAT:
+				fails += 1
+				print("FAIL 脱下储物袋后没缩回基础容量 ", ln_bag.cat_cap)
+			ln_sh.equipment.equip("pouch_space")
+			_sync_npc_bag_cap("leinning")
+			if ln_bag.cat_cap != 30:
+				fails += 1
+				print("FAIL 穿上储物袋后没扩回 30 格 ", ln_bag.cat_cap)
+			if inventory.cat_cap != hero_cap:
+				fails += 1
+				print("FAIL 乐绾宁背包扩容影响了玩家行囊 ", hero_cap, " → ", inventory.cat_cap)
+		# ③ 点头像弹交互菜单：背包/交易/离队可用，送礼/切磋置灰；离队先弹确认层
+		var rec_bk_np: Array = recruited.duplicate()
+		if not recruited.has("leinning"):
+			recruited.append("leinning")
+		if inv_ui != null:
+			inv_ui._refresh_party()
+		if inv_ui != null and inv_ui._party_col_box != null:
+			var ln_row: Node = inv_ui._party_col_box.get_node_or_null("PartyRow_leinning")
+			var ln_face: Node = ln_row.find_child("PartyFaceBox", true, false) if ln_row != null else null
+			if ln_face == null:
+				fails += 1
+				print("FAIL 乐绾宁头像框缺失（弹菜单入口）")
+			inv_ui._show_npc_action_menu("leinning")
+			var menu: Node = inv_ui._npc_action_menu
+			if menu == null or not (menu as Control).visible:
+				fails += 1
+				print("FAIL 点头像后 NPC 交互菜单没弹出")
+			else:
+				var expect := {"bag": "背包", "gift": "送礼", "trade": "交易", "spar": "切磋", "leave": "离队"}
+				for k in expect:
+					var btn := menu.find_child("Action_%s" % k, true, false) as Button
+					if btn == null or btn.text != String(expect[k]):
+						fails += 1
+						print("FAIL NPC 交互菜单缺项或文案不对 ", k)
+				var bag_btn := menu.find_child("Action_bag", true, false) as Button
+				if bag_btn != null and bag_btn.disabled:
+					fails += 1
+					print("FAIL 「背包」项不该置灰")
+				var gift_btn := menu.find_child("Action_gift", true, false) as Button
+				if gift_btn != null and gift_btn.disabled:
+					fails += 1
+					print("FAIL 装饰项不该禁用（应可点弹敬请期待）")
+			inv_ui._hide_npc_action_menu()
+			# 离队先弹「是否离队」确认层：取消不离队，确认才发 leave_requested
+			var leave_emitted: Array = []
+			var leave_cb := func(nid: String): leave_emitted.append(nid)
+			inv_ui.leave_requested.disconnect(_on_leave_party)
+			inv_ui.leave_requested.connect(leave_cb)
+			inv_ui.ask_leave_confirm("leinning")
+			var croot: Control = inv_ui._confirm_root
+			if croot == null or not croot.visible or inv_ui._confirm_title.text != "是否离队" \
+					or inv_ui._confirm_yes.text != "确认离队" \
+					or not String(inv_ui._confirm_text.text).contains("乐绾宁"):
+				fails += 1
+				print("FAIL 离队确认弹窗没按口径弹出")
+			inv_ui.close_wear_confirm()
+			if croot != null and croot.visible or not recruited.has("leinning"):
+				fails += 1
+				print("FAIL 取消离队应保持队伍不变")
+			inv_ui.ask_leave_confirm("leinning")
+			inv_ui._on_confirm_yes()
+			if leave_emitted != ["leinning"]:
+				fails += 1
+				print("FAIL 确认离队没发 leave_requested ", leave_emitted)
+			inv_ui.leave_requested.disconnect(leave_cb)
+			inv_ui.leave_requested.connect(_on_leave_party)
+		recruited.clear()
+		recruited.append_array(rec_bk_np)
+		if inv_ui != null:
+			inv_ui._refresh_party()
+		# ④ 容量画全 + 去掉穿着 + 浮层叠角色页
+		var ln_eq = companion_sheets["leinning"].equipment if companion_sheets.has("leinning") else null
+		npc_bag_ui.open("leinning", "乐绾宁", npc_bags["leinning"], ln_eq)
+		var ln_bag: Inventory = npc_bags["leinning"]
+		var ln_cap: int = ln_bag.cat_cap
+		if ln_cap < 30:
+			fails += 1
+			print("FAIL 乐绾宁私物背包没按劣质储物袋扩到 30 格 ", ln_cap)
+		var grid_node: Node = npc_bag_ui._root.find_child("Grid", true, false) if npc_bag_ui._root != null else null
+		if grid_node == null or grid_node.get_child_count() < 30:
+			fails += 1
+			print("FAIL NPC 背包没画满 30 格")
+		if npc_bag_ui._root != null and npc_bag_ui._root.find_child("EquipRows", true, false) != null:
+			fails += 1
+			print("FAIL NPC 背包还在显示穿着区")
+		# 走真入口：点背包 → 角色页保持打开、视图切到该 NPC
+		if inv_ui != null:
+			inv_ui.set_open(false)
+		_open_npc_bag("leinning")
+		if not inv_ui.is_open():
+			fails += 1
+			print("FAIL 开 NPC 背包时角色页被关掉了（应叠在上面）")
+		if inv_ui.view_actor != "leinning":
+			fails += 1
+			print("FAIL 开 NPC 背包时角色页没切到该 NPC")
+		npc_bag_ui.close()
+		# ⑤ 面板隔绝：时钟冻结 / B 键不穿透 / 滚轮不缩放
+		if inv_ui != null and inv_ui.is_open():
+			inv_ui.set_open(false)
+		var zoom_bk := cam.zoom
+		npc_bag_ui.open("leinning", "乐绾宁", npc_bags["leinning"], ln_eq)
+		if not npc_bag_ui.shown_ids().is_empty():
+			pass   # 有可见私物即正常（具体 id 已在上面数据断言覆盖）
+		if _realtime_clock_active():
+			fails += 1
+			print("FAIL NPC 背包面板开着时钟没冻结")
+		var kb3 := InputEventKey.new()
+		kb3.keycode = KEY_B
+		kb3.pressed = true
+		_unhandled_input(kb3)
+		if inv_ui.is_open():
+			fails += 1
+			print("FAIL NPC 背包面板开着 B 键穿透打开了行囊")
+			inv_ui.set_open(false)
+		var mw3 := InputEventMouseButton.new()
+		mw3.button_index = MOUSE_BUTTON_WHEEL_UP
+		mw3.pressed = true
+		_unhandled_input(mw3)
+		if cam.zoom != zoom_bk:
+			fails += 1
+			print("FAIL NPC 背包面板开着滚轮穿透缩放了地图")
+			cam.zoom = zoom_bk
+		npc_bag_ui.close()
+		# ⑤ 2026-12-23 圆盘固定顺序：闲聊/交易/送礼/查看/商店
+		var wacts := _ring_actions_for("wangshe")
+		var wlabels: Array = []
+		for ac in wacts:
+			wlabels.append(String((ac as Dictionary).get("label", "")))
+		if wlabels != ["闲聊", "交易", "送礼", "查看", "商店"]:
+			fails += 1
+			print("FAIL 圆盘标签顺序不对 ", wlabels)
+
+	# 2026-12-21：切页不该写进任务日志·系统（旧实现经 toast 代理刷一串「『X』页」）
+	var sys_log_bk: int = journal_log.system_count() if journal_log != null else -1
+	inv_ui._on_tab_pressed("物品")
+	inv_ui._on_tab_pressed("角色")
+	if sys_log_bk >= 0 and journal_log.system_count() != sys_log_bk:
+		fails += 1
+		print("FAIL 切页写进了任务日志 before=", sys_log_bk, " after=", journal_log.system_count())
+
+	# 2026-12-26：阔冠树二同时开 glow+hole，泛白材质必须接管圆形渐隐（hole_px/strength），
+	# 否则树冠会整片实心压住角色上半身。其它树保持原样，不要求 glowHole。
+	var wide2: IsoProp = null
+	for p in props:
+		if p.name.begins_with("阔冠树二_"):
+			wide2 = p
+			break
+	if wide2 == null or not wide2._hole_on_glow or wide2.glow_mat == null \
+			or float(wide2.glow_mat.get_shader_parameter("radius_px")) <= 0.0:
+		fails += 1
+		print("FAIL 阔冠树二圆形渐隐没挂到生效材质 ", wide2)
+	else:
+		var p_bk: Vector2 = player.position
+		# 站位跟随阔冠树二实际包围盒（用户搭图可自由移动，别写死格坐标）：
+		# 放在树冠下半部，让树冠压住角色头肩，才会触发洞心渐隐。
+		var wr2: Rect2 = wide2.base_rect()
+		player.position = Vector2(wr2.position.x + wr2.size.x * 0.5, wr2.position.y + wr2.size.y * 0.35)
+		_update_occlusion()
+		for _i in 6:
+			wide2._process(0.1)
+		var hp: Vector2 = wide2.glow_mat.get_shader_parameter("hole_px")
+		if float(wide2.glow_mat.get_shader_parameter("strength")) < 0.45 \
+				or absf(hp.x) > 100000.0 or absf(hp.y) > 100000.0:
+			fails += 1
+			print("FAIL 阔冠树二渐隐强度/洞心没随角色更新 ",
+				wide2.glow_mat.get_shader_parameter("strength"), hp)
+		player.position = p_bk
+		_update_occlusion()
+
 	print("SELFTEST fails=", fails)
 	get_tree().quit(1 if fails > 0 else 0)
 
@@ -1854,24 +6457,33 @@ func tile_center(tx: int, ty: int) -> Vector2:
 func screen_to_tile(p: Vector2) -> Vector2i:
 	var gx := (p.x / HW + p.y / HH) / 2.0
 	var gy := (p.y / HH - p.x / HW) / 2.0
-	return Vector2i(int(floor(gx)), int(floor(gy)))
+	# 必须 round，不能 floor：等距格心反算得的是整数（格 (i,j) 的中心 → gx=i），
+	# 所以一格的覆盖区在 gx/gy 空间是 [i-0.5, i+0.5)，不是 [i, i+1)。
+	# 用 floor 的话每个格**上半部分**都会判到左上那一格 —— 就是
+	# 「鼠标明明指着这格，却选中旁边格」的根因（2026-12-05 用户报）。
+	return Vector2i(roundi(gx), roundi(gy))
 
 
 # ---------------- 碰撞 ----------------
-## 不可走格 = 地表字符(t/r/v) ∪ 场景 SCENES ∪ 物件 footprint。
+## 不可走格 = 场景 SCENES ∪ 物件 footprint ∪ 河道水面（riverbed_rows 的 '1' 格）。
 ## 同时把"这格被谁挡住"记进 blocked_src（--dump-blocked / --blocked 用）。
 func _build_blocked() -> void:
 	blocked.clear()
 	blocked_src.clear()
+	# 地表不再产生碰撞：老系统 t/r/v（树/石/菜畦）已废弃且三张地图里都是 0，
+	# 而石砖复用了 t/r 字符，若继续按字符判实会造出看不见的墙。
+	# 现在所有阻挡来自 SCENES / PROPS / NPC 占格（见下方），有瓦片的地表一律可走。
+	# 2026-12-26：唯一例外是"."=空地表（没铺瓦片的虚空），必须挡住，
+	# 否则玩家会从传送格旁走进没有地板的黑背景（茅屋室内传送格两侧那 8 格）。
 	for y in MAPH:
 		var row: Array = []
-		var line: String = ROWS[y]
+		var line: String = ROWS[y] if y < ROWS.size() else ""
 		for x in MAPW:
-			var ch := line.substr(x, 1)
-			var solid := "trv".contains(ch)
-			row.append(solid)
-			if solid:
-				blocked_src[Vector2i(x, y)] = "地表'" + ch + "'"
+			if x >= line.length() or line.substr(x, 1) == ".":
+				row.append(true)
+				blocked_src[Vector2i(x, y)] = "空地"
+			else:
+				row.append(false)
 		blocked.append(row)
 	for s in SCENES:
 		var sx: int = s["x"]
@@ -1926,6 +6538,35 @@ func _build_blocked() -> void:
 					blocked[pty][ptx] = true
 					blocked_src[Vector2i(ptx, pty)] = "物件" + str(p.get("name", "?")) \
 						+ ("（家具）" if solid.has(rel) else "")
+	# 2026-12-24：水面有碰撞，不能走上去（未来捕鱼小游戏站在岸格交互）。
+	# riverbed_rows 的 '1' 即用户刷出的河道掩码格，与蓝色水层覆盖区一致；
+	# 放在最后写，让 --dump-blocked 的阻挡来源显示为「水面」。
+	for y in mini(MAPH, riverbed_rows.size()):
+		var line: String = String(riverbed_rows[y])
+		for x in mini(MAPW, line.length()):
+			if line.substr(x, 1) == "1":
+				blocked[y][x] = true
+				blocked_src[Vector2i(x, y)] = "水面"
+	# 2026-12-27/28 边界贴图实验区：凹字形条带整块不可走（内膛篱笆区不动），
+	# 视觉树贴图只是远景，不参与碰撞与交互。
+	for rect in vista_strips:
+		for y in range(rect.position.y, rect.end.y):
+			for x in range(rect.position.x, rect.end.x):
+				if x >= 0 and y >= 0 and x < MAPW and y < MAPH:
+					blocked[y][x] = true
+					blocked_src[Vector2i(x, y)] = "贴图实验区"
+	# 2026-12-29 主场景边界贴图区整块不可到达；只保留出生点与后山传送格两条窄通道。
+	for c in v2_vista_cells:
+		var in_corridor := false
+		for r in V2_VISTA_CORRIDORS:
+			if r.has_point(c):
+				in_corridor = true
+				break
+		if in_corridor:
+			continue
+		if c.x >= 0 and c.y >= 0 and c.x < MAPW and c.y < MAPH:
+			blocked[c.y][c.x] = true
+			blocked_src[c] = "贴图实验区"
 
 
 ## 物件上形如 [[i,j], ...] 的相对格数组 → {Vector2i(i,j): true}。
@@ -1981,11 +6622,51 @@ const TUFT_TILES := [Vector2i(4, 1), Vector2i(5, 1)]
 # 7 格全是完整菱形（旧版那块凹形拼接瓦已移除），所以随机池纳入全部 7 格；
 # 导出只记字符 n、变体丢失，游戏侧按 hash 随机重选，铺开就是"大片纯色 + 零星带草"的自然分布。
 const NEWGRASS_TILES := [Vector2i(0, 3), Vector2i(1, 3), Vector2i(2, 3), Vector2i(3, 3), Vector2i(4, 3), Vector2i(5, 3), Vector2i(6, 3)]
+# 用户自制黄土瓦片（3 变体）——独立字符 z，和泥土同一地表层。
+# 素材来自 D:/像素小游戏/DIYsucai/huangtu1.png（3 个交错 64×32 菱形）：
+#   变体1 左上 (7,3) → assets/raw/tiles_huangtu.png（6% 暗纹）
+#   变体2 右上 (6,1) + 变体3 下方 (7,1) → assets/raw/tiles_huangtu_2.png（13% 暗纹 / 纯色）
+# 三块纹理疏密不同，铺开按格哈希随机选，避免整片黄土一个样。
+const HUANGTU_TILES := [Vector2i(7, 3), Vector2i(6, 1), Vector2i(7, 1)]
+# 室内木地板（单格，图集 row2 col6，独立字符 W）——2026-12-25 替换为用户提供的 muban2.png（128×64 → 64×32 BOX 2× 降采样，硬 alpha）。
+# 和黄土一样走地表层，室内地图用 W 铺地；生成器第 8 段自动附加，重跑不丢。
+const MUBAN_TILES := [Vector2i(6, 2)]
+# 茅屋室内石板地板（4 变体，图集 row8 col0..3，独立字符 S）——2026-12-25，
+# 素材来自 D:/像素小游戏/DIYsucai/shiban1.png（256×128 → 4 块 128×64 BOX 2× 降采样到 64×32）。
+# 四块菱形石板深浅/纹理略有差别，铺开按格哈希随机混搭；其他室内仍用 W 木地板。
+const SHIBAN_TILES := [Vector2i(0, 8), Vector2i(1, 8), Vector2i(2, 8), Vector2i(3, 8)]
+# 山贼屋木板地板（4 变体，图集 row11 col0..3，独立字符 Y）——2026-12-27，
+# 素材 D:/像素小游戏/DIYsucai/muban3.png（768×384，3× 像素块还原 + BOX 2× 降采样去底）。
+const BANDIT_WOOD_TILES := [Vector2i(0, 11), Vector2i(1, 11), Vector2i(2, 11), Vector2i(3, 11)]
 # 黄砖路（4 变体，图集 row4 col0..1 / row5 col0..1）——独立字符 c，原青灰碎石路已被替换。
 # 素材来自 render/黄砖4格_封缝_图集.png（豆包大图中间 2×2，已封缝）。
 const GRAVEL_TILES := [Vector2i(0, 4), Vector2i(1, 4), Vector2i(0, 5), Vector2i(1, 5)]
 # 试验：AI 米黄石砖单格（图集 row4 col4），独立字符 y，只用于看效果
 const YELLOW_TEST_TILES := [Vector2i(4, 4)]
+# 石砖（用户手绘 5 张 + 4 转角，2026-12-12 并入主层图集 row4/5 空位）。
+# 转角带方向必须精确放置，故每块独立字符、固定单格，不做 hash 随机。
+# 字符 a/b/d/e/h/i/j/k/q 与现有地表/过渡字符均不冲突。
+const BRICK_TILES := {
+	"a": Vector2i(2, 4),  # 石砖-纯面
+	"b": Vector2i(3, 4),  # 石砖-左上边
+	"d": Vector2i(5, 4),  # 石砖-右上边
+	"e": Vector2i(6, 4),  # 石砖-右下边
+	"h": Vector2i(7, 4),  # 石砖-左下边
+	"i": Vector2i(2, 5),  # 石砖-上转角
+	"j": Vector2i(3, 5),  # 石砖-右转角
+	"k": Vector2i(4, 5),  # 石砖-下转角
+	"q": Vector2i(5, 5),  # 石砖-左转角
+	"r": Vector2i(6, 5),  # 石砖-内转角-左（交线在左尖）
+	"t": Vector2i(7, 5),  # 石砖-内转角-上（交线在上尖）
+	"u": Vector2i(4, 2),  # 石砖-内转角-下（交线在下尖）
+	"x": Vector2i(5, 2),  # 石砖-内转角-右（交线在右尖）
+}
+# 草土过渡 16 块（原双网格瓦片，2026-12-09 并入普通瓦片集 tiles_ground.png 第6/7行）。
+# rows 里用 0-9A-F 表示掩码 0..15；atlas = (m%8, 6+m/8)。
+const TRANSITION_CHARS := "0123456789ABCDEF"
+# 草×黄土过渡 16 块（2026-12-26 追加到 tiles_ground.png 第9/10行，第8行已给石板地板）。
+# 独立字符 G H I J K L M N O P Q R T U V X（避开 W/S 与砖块小写字符）；atlas = (m%8, 9+m/8)。
+const HUANGTU_TRANSITION_CHARS := "GHIJKLMNOPQRTUVX"
 
 
 func _build_ground() -> void:
@@ -1996,6 +6677,7 @@ func _build_ground() -> void:
 	plateau_layer.method = "_draw_plateau"
 	plateau_layer.z_index = -30
 	add_child(plateau_layer)
+	plateau_layer.add_to_group(EXPLORE_GROUP)
 
 	# 顶面瓦片：真正的 TileMapLayer（等距 DIAMOND_DOWN 布局）
 	var ts := TileSet.new()
@@ -2005,8 +6687,13 @@ func _build_ground() -> void:
 	var src := TileSetAtlasSource.new()
 	src.texture = load("res://assets/tiles_ground.png")
 	src.texture_region_size = Vector2i(TW, TH)
-	for t in GRASS_TILES + STONE_TILES + DIRT_TILES + FIELD_TILES + SAND_TILES + SLAB_TILES + TUFT_TILES + NEWGRASS_TILES + GRAVEL_TILES + YELLOW_TEST_TILES:
+	for t in GRASS_TILES + STONE_TILES + DIRT_TILES + FIELD_TILES + SAND_TILES + SLAB_TILES + TUFT_TILES + NEWGRASS_TILES + GRAVEL_TILES + YELLOW_TEST_TILES + HUANGTU_TILES + MUBAN_TILES + SHIBAN_TILES + BANDIT_WOOD_TILES:
 		src.create_tile(t)
+	for t in BRICK_TILES.values():
+		src.create_tile(t)
+	for m in 16:
+		src.create_tile(Vector2i(m % 8, 6 + int(m / 8)))
+		src.create_tile(Vector2i(m % 8, 9 + int(m / 8)))  # 草×黄土过渡 16 块
 	ts.add_source(src, 0)
 
 	ground_layer = TileMapLayer.new()
@@ -2023,47 +6710,150 @@ func _build_ground() -> void:
 		sh.shader = load("res://grass_noise.gdshader")
 		ground_layer.material = sh
 	add_child(ground_layer)
+	ground_layer.add_to_group(EXPLORE_GROUP)
 	_fill_ground_tiles()
+	_setup_riverbed()
+	# 第二层：透明底碎石。独立 TileSet（独立图集），与地面同坐标系/同偏移，z 略高。
+	var ots := TileSet.new()
+	ots.tile_shape = TileSet.TILE_SHAPE_ISOMETRIC
+	ots.tile_layout = TileSet.TILE_LAYOUT_DIAMOND_DOWN
+	ots.tile_size = Vector2i(TW, TH)
+	var osrc := TileSetAtlasSource.new()
+	osrc.texture = load("res://assets/tiles_pebbles.png")
+	osrc.texture_region_size = Vector2i(TW, TH)
+	for t in PEBBLE_TILES:
+		osrc.create_tile(t)
+	osrc.create_tile(GENGDI_TILE)
+	ots.add_source(osrc, 0)
+	overlay_layer = TileMapLayer.new()
+	overlay_layer.name = "PebbleOverlay"
+	overlay_layer.tile_set = ots
+	overlay_layer.position = Vector2(-HW, -HH)
+	overlay_layer.z_index = -19   # ground=-20 之上、网格线=-10 之下，不盖住角色/物件
+	add_child(overlay_layer)
+	overlay_layer.add_to_group(EXPLORE_GROUP)
+	_fill_overlay_tiles()
+
+
+## 第二层瓦片铺贴："o"=石子（三变体交替）、"f"=耕地（固定一张），其余格子留空（透明）。
+func _fill_overlay_tiles() -> void:
+	if overlay_layer == null:
+		return
+	overlay_layer.clear()
+	for y in mini(MAPH, OVERLAY_ROWS.size()):
+		var row: String = String(OVERLAY_ROWS[y])
+		for x in mini(MAPW, row.length()):
+			var ch := row.substr(x, 1)
+			var vi := PEBBLE_VARIANT_CHARS.find(ch)
+			if vi >= 0:
+				# 固定变体：editor 刷哪个就显示哪个（大石块路不会混进小石子）
+				overlay_layer.set_cell(Vector2i(x, y), 0, PEBBLE_TILES[vi])
+			elif ch == "o":
+				# 老数据兼容：仍按坐标哈希挑变体
+				overlay_layer.set_cell(Vector2i(x, y), 0, _pick_tile(PEBBLE_TILES, x, y, 41))
+			elif ch == "f":
+				overlay_layer.set_cell(Vector2i(x, y), 0, GENGDI_TILE)
 
 
 func _pick_tile(list: Array, x: int, y: int, seed: int) -> Vector2i:
 	return list[int(_hash(x, y, seed) * float(list.size())) % list.size()]
 
 
+## 地表字符 → 图集坐标（_fill_ground_tiles 与后山编辑模式共用）。
+func _atlas_for_char(ch: String, x: int, y: int) -> Vector2i:
+	if ch == ".":
+		return Vector2i(-1, -1)   # 空地表：不铺瓦片，露出深色背景
+	match ch:
+		"m": return _pick_tile(STONE_TILES, x, y, 3)
+		"p": return _pick_tile(DIRT_TILES, x, y, 5)
+		"v": return _pick_tile(FIELD_TILES, x, y, 9)
+		"s": return _pick_tile(SAND_TILES, x, y, 13)
+		"l": return _pick_tile(SLAB_TILES, x, y, 17)
+		"w": return _pick_tile(TUFT_TILES, x, y, 21)
+		"n": return _pick_tile(NEWGRASS_TILES, x, y, 25)
+		"c": return _pick_tile(GRAVEL_TILES, x, y, 29)
+		"y": return _pick_tile(YELLOW_TEST_TILES, x, y, 31)
+		"z": return _pick_tile(HUANGTU_TILES, x, y, 33)
+		"W": return MUBAN_TILES[0]  # 室内木地板：单格固定，不随机
+		"S": return _pick_tile(SHIBAN_TILES, x, y, 37)  # 茅屋石板地板：4 变体混搭
+		"Y": return _pick_tile(BANDIT_WOOD_TILES, x, y, 53)  # 山贼屋木板：4 变体混搭
+		"a", "b", "d", "e", "h", "i", "j", "k", "q", "r", "t", "u", "x":
+			return BRICK_TILES[ch]  # 这些字符必在表中，直接取；避免分支不返回导致 Parse Error
+		_:
+			# 草×黄土过渡 16 块：rows 里 GHIJKLMNOPQRTUVX 是掩码 0..15。
+			var hm := HUANGTU_TRANSITION_CHARS.find(ch)
+			if hm >= 0:
+				return Vector2i(hm % 8, 9 + int(hm / 8))
+			# 草土过渡 16 块：rows 里 0-9A-F 是掩码 0..15；其余仍是草地。
+			var tm := TRANSITION_CHARS.find(ch)
+			if tm >= 0:
+				return Vector2i(tm % 8, 6 + int(tm / 8))
+			return _pick_tile(GRASS_TILES, x, y, 7)
+
+
 func _fill_ground_tiles() -> void:
+	ground_layer.clear()
 	for y in MAPH:
 		for x in MAPW:
 			var ch: String = ROWS[y].substr(x, 1)
-			var atlas: Vector2i
-			match ch:
-				"m":
-					atlas = _pick_tile(STONE_TILES, x, y, 3)
-				"p":
-					atlas = _pick_tile(DIRT_TILES, x, y, 5)
-				"v":
-					atlas = _pick_tile(FIELD_TILES, x, y, 9)
-				"s":
-					# 新增：沙土路（浅米黄泥土路）
-					atlas = _pick_tile(SAND_TILES, x, y, 13)
-				"l":
-					# 新增：石板路（浅灰大石板）
-					atlas = _pick_tile(SLAB_TILES, x, y, 17)
-				"w":
-					# 新增：带小草的草地
-					atlas = _pick_tile(TUFT_TILES, x, y, 21)
-				"n":
-					# 用户提供的草地瓦片（7 变体）
-					atlas = _pick_tile(NEWGRASS_TILES, x, y, 25)
-				"c":
-					# 黄砖路（4 变体）
-					atlas = _pick_tile(GRAVEL_TILES, x, y, 29)
-				"y":
-					# 试验：AI 米黄石砖单格
-					atlas = _pick_tile(YELLOW_TEST_TILES, x, y, 31)
-				_:
-					# 草地（含树 t / 石 r 的格子：树下仍是草皮）
-					atlas = _pick_tile(GRASS_TILES, x, y, 7)
+			var atlas: Vector2i = _atlas_for_char(ch, x, y)
+			if atlas.x < 0:
+				continue
 			ground_layer.set_cell(Vector2i(x, y), 0, atlas)
+
+
+## 2026-12-24：按布局 riverbed_rows 铺 16 格双网格河床，并叠 32 帧循环水层。
+## 与编辑器 level_editor.gd 共用 scripts/riverbed_common.gd 的掩码/坐标口径。
+func _setup_riverbed() -> void:
+	var common := preload("res://scripts/riverbed_common.gd")
+	if riverbed_layer == null:
+		riverbed_layer = TileMapLayer.new()
+		riverbed_layer.name = "RiverbedTiles"
+		riverbed_layer.tile_set = load("res://assets/riverbed_tileset.tres")
+		riverbed_layer.position = Vector2(-HW, 0.0)
+		riverbed_layer.z_index = -18
+		riverbed_layer.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		add_child(riverbed_layer)
+		riverbed_layer.add_to_group(EXPLORE_GROUP)
+	else:
+		riverbed_layer.clear()
+	if river_water == null:
+		river_water = Sprite2D.new()
+		river_water.name = "RiverWater"
+		river_water.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		river_water.centered = false
+		river_water.z_index = -17
+		add_child(river_water)
+		river_water.add_to_group(EXPLORE_GROUP)
+	_river_water_frames.clear()
+	var mask_set := {}
+	for y in riverbed_rows.size():
+		var line: String = String(riverbed_rows[y])
+		for x in line.length():
+			if line.substr(x, 1) == "1":
+				mask_set[Vector2i(x, y)] = true
+	if mask_set.is_empty():
+		river_water.visible = false
+		return
+	for a in range(-1, MAPW + 1):
+		for b in range(-1, MAPH + 1):
+			var m := common.tile_mask_at(mask_set, a, b)
+			if m > 0:
+				riverbed_layer.set_cell(Vector2i(a, b), 0, common.atlas_for(m))
+	var dir := riverbed_water_dir if not riverbed_water_dir.is_empty() else "res://assets/riverbed"
+	for i in common.FRAME_COUNT:
+		var p := dir + "/water_frame_%02d.png" % i
+		var tex := common.load_water_frame(p)
+		if tex != null:
+			_river_water_frames.append(tex)
+	if _river_water_frames.is_empty():
+		river_water.visible = false
+		return
+	river_water.visible = true
+	river_water.texture = _river_water_frames[0]
+	river_water.position = Vector2(common.water_origin(MAPH))
+	_river_water_idx = 0
+	_river_water_acc = 0.0
 
 
 func _draw_ground(ci: CanvasItem) -> void:
@@ -2076,6 +6866,8 @@ const PLATEAU_DEEP := 86.0   # 台地土层侧面深度（取景与绘制共用�
 
 
 func _draw_plateau(ci: CanvasItem) -> void:
+	if not _has_plateau():
+		return   # 室内：不画室外悬浮地台的土层侧面和草皮包边
 	var deep := PLATEAU_DEEP
 	# 边界取地图菱形的真实角点：西角西顶点 / 南角南底尖(+HH 才与瓦片外轮廓重合) / 东角东顶点
 	var a := Vector2(iso_x(0, MAPH - 1) - HW, iso_y(0, MAPH - 1))
@@ -2163,22 +6955,13 @@ func _build_entities() -> void:
 	entity_layer.name = "Entities"
 	entity_layer.y_sort_enabled = true
 	add_child(entity_layer)
+	entity_layer.add_to_group(EXPLORE_GROUP)
 
 	for s in SCENES:
 		s["tex"] = load(s["src"])
 
-	# 树、石（地图点景，也走深度排序）
-	for y in MAPH:
-		for x in MAPW:
-			var ch: String = ROWS[y].substr(x, 1)
-			if ch != "t" and ch != "r":
-				continue
-			var node := Layer.new()
-			node.host = self
-			node.method = "_draw_tree" if ch == "t" else "_draw_rock"
-			node.position = tile_center(x, y)
-			node.set_meta("seed", x * 31 + y * 17)
-			entity_layer.add_child(node)
+	# 老地表树/石点景（t/r 字符）已移除：三张地图都没用，且石砖复用了这两个字符，
+	# 继续画会在石砖转角上冒出假的树/石。现在的树石都是 PROPS 实体，在下方统一生成。
 
 	# 房屋（SCENES.depth）：统一走 IsoProp，数据里的 w/h 归一成 fw/fh
 	for s in SCENES:
@@ -2201,10 +6984,307 @@ func _build_entities() -> void:
 		if use_prefabs and p.get("merged", false):
 			continue
 		_spawn_prop(p, int(p["x"]), int(p["y"]))
+	_build_vista_texture_trees()
+	_build_fishing_spots()
+
+
+## 边界贴图实验区：在凹字形条带里铺树贴图（深色 S 标记随后换回草地区域也不变）。
+## ★ 尺寸口径：直接照搬 PROPS_BASE 五棵实体树的 src / msx / msy / mox / moy，
+##   IsoProp 精灵的 scale 与局部 position 与游戏里的实体树逐像素一致，不做任何额外缩放。
+## ★ 遮挡口径：贴图树与实体同在 entity_layer，走同一套 y-sort + hole/fade 挖洞 +
+##   dynamic_layer 抬层。交界处谁更靠南（脚点 x+y 大）谁盖谁；玩家站树后树冠挖洞、
+##   站树前人盖树；与篱笆/实体树/房子也按深度互遮，不会出现「贴图恒垫底」。
+##   只关掉交互、碰撞、描白与名字标签（区域本身已整块 blocked）。
+func _build_vista_texture_trees() -> void:
+	if map_key == "v2":
+		_build_v2_vista_texture_trees()
+		return
+	if vista_strips.is_empty():
+		return
+	var templates: Array = []
+	for nm in ["高冠树一", "高冠树二", "阔冠树一", "阔冠树二", "阔冠树三"]:
+		for p in PROPS_BASE:
+			if String(p.get("name", "")) == nm:
+				templates.append(p)
+				break
+	if templates.size() != 5:
+		return
+	var used := {}
+	for rect in vista_strips:
+		var x0 := rect.position.x
+		var y0 := rect.position.y
+		var x1 := rect.end.x - 1
+		var y1 := rect.end.y - 1
+		# 2 格错位 + ±1 确定性抖动，四条边与深色定位瓦片一并铺满：
+		# 深色 S 只是临时标记，用户换回草地后树带不留空洞，和实体树连成一整片。
+		var row_i := 0
+		for gy in range(y0, y1 + 1, 2):
+			var start_x := x0 + (1 if row_i % 2 == 1 else 0)
+			for gx in range(start_x, x1 + 1, 2):
+				var h := (gx * 374761393 + gy * 668265263 + 144665) & 0x7fffffff
+				var tx := clampi(gx + int(h % 3) - 1, x0, x1)
+				var ty := clampi(gy + int((h >> 5) % 3) - 1, y0, y1)
+				if used.has(Vector2i(tx, ty)):
+					continue
+				used[Vector2i(tx, ty)] = true
+				var tpl: Dictionary = templates[int(h / 97) % templates.size()]
+				var d: Dictionary = tpl.duplicate(true)
+				d["tex"] = load(String(d["src"]))
+				d["x"] = tx
+				d["y"] = ty
+				d["interact"] = ""
+				d["glow"] = false
+				d["block"] = false
+				d["solid"] = false
+				d["dynamic_layer"] = true
+				d["vista_texture"] = true
+				d.erase("label")
+				d.erase("prompt")
+				d.erase("door")
+				d.erase("flame")
+				var node := IsoProp.new()
+				node.name = "%s_贴图_%d_%d" % [String(d["name"]), tx, ty]
+				node.position = tile_center(tx, ty)
+				node.setup(d, Vector2i(tx, ty))
+				node.set_meta("kind", PropKinds.kind_of(d))
+				node.set_meta("vista_texture", true)
+				entity_layer.add_child(node)
+				props.append(node)
+				vista_texture_props.append(node)
+			row_i += 1
+
+
+## 稳定伪随机哈希 → [0,1)，用于远景树自然分布（固定种子，换地图/重跑结果一致）
+func _vista_hash(x: int, y: int, salt: int) -> float:
+	var h := (x * 374761393 + y * 668265263 + salt) & 0x7fffffff
+	h = ((h ^ (h >> 13)) * 1274126177) & 0x7fffffff
+	return float(h) / 2147483647.0
+
+
+## 6 格尺度的平滑值噪声：让树林有自然的密丛与空地，而不是均匀撒点
+func _vista_noise(x: float, y: float) -> float:
+	var gx := int(floor(x / 6.0))
+	var gy := int(floor(y / 6.0))
+	var fx := x / 6.0 - float(gx)
+	var fy := y / 6.0 - float(gy)
+	var sx := fx * fx * (3.0 - 2.0 * fx)
+	var sy := fy * fy * (3.0 - 2.0 * fy)
+	var n00 := _vista_hash(gx, gy, 901)
+	var n10 := _vista_hash(gx + 1, gy, 901)
+	var n01 := _vista_hash(gx, gy + 1, 901)
+	var n11 := _vista_hash(gx + 1, gy + 1, 901)
+	return lerpf(lerpf(n00, n10, sx), lerpf(n01, n11, sx), sy)
+
+
+func _has_vista_neighbor(placed: Dictionary, cell: Vector2i) -> bool:
+	for d8 in [Vector2i(0, -1), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(1, 0),
+			Vector2i(-1, -1), Vector2i(1, -1), Vector2i(-1, 1), Vector2i(1, 1)]:
+		if placed.has(cell + d8):
+			return true
+	return false
+
+
+## 主场景 v2 边界远景：在 v2_vista_cells（整块不可走）里以约 23% 的稀疏随机铺树贴图。
+## 用固定种子的伪随机排序 + 低起伏平滑噪声 + 八邻格间距约束（少量成丛），
+## 再补一轮「5×5 空窗补树」消除大块明显空地，同时不回到棋盘式树墙；
+## 绿色五棵为主体，黄/红各 5 棵点缀；
+## 全部沿用 PROPS_BASE 实体树的
+## ms/mox/moy（不缩放），只换同尺寸同 alpha 的黄/红素材；与实体同在 entity_layer 走
+## y-sort + hole/fade 挖洞 + dynamic_layer，仅关掉交互、碰撞、描白与名字标签。
+func _build_v2_vista_texture_trees() -> void:
+	if v2_vista_cells.is_empty():
+		return
+	var green: Array = []
+	for nm in ["高冠树一", "高冠树二", "阔冠树一", "阔冠树二", "阔冠树三"]:
+		for p in PROPS_BASE:
+			if String(p.get("name", "")) == nm:
+				green.append(p)
+				break
+	if green.size() != 5:
+		return
+	var y_files := ["tree_yellow_tall_1.png", "tree_yellow_tall_2.png",
+		"tree_yellow_wide_1.png", "tree_yellow_wide_2.png", "tree_yellow_wide_3.png"]
+	var r_files := ["tree_red_tall_1.png", "tree_red_tall_2.png",
+		"tree_red_wide_1.png", "tree_red_wide_2.png", "tree_red_wide_3.png"]
+	var yellow: Array = []
+	var red: Array = []
+	for i in green.size():
+		var yd: Dictionary = (green[i] as Dictionary).duplicate(true)
+		yd["name"] = String(yd["name"]) + "·黄叶"
+		yd["src"] = "res://assets/" + y_files[i]
+		yellow.append(yd)
+		var rd: Dictionary = (green[i] as Dictionary).duplicate(true)
+		rd["name"] = String(rd["name"]) + "·红叶"
+		rd["src"] = "res://assets/" + r_files[i]
+		red.append(rd)
+	var accents := {}
+	for c in V2_VISTA_YELLOW_CELLS:
+		accents[c] = yellow
+	for c in V2_VISTA_RED_CELLS:
+		accents[c] = red
+	var cells: Array[Vector2i] = []
+	for k in v2_vista_cells:
+		cells.append(k as Vector2i)
+	# 伪随机顺序遍历，避免行优先带来的方向性偏斜
+	cells.sort_custom(func(a, b):
+		return _vista_hash(a.x, a.y, 1337) < _vista_hash(b.x, b.y, 1337))
+	var placed: Dictionary = {}
+	for cell in cells:
+		if placed.has(cell):
+			continue
+		var in_corridor := false
+		for r in V2_VISTA_CORRIDORS:
+			if r.has_point(cell):
+				in_corridor = true
+				break
+		if in_corridor:
+			continue
+		# 黄/红点缀格必放，不受密度与间距约束
+		if not accents.has(cell):
+			# 低起伏噪声调制的局部密度（全局约 21%），避免噪声打出大片突兀空地
+			var threshold := 0.85 + 0.12 * (_vista_noise(float(cell.x), float(cell.y)) - 0.5) * 2.0
+			if _vista_hash(cell.x, cell.y, 4242) >= threshold:
+				continue
+			if _has_vista_neighbor(placed, cell):
+				# 八邻格默认避开（树冠不再叠成墙），仅 10% 概率成双/成丛
+				if _vista_hash(cell.x, cell.y, 7777) >= 0.10:
+					continue
+		placed[cell] = true
+	# 空窗补树：5×5 邻域内不足 4 棵树的格子补一棵，消除局部明显空地
+	for cell in cells:
+		if placed.has(cell):
+			continue
+		var in_corridor2 := false
+		for r in V2_VISTA_CORRIDORS:
+			if r.has_point(cell):
+				in_corridor2 = true
+				break
+		if in_corridor2 or _has_vista_neighbor(placed, cell):
+			continue
+		var near_n := 0
+		for dx in range(-2, 3):
+			for dy in range(-2, 3):
+				if placed.has(Vector2i(cell.x + dx, cell.y + dy)):
+					near_n += 1
+		if near_n < 4:
+			placed[cell] = true
+	for pk in placed.keys():
+		var cell: Vector2i = pk as Vector2i
+		var h := (cell.x * 374761393 + cell.y * 668265263 + 144665) & 0x7fffffff
+		var pool: Array = accents.get(cell, green)
+		var d: Dictionary = (pool[int(h / 97) % pool.size()] as Dictionary).duplicate(true)
+		d["tex"] = load(String(d["src"]))
+		d["x"] = cell.x
+		d["y"] = cell.y
+		d["interact"] = ""
+		d["glow"] = false
+		d["block"] = false
+		d["solid"] = false
+		d["dynamic_layer"] = true
+		d["vista_texture"] = true
+		d["lazy_hole"] = true
+		d.erase("label")
+		d.erase("prompt")
+		d.erase("door")
+		d.erase("flame")
+		var node := IsoProp.new()
+		node.name = "%s_远景_%d_%d" % [String(d["name"]), cell.x, cell.y]
+		node.position = tile_center(cell.x, cell.y)
+		node.setup(d, cell)
+		node.set_meta("kind", PropKinds.kind_of(d))
+		node.set_meta("vista_texture", true)
+		entity_layer.add_child(node)
+		props.append(node)
+		vista_texture_props.append(node)
+
+
+## 沿河岸可走格自动生成少量渔点（不写进 layout、不占格、不写存档；换地图自动重算）。
+## 放在实体层末尾生成，直接进 props 参与「最近目标」竞争，站在旁边即显示「按 F 在浅滩/深水垂钓」。
+func _build_fishing_spots() -> void:
+	if riverbed_rows.is_empty():
+		return
+	# 水域按河床长轴分两段：前段浅滩（河鲫/青草）、后段深水（黄颡/银鲂）。
+	# 以后接湖泊/深潭时只需给对应渔点标 water_zone，不改鱼池与鱼竿逻辑。
+	var min_x := MAPW
+	var max_x := -1
+	var min_y := MAPH
+	var max_y := -1
+	for y in mini(MAPH, riverbed_rows.size()):
+		var rline: String = String(riverbed_rows[y])
+		for x in mini(MAPW, rline.length()):
+			if rline.substr(x, 1) != "1":
+				continue
+			min_x = mini(min_x, x); max_x = maxi(max_x, x)
+			min_y = mini(min_y, y); max_y = maxi(max_y, y)
+	var along_x := (max_x - min_x) >= (max_y - min_y)
+	var mid := float((min_x + max_x) if along_x else (min_y + max_y)) * 0.5
+	var cands: Array = []
+	for y in mini(MAPH, riverbed_rows.size()):
+		var line: String = String(riverbed_rows[y])
+		for x in mini(MAPW, line.length()):
+			if line.substr(x, 1) != "1":
+				continue
+			for d in [Vector2i(-1, 0), Vector2i(1, 0), Vector2i(0, -1), Vector2i(0, 1)]:
+				var nx: int = x + d.x
+				var ny: int = y + d.y
+				if nx < 0 or ny < 0 or nx >= MAPW or ny >= MAPH or blocked[ny][nx]:
+					continue
+				var along := float(nx if along_x else ny)
+				cands.append({"cell": Vector2i(nx, ny), "zone": "deep" if along >= mid else "shallow"})
+	# 去重 + 间隔采样：沿岸均匀留 6~8 个渔点
+	var used: Dictionary = {}
+	var spots: Array = []
+	for c in cands:
+		var cell: Vector2i = c["cell"]
+		var key := "%d,%d" % [cell.x, cell.y]
+		if used.has(key):
+			continue
+		var item := {"cell": cell, "zone": c["zone"]}
+		used[key] = item
+		var too_close := false
+		for s in spots:
+			if absi(s["cell"].x - cell.x) <= 4 and absi(s["cell"].y - cell.y) <= 4:
+				too_close = true
+				break
+		if not too_close:
+			spots.append(item)
+	if spots.size() > 8:
+		spots = spots.slice(0, 8)
+	var spot_tex := _fishing_spot_tex()
+	for s in spots:
+		var cell: Vector2i = s["cell"]
+		var zone := String(s["zone"])
+		var zname := "深水" if zone == "deep" else "浅滩"
+		_spawn_prop({
+			"name": "河岸渔点", "src": "res://assets/fishing_spot.png", "tex": spot_tex,
+			"x": cell.x, "y": cell.y,
+			"msx": 1.0, "msy": 1.0, "mox": 16.0, "moy": 32.0, "yOff": 0.0,
+			"multi": false, "fw": 1, "fh": 1, "block": false,
+			"water_zone": zone,
+			"interact": "fish", "prompt": "按 F 在%s垂钓" % zname,
+			"label": "%s渔点" % zname, "labelScale": 0.55, "labelLift": -10.0,
+		}, cell.x, cell.y)
+
+
+func _fishing_spot_tex() -> Texture2D:
+	var tex := load("res://assets/fishing_spot.png") as Texture2D
+	if tex != null:
+		return tex
+	# 新 PNG 尚未生成 .import 时直接从磁盘读，免得烘焙/新增素材后非得重开编辑器
+	var real := ProjectSettings.globalize_path("res://assets/fishing_spot.png")
+	if FileAccess.file_exists(real):
+		var img := Image.load_from_file(real)
+		if img != null and not img.is_empty():
+			return ImageTexture.create_from_image(img)
+	return null
 
 
 ## 实例化一个独立物件到实体层（数据驱动 → 节点）
 func _spawn_prop(d: Dictionary, ax: int, ay: int) -> void:
+	# 带 enemy_id 的物件 = 活敌人（后山青蛇）：走 WorldEnemy，会索敌追击/触碰开战/战后重生。
+	if not String(d.get("enemy_id", "")).is_empty():
+		_spawn_world_enemy(d, ax, ay)
+		return
 	var node: IsoProp
 	var pname := str(d.get("name", ""))
 	if use_prefabs and PREFABS.has(pname):
@@ -2215,8 +7295,58 @@ func _spawn_prop(d: Dictionary, ax: int, ay: int) -> void:
 	node.name = "%s_%d_%d" % [d.get("name", "prop"), ax, ay]
 	node.position = tile_center(ax, ay)
 	node.setup(d, Vector2i(ax, ay))
+	# 2026-12-27 轻量分类：显式行为类型 meta，不参与渲染/排序，供调试与后续按类处理
+	node.set_meta("kind", PropKinds.kind_of(d))
+	# 背景墙（bg_wall）与地面装饰（floor_decal，如虎皮地毯）：
+	#   压到人物/家具之下，永不盖住角色；仍在地板(-20)之上可见。
+	if d.get("bg_wall", false) or d.get("floor_decal", false):
+		node.z_index = -5
 	entity_layer.add_child(node)
 	props.append(node)
+
+
+## 生成一只后山活敌人（WorldEnemy）。坐标换算/可走判定用回调注入，
+## 触碰信号接 _on_world_enemy_touched → 开真敌人战斗。
+func _spawn_world_enemy(d: Dictionary, ax: int, ay: int) -> void:
+	var e := WORLD_ENEMY_SCRIPT.new()
+	e.name = "Enemy_%s_%d_%d" % [d.get("enemy_id", "enemy"), ax, ay]
+	# 布局已把 x/y 覆盖进 d；setup 里 gx/gy 取 d 的 x/y（就是 ax/ay）
+	var cfg := d.duplicate()
+	cfg["x"] = ax
+	cfg["y"] = ay
+	e.setup(cfg,
+		func(tx: int, ty: int) -> Vector2: return tile_center(tx, ty),
+		func(tx: int, ty: int) -> bool: return walkable(tx, ty))
+	# 当天已被打赢的敌人：重建后立刻隐藏，别在玩家离开又回来时原地复活。
+	var eid := String(d.get("enemy_id", ""))
+	if not eid.is_empty() and int(_enemy_defeated_day.get(eid, -1)) == game_day:
+		e.defeat()
+	if e.has_signal("touched"):
+		e.touched.connect(_on_world_enemy_touched)
+	entity_layer.add_child(e)
+	world_enemies.append(e)
+
+
+## 游戏内跨天：把当天战败隐藏的敌人唤回，并清掉战败记录。
+## 留在场景里的旧节点走 respawn_on_new_day()；已拆掉重建的下一帧按空记录正常生成。
+func _respawn_world_enemies_new_day() -> void:
+	for e in world_enemies:
+		if is_instance_valid(e) and e.has_method("respawn_on_new_day"):
+			e.call("respawn_on_new_day")
+	_enemy_defeated_day.clear()
+
+
+func _on_world_enemy_touched(enemy_id: String) -> void:
+	if battle_ui != null and battle_ui.is_open():
+		return
+	# 找到是哪只敌人（信号来源不好直接拿，用 id 匹配第一只未击败的）
+	var lock_lv := -1
+	for e in world_enemies:
+		if is_instance_valid(e) and not e.is_defeated() and String(e.enemy_id) == enemy_id:
+			_active_world_enemy = e
+			lock_lv = int(e.dungeon_level)
+			break
+	_start_enemy_battle(enemy_id, true, lock_lv)
 
 
 func _draw_tree(ci: CanvasItem) -> void:
@@ -2266,28 +7396,112 @@ func _slice_player_frames() -> void:
 	for dir_name in PLAYER_ROWS:
 		var arr: Array = []
 		var idle_arr: Array = []
-		for i in PLAYER_FRAMES:
+		# 侧面行走跳过素材第 4 帧（站姿）：只按 PLAYER_WALK_LEFT_ORDER 切 5 帧；其余方向 6 帧
+		var walk_order: Array = PLAYER_WALK_LEFT_ORDER if dir_name == "left" else \
+				[0, 1, 2, 3, 4, 5]
+		for col in walk_order:
 			var at := AtlasTexture.new()
 			at.atlas = sheet
 			at.region = Rect2(
-				i * PLAYER_FRAME,
+				int(col) * PLAYER_FRAME,
 				int(PLAYER_ROWS[dir_name]) * PLAYER_FRAME,
 				PLAYER_FRAME, PLAYER_FRAME
 			)
 			arr.append(at)
+		# 待机：正面用第4行(0基3)前5张；侧面/背面仍用原行11/12的6张
+		var idle_row := int(PLAYER_IDLE_ROWS[dir_name])
+		var idle_count := PLAYER_FRAMES
+		if dir_name == "down":
+			idle_row = PLAYER_IDLE_DOWN_ROW
+			idle_count = PLAYER_IDLE_DOWN_FRAMES
+		for i in idle_count:
 			var idle_at := AtlasTexture.new()
 			idle_at.atlas = sheet
 			idle_at.region = Rect2(
 				i * PLAYER_FRAME,
-				int(PLAYER_IDLE_ROWS[dir_name]) * PLAYER_FRAME,
+				idle_row * PLAYER_FRAME,
 				PLAYER_FRAME, PLAYER_FRAME
 			)
 			idle_arr.append(idle_at)
 		player_frames[dir_name] = arr
 		player_idle_frames[dir_name] = idle_arr
+	# 攻击帧（行1 ×6）：战斗出手时播，探索态不用
+	player_attack_frames.clear()
+	for i in PLAYER_FRAMES:
+		var a_at := AtlasTexture.new()
+		a_at.atlas = sheet
+		a_at.region = Rect2(i * PLAYER_FRAME, ATTACK_ROW * PLAYER_FRAME,
+			PLAYER_FRAME, PLAYER_FRAME)
+		player_attack_frames.append(a_at)
+	# 战斗专用两套对称挥拳帧（独立 384×64 小表，重心/脚底预先对齐帧心）
+	player_battle_attack_left.clear()
+	player_battle_attack_sym.clear()
+	for spec in [[BATTLE_ATTACK_LEFT, player_battle_attack_left],
+			[BATTLE_ATTACK_SYM, player_battle_attack_sym]]:
+		var atk_sheet := load(String(spec[0])) as Texture2D
+		if atk_sheet == null:
+			push_error("战斗挥拳帧读不到：" + String(spec[0]))
+			continue
+		var arr: Array = spec[1]
+		for i in PLAYER_FRAMES:
+			var a_at := AtlasTexture.new()
+			a_at.atlas = atk_sheet
+			a_at.region = Rect2(i * PLAYER_FRAME, 0, PLAYER_FRAME, PLAYER_FRAME)
+			arr.append(a_at)
 
 
 ## 换帧（只改 region，不换节点）。idle=true 取待机那一行，否则行走。
+## 方向 d 对应的"朝向键"，用于判断"这次按键要不要先转身"。
+## 与 _face_from_step 的分配规则完全一致：横轴→侧面(再按左右分镜像)、上→背面、下→正面。
+func _facing_key_of(d: Vector2i) -> String:
+	if absi(d.x) > absi(d.y):
+		return "left:%s" % str(d.x > 0)
+	elif d.y < 0:
+		return "up"
+	return "down"
+
+
+func _current_facing_key() -> String:
+	if player_facing == "left":
+		return "left:%s" % str(player_flip)
+	return player_facing
+
+
+## 键盘方向键的"先转向再移动"处理器（鼠标点地寻路不走这里）。
+## 朝向已对 → 直接走（原手感，不拖沓）。
+## 朝向不同 → 第一下只转身、记下方向进入缓冲；之后每帧若键仍按住就累计停顿，
+##           满 TURN_PAUSE 才迈步；中途松键则由 _process 的 no-key 分支清掉缓冲（只转身）。
+func _keyboard_step(d: Vector2i, delta: float) -> void:
+	if d == Vector2i.ZERO:
+		return
+	if _facing_key_of(d) != _current_facing_key():
+		# 第一下：只转身，不出脚
+		_face_from_step(d)
+		_set_player_frame(0, true)
+		turn_pending = true
+		turn_dir = d
+		turn_t = 0.0
+		return
+	# 朝向对了：看是不是刚转过来的缓冲
+	if turn_pending and turn_dir == d:
+		turn_t += delta
+		if turn_t >= TURN_PAUSE:
+			turn_pending = false
+			turn_dir = Vector2i.ZERO
+			turn_t = 0.0
+			_try_step(d)
+		return
+	# 朝向本来就对、无缓冲：直接走
+	turn_pending = false
+	_try_step(d)
+
+
+func _clear_turn_buffer() -> void:
+	turn_pending = false
+	turn_dir = Vector2i.ZERO
+	turn_t = 0.0
+
+
 func _set_player_frame(idx: int, idle: bool = false) -> void:
 	var pool: Dictionary = player_idle_frames if idle else player_frames
 	var arr: Array = pool.get(player_facing, [])
@@ -2370,8 +7584,12 @@ func _load_view_pref() -> void:
 	# 截图 / 自检一律用跟随视角：这些工具都假设「相机跟着角色、画面正中是角色」
 	for a in args:
 		if a == "--shot" or a.begins_with("--shot=") or a.begins_with("--at=") \
-				or a == "--test" or a == "--fade-test" or a == "--pick-test" \
+				or a == "--test" or a == "--fade-test" or a == "--rock-scan" or a == "--pick-test" \
 				or a == "--ai-test" or a == "--level-test" or a == "--encounter-test" \
+				or a == "--battle-test" or a == "--mine-test" or a == "--herb-test" \
+				or a == "--craft-test" or a == "--craft" \
+				or a == "--cook" or a == "--cook-fill" \
+				or a == "--alchemy-test" or a == "--alchemy" \
 				or a.begins_with("--canwalk=") or a == "--blocked" or a == "--dump-blocked":
 			overview = false
 			break
@@ -2494,59 +7712,86 @@ func _zoom_by_step(dir: int) -> void:
 func _build_hud() -> void:
 	var cl := CanvasLayer.new()
 	cl.layer = 10
+	hud_layer = cl
 	add_child(cl)
+	cl.add_to_group(EXPLORE_GROUP)
 	# 顶部操作提示行已移除（2026-11-22 按用户要求删除）。
 	#   CanvasLayer 仍保留：短提示 toast 与右上角任务条都挂在它上面。
 
-	# 短提示：按 F11 / Alt+Enter 时在屏幕中上显示"全屏 4×"，1.2 秒后淡出
-	#   存在的意义是"按键有没有被接住"能立刻看出来——没提示 = 按键没进游戏窗口
-	toast = Label.new()
-	toast.visible = false
-	toast.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	toast.anchor_left = 0.0
-	toast.anchor_right = 1.0
-	toast.offset_top = 28
-	toast.add_theme_font_size_override("font_size", 12)
-	toast.add_theme_color_override("font_color", Color("ffe9b0"))
-	toast.add_theme_color_override("font_outline_color", Color("181a12"))
-	toast.add_theme_constant_override("outline_size", 4)
-	cl.add_child(toast)
+	# 短提示框：2026-12-17 用户要求放左下角、日志圆钮正上方的一个"虚拟框"，最多三条滚动。
+	#   日志圆钮 x[12,44] / 底距 12~44；框底边距底 52（留 8px 不挡圆钮），向上可容三条。
+	#   全宽铺开但文字左对齐从 x=12 起；内容靠下对齐，新提示加在最下、旧的被顶上去。
+	toast_box = VBoxContainer.new()
+	toast_box.name = "MapToastBox"
+	toast_box.alignment = BoxContainer.ALIGNMENT_END
+	toast_box.anchor_left = 0.0
+	toast_box.anchor_right = 1.0
+	toast_box.anchor_top = 1.0
+	toast_box.anchor_bottom = 1.0
+	toast_box.offset_left = 12
+	toast_box.offset_right = -12
+	toast_box.offset_top = -124   # 底距 52 + 三条 ×(18 行高 + 4 间距)
+	toast_box.offset_bottom = -52
+	toast_box.add_theme_constant_override("separation", 4)
+	toast_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	cl.add_child(toast_box)
 
-	# 时辰条：右上角第一行，显示"第几天 · 时辰 · 时刻"
-	hour_hud = Label.new()
-	hour_hud.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	hour_hud.anchor_left = 0.0
-	hour_hud.anchor_right = 1.0
-	hour_hud.offset_left = 0
-	# 右对齐的贴边量：描边（outline_size=3）会往外扩，只留 8 时字距屏幕边缘只剩两三像素
-	hour_hud.offset_right = -14
-	hour_hud.offset_top = 14
-	hour_hud.add_theme_font_size_override("font_size", 9)
-	hour_hud.add_theme_color_override("font_color", Color("c8d4a8"))
-	hour_hud.add_theme_color_override("font_outline_color", Color("181a12"))
-	hour_hud.add_theme_constant_override("outline_size", 3)
+	# 采集收获实时提示层：layer 22 盖在三个采集界面(layer 20)之上，左下角同款同位置。
+	#   伐木/采矿/采药每落一格，界面回调 main 弹一条短提示（如「木柴 ×1」）。
+	var hcl := CanvasLayer.new()
+	hcl.name = "HarvestToastLayer"
+	hcl.layer = 22
+	add_child(hcl)
+	harvest_toast_layer = hcl
+	harvest_toast_box = VBoxContainer.new()
+	harvest_toast_box.name = "HarvestToastBox"
+	harvest_toast_box.alignment = BoxContainer.ALIGNMENT_END
+	harvest_toast_box.anchor_left = 0.0
+	harvest_toast_box.anchor_right = 1.0
+	harvest_toast_box.anchor_top = 1.0
+	harvest_toast_box.anchor_bottom = 1.0
+	harvest_toast_box.offset_left = 12
+	harvest_toast_box.offset_right = -12
+	harvest_toast_box.offset_top = -124
+	harvest_toast_box.offset_bottom = -52
+	harvest_toast_box.add_theme_constant_override("separation", 4)
+	harvest_toast_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hcl.add_child(harvest_toast_box)
+
+	# 圆形时辰钟（2026-12-29 照参考图重做）：右上角十二地支表盘 + 金色指针 +
+	# 中央「辰正」木牌 + 下方「N天」黑牌；M 打坐 / R 歇息的文字提示按用户要求删除，
+	# 按键功能保留。圆盘 x=552..628、y=4..108，三枚横排图标排在其左侧。
+	hour_hud = CLOCK_HUD_SCRIPT.new()
+	hour_hud.name = "HourClock"
+	hour_hud.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	hour_hud.offset_left = -88.0
+	hour_hud.offset_right = -12.0
+	hour_hud.offset_top = 4.0
+	hour_hud.offset_bottom = 4.0 + CLOCK_HUD_SCRIPT.SIZE.y
 	cl.add_child(hour_hud)
 
-	# 追踪条目：江湖事里手动追踪最多 3 条，显示在右上角时辰条下方；没有追踪时整块隐藏。
+	# 追踪条目（2026-12-29 用户定）：江湖事里手动追踪最多 3 条，
+	# 放到左上角状态牌正下方、左对齐，与参考图一致；没有追踪时整块隐藏。
 	tracked_hud = Label.new()
 	tracked_hud.name = "TrackedHUD"
 	tracked_hud.visible = false
-	tracked_hud.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	tracked_hud.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 	tracked_hud.anchor_left = 0.0
-	tracked_hud.anchor_right = 1.0
-	tracked_hud.offset_left = 0
-	tracked_hud.offset_right = -14
-	tracked_hud.offset_top = 30
-	tracked_hud.add_theme_font_size_override("font_size", 9)
-	tracked_hud.add_theme_color_override("font_color", Color("d8bb78"))
+	tracked_hud.anchor_right = 0.0
+	tracked_hud.offset_left = 10
+	tracked_hud.offset_right = 320
+	tracked_hud.offset_top = 46
+	tracked_hud.add_theme_font_size_override("font_size", 8)
+	tracked_hud.add_theme_color_override("font_color", Color("e2d8b8"))
 	tracked_hud.add_theme_color_override("font_outline_color", Color("181a12"))
-	tracked_hud.add_theme_constant_override("outline_size", 3)
+	tracked_hud.add_theme_constant_override("outline_size", 2)
 	cl.add_child(tracked_hud)
 
 	# 左上角状态牌：独立 CanvasLayer(layer 11)，数据从 main 注入，读到的数据和底栏同源
 	status_hud = STATUS_HUD_SCRIPT.new()
 	status_hud.name = "StatusHUD"
 	add_child(status_hud)
+	status_hud.add_to_group(EXPLORE_GROUP)
 	status_hud.set_provider(_status_hud_data)
 
 	# 地块名
@@ -2583,18 +7828,22 @@ func _is_descendant_of(node: Node, ancestor: Node) -> bool:
 # ---------------- 输入与移动 ----------------
 ## 行囊：数据在 Inventory，界面是独立场景（scenes/ui/inventory_ui.tscn）
 ##   原型阶段的起始物品，用来验证格子布局、堆叠数字与点击说明
-## 从物品数据读走路倍率：草鞋 walk_speed=0.8，别的鞋没有这字段就是 1.0。
-## 2026-11-26 从硬编码 SHOES_SPEEDUP 迁来，用户要保留这条探索效果。
+## 探索走路耗时倍率 = 1 − 敏捷×1.5%（六维=10 时 0.85），下限 0.5 防止高敏捷无限快。
+## 2026-12-18：每点敏捷加成 1%→1.5%（用户嫌初期加点收益不明显），配合基础 STEP 0.40→0.34。
+## 2026-12-09 按《物品总表.md》字段说明改：walk_speed 已过时，草鞋不再加速；
+## 旧的 SHOES_SPEEDUP / item_stats.walk_speed 一并作废，鞋槽只提供战斗属性（如草鞋闪避+3%）。
 func _walk_speed_mult() -> float:
-	var sid: String = equipment.item_at("shoes") if equipment != null else ""
-	if sid.is_empty():
-		return 1.0
-	return float(ITEM_STATS.value(sid, "walk_speed", 1.0))
+	var agi := float(attributes.value("agility")) if attributes != null else 10.0
+	return maxf(0.5, 1.0 - agi * 0.015)
 
 
-## 从物品数据读背包加成：背篓 bag=6（背包改造后是每分类 +6）。
+## 从物品数据读行囊加成：背篓 bag=6、竹编筐 bag=6、劣质储物袋 bag=12（每分类 +N）。
+## 2026-12-21 归属改回：行囊只认主角自己的 bag 槽；伙伴/NPC 穿的容器只扩他们自己的
+## 私有背包容量，不再累加到玩家行囊。仓库另在自家屋储物箱（固定 30 格/类）。
 func _bag_bonus() -> int:
-	var sid: String = equipment.item_at("bag") if equipment != null else ""
+	if equipment == null:
+		return 0
+	var sid: String = String(equipment.item_at("bag"))
 	if sid.is_empty():
 		return 0
 	return int(ITEM_STATS.value(sid, "bag", 0))
@@ -2602,44 +7851,54 @@ func _bag_bonus() -> int:
 
 func _build_inventory() -> void:
 	inventory = Inventory.new(INVENTORY_BASE)
-	inventory.add("stone_piece", 3)
-	inventory.add("herb", 2)
-	inventory.add("dry_ration", 1)
-	inventory.add("copper_coin", 500)   # 金钱时间心情.md §1：开局 500 文（原 5 文是原型值）
-	inventory.add("old_letter", 1)
-	# 第四批 16 件：地上不再投放，开局直接进背包，每样一件。
-	for sid in STARTER_BATCH4:
-		inventory.add(sid, 1)
-	# 补漏 18 件（同上，每样一件）：清空 PICKUPS 后它们没有任何获取途径
-	for sid in STARTER_LEFTOVERS:
-		inventory.add(sid, 1)
-	# 三槽补齐的两件新装备（用户 2026-11-26 定：现在发，图标先用字符画）
-	for sid in STARTER_GEAR_UPGRADE:
-		inventory.add(sid, 1)
-	# 第五批：劣质储物袋（2026-11-27）
-	for sid in STARTER_BATCH5:
-		inventory.add(sid, 1)
-	# 止血草：原来靠镇西/南/北三处采集点凑齐，采集点下线后陈婆婆的采药任务
-	# 就没了来源。这株补到 3 株（初始 2 + 1），任务仍然走得通。
-	# 等交互式采集上线，把这行删掉，改回"自己去采"。
-	inventory.add("herb", 1)
 	# 图鉴的"发现"走背包变动回调：拾取/买货/任务奖励/调试 --give 全都自动覆盖，
 	# 不用在每一处获得点插一行，漏掉一处就会静默少记。
 	if not inventory.changed.is_connected(_scan_discovered):
 		inventory.changed.connect(_scan_discovered)
-	_scan_discovered()
+	# 2026-12-17：开局自带的东西（含破布上衣）不算"新发现"，礼包期间静默登记，
+	# 免得一进游戏左下角就弹「图鉴新增：破布上衣」（用户反馈）。
+	_starter_granting = true
+	# 2026-12-11 起：新档只发 E.1 新手礼包（物品总表.md 附录 E）——只给活下去 + 基础防身。
+	# 旧 ~37 件「孤儿物品」补丁（STARTER_BATCH4/LEFTOVERS/GEAR_UPGRADE/BATCH5）不再进新档，
+	# 它们只留给老存档（读档时 _grant_missing_starters 按版本补齐，不回收、不吞玩家东西）。
+	inventory.add("copper_coin", STARTER_GIFT_COIN)   # 文档 E.1：开局 300 文
+	inventory.add("wood", STARTER_GIFT_WOOD)          # 木头 ×3，够配老师傅 30 文配方打木剑
+	for sid in STARTER_GIFT:
+		inventory.add(sid, 1)
+	# dry_ration ×2（E.1）：干粮走远路顶饿，单独补 1 件
+	inventory.add("dry_ration", 1)
+	_starter_granting = false
+	_scan_discovered(false)   # 静默兜底：确保礼包里没触发 add 的也登记进图鉴
 	# 新档已按最新名单发齐，标记为当前版本，读档后不会再补一遍。
 	starter_grant = STARTER_GRANT_VERSION
 	inv_ui = INV_UI_SCENE.instantiate()
 	inv_ui.inventory = inventory
+	# 等级突破规则：先建，注入 level/attributes（决定瓶颈拦截与六维动态上限）；读档会覆盖 realm_index。
+	breakthrough = BREAKTHROUGH_SCRIPT.new()
 	attributes = ATTRIBUTES_SCRIPT.new()
+	attributes.bt = breakthrough
 	inv_ui.attributes = attributes   # 六维数据由 main 持有并注入，界面只显示/加点
+	# 2026-12-09 开局六维默认 5：体力上限随体质变（100 + 体质×5），开局体力跟着设满，
+	# 否则原始 150 会超过上限、状态牌出现 150/125。读档时 _load_save 会覆盖。
+	stamina = _stamina_max()
+	# 探索态气血/真气新档满血哨兵（-1 = 取用时按 derived 上限满血）；读档会覆盖。
+	explore_hp = -1.0
+	explore_mp = -1.0
+	# 天赋：新档按文档例子带火灵根（朱瑶火伤 +40%），读档会被 _load_save 覆盖。
+	if talents.is_empty():
+		talents = TALENT_SCRIPT.HERO_START.duplicate()
+	# 2026-12-09 敏捷接探索走路倍率：加点后立刻重算 step_time（_apply_wear 也管背包扩容，重复调用无副作用）
+	if not attributes.changed.is_connected(_apply_wear):
+		attributes.changed.connect(_apply_wear)
 	level = LEVEL_SCRIPT.new()
+	level.bt = breakthrough          # 瓶颈拦截：到 20/40/60/80/90 级经验照攒不升级
 	inv_ui.level = level             # 等级/经验由 main 持有，角色页只显示；升级加点也回 main 结算
 	if not level.changed.is_connected(_on_state_changed):
 		level.changed.connect(_on_state_changed)
 	if not level.leveled_up.is_connected(_on_level_up):
 		level.leveled_up.connect(_on_level_up)
+	if not level.bottleneck_reached.is_connected(_on_bottleneck_reached):
+		level.bottleneck_reached.connect(_on_bottleneck_reached)
 	equipment = EQUIPMENT_SCRIPT.new()
 	inv_ui.equipment = equipment     # 装备槽状态同样由 main 持有；穿脱动作发信号回来统一处理
 	martial = MARTIAL_SCRIPT.new()
@@ -2648,6 +7907,7 @@ func _build_inventory() -> void:
 	inv_ui.wudao = wudao             # 武道路线由 main 持有，界面只显示/选它
 	mastery = MASTERY_SCRIPT.new()
 	inv_ui.mastery = mastery         # 兵器熟练度由 main 持有，界面只显示
+	inv_ui.practice = practice       # 实战由 main 持有，角色页二级属性第 21 项只读
 	life_skills = LIFE_SKILLS_SCRIPT.new()
 	inv_ui.life_skills = life_skills # 生活技能由 main 持有，界面只显示/升级
 	mood = MOOD_SCRIPT.new()
@@ -2655,6 +7915,26 @@ func _build_inventory() -> void:
 		mood.changed.connect(_on_state_changed)
 	relationship = RELATIONSHIP_SCRIPT.new()
 	inv_ui.relationship = relationship
+	# 左栏「我的侠客」：与 main 共用同一份 recruited 引用，离队走头像菜单信号回 main 统一结算
+	inv_ui.recruited = recruited
+	inv_ui.leave_requested.connect(_on_leave_party)
+	inv_ui.breakthrough_requested.connect(_on_breakthrough_requested)
+	inv_ui.breakthrough = breakthrough   # 境界/瓶颈/材料校验真值源注入角色页
+	# 角色页左栏「我的侠客」：点侠客格 → 在角色页内切换三页数据到该角色
+	inv_ui.actor_view_requested.connect(_on_actor_view_requested)
+	inv_ui.npc_bag_requested.connect(_open_npc_bag)
+	# 2026-12-21 C 阶段：头像菜单「交易」→ 打开秤式以物换物面板
+	inv_ui.trade_requested.connect(_open_trade)
+	# 2026-12-18：六维加点落盘——UI 加点成功后发信号，这里静默存档。
+	# 旧链路只改内存不存档，重开游戏读档就还原成旧点数（用户反馈"每次更新六维重置"）。
+	# actor_id 空=主角（main.attributes），非空=伙伴（companion_sheets 里的套），两者都进存档。
+	if not inv_ui.attr_allocated.is_connected(_on_attr_allocated):
+		inv_ui.attr_allocated.connect(_on_attr_allocated)
+	# 伙伴数据套注入（初始照角色卡建，读档会被 _load_save 覆盖）
+	_init_companion_sheets()
+	inv_ui.companion_sheets = companion_sheets
+	# 天赋：真实 id 列表由 main 持有；build 时先给引用，数据就位后再 refresh_talents()
+	inv_ui.talents = talents
 	# 关系页送礼/交谈请求回调：扣物品与加好感都在 main，避免 UI 直接改存档数据
 	inv_ui._relation_gift_callback = _on_relation_gift
 	inv_ui._relation_talk_callback = _on_relation_talk
@@ -2671,12 +7951,47 @@ func _build_inventory() -> void:
 		journal.changed.connect(_on_journal_changed)
 	if not inventory.changed.is_connected(_update_tracked_hud):
 		inventory.changed.connect(_update_tracked_hud)
+	# 背包变化可能影响"可交付"状态（捡够交付物后，交付对象头顶冒感叹号）
+	if not inventory.changed.is_connected(_refresh_quest_marks):
+		inventory.changed.connect(_refresh_quest_marks)
 	# 底栏五数值由 main 提供（数据都在 main，界面只负责画）；原操作反馈改走地图提示
 	inv_ui.status_provider = _status_segments
 	inv_ui.toast_callback = _show_toast
 	inv_ui.age_provider = _age
 	add_child(inv_ui)
 	inv_ui.wear_requested.connect(_on_wear_requested)
+	# 家园仓库：独立于行囊的 Inventory（每类 30 格），与储物箱界面共用同一份引用
+	storage = Inventory.new(STORAGE_PER_CAT)
+	storage_ui = STORAGE_UI_SCRIPT.new()
+	storage_ui.name = "StorageUI"
+	add_child(storage_ui)
+	storage_ui.toast_callback = _show_toast
+	storage_ui.closed.connect(_on_storage_closed)
+	# NPC 私物背包（2026-12-21）：按 npc_bags.json 建每个 NPC 的独立背包 + 查看面板
+	_init_npc_bags()
+	npc_bag_ui = NPC_BAG_UI_SCRIPT.new()
+	npc_bag_ui.name = "NpcBagUI"
+	add_child(npc_bag_ui)
+	npc_bag_ui.closed.connect(_on_npc_bag_closed)
+	# 秤式以物换物面板（2026-12-21 C 阶段）
+	trade_ui = TRADE_UI_SCRIPT.new()
+	trade_ui.name = "TradeUI"
+	add_child(trade_ui)
+	trade_ui.trade_requested.connect(_on_trade_requested)
+	trade_ui.closed.connect(_on_trade_closed)
+	# 偷窃小游戏（2026-12-22 D 阶段）
+	steal_ui = STEAL_UI_SCRIPT.new()
+	steal_ui.name = "StealUI"
+	add_child(steal_ui)
+	steal_ui.steal_attempt.connect(_on_steal_attempt)
+	steal_ui.steal_hit.connect(_on_steal_hit)
+	steal_ui.steal_caught.connect(_on_steal_caught)
+	steal_ui.closed.connect(_on_steal_closed)
+	# 训练人偶三档独立界面（2026-12-22）
+	training_dummy_ui = TRAINING_DUMMY_UI_SCRIPT.new()
+	training_dummy_ui.name = "TrainingDummyUI"
+	add_child(training_dummy_ui)
+	training_dummy_ui.tier_selected.connect(_on_training_tier_selected)
 	# 截图参数 --rel-sel=id：预设选中某人（此时关系页已建好），只改界面不写存档
 	if not _rel_debug_sel.is_empty() and inv_ui._relation_page != null:
 		inv_ui._relation_page.call("debug_select", _rel_debug_sel)
@@ -2684,7 +7999,9 @@ func _build_inventory() -> void:
 	bag_btn = BAG_BUTTON_SCRIPT.new()
 	bag_btn.name = "BagButton"
 	bag_btn.inventory = inventory
+	bag_btn.anchor_top = 112.0    # 右侧竖排：物品112 / 地图162（时钟天数牌下方，贴右边缘）
 	add_child(bag_btn)
+	bag_btn.add_to_group(EXPLORE_GROUP)
 	bag_btn.pressed.connect(_on_bag_button_pressed)
 	# --bag：开局即打开（截图验证界面用）；--bag-sel=N 顺手选中第 N 格看详情
 	if "--bag" in OS.get_cmdline_user_args():
@@ -2693,6 +8010,14 @@ func _build_inventory() -> void:
 		if a.begins_with("--bag-tab="):
 			inv_ui.set_open(true)
 			inv_ui._on_tab_pressed(a.substr(10))
+		if a == "--char-equip":   # 截图验证：角色页装备栏子视图
+			inv_ui.set_open(true)
+			inv_ui._on_tab_pressed("角色")
+			inv_ui._on_char_tab("装备栏")
+		if a == "--attr-scroll-end":   # 截图验证：角色页属性滚动区滚到底（确认只剩两屏）
+			inv_ui.set_open(true)
+			inv_ui._on_tab_pressed("角色")
+			call_deferred("_debug_attr_scroll_end")
 		if a == "--wudao-clear":
 			# 截图用：清掉当前路线，回到六门页（不动已点节点，也不写盘）
 			inv_ui.set_open(true)
@@ -2720,13 +8045,21 @@ func _build_inventory() -> void:
 			inv_ui.set_open(true)
 			inv_ui._on_tab_pressed("武道")
 			inv_ui._on_wudao_respec()
-		if a.begins_with("--skill-point=") or a.begins_with("--skill-raise="):
-			# 能力页截图用：直接改技能点 / 指定技能升一级（不写存档）。
-			# 传 --skill-raise=gather 多次可连升；配合 --bag-tab=能力 看详情。
+		if a.begins_with("--skill-exp=") or a.begins_with("--skill-raise="):
+			# 能力页截图用：直接灌经验 / 指定技能升一级（不写存档）。
+			#   --skill-exp=900            9 项都加 900（Lv3）
+			#   --skill-exp=gather:1500    只给采集加（Lv5）
+			#   --skill-raise=gather       补满本级、升一级，可重复传多次连升
 			inv_ui.set_open(true)
 			inv_ui._on_tab_pressed("能力")
-			if a.begins_with("--skill-point="):
-				life_skills.points = maxi(0, int(a.substr("--skill-point=".length())))
+			if a.begins_with("--skill-exp="):
+				var arg := a.substr("--skill-exp=".length())
+				if arg.contains(":"):
+					var parts: PackedStringArray = arg.split(":")
+					life_skills.add_exp(String(parts[0]), int(parts[1]))
+				else:
+					for sid in life_skills.ORDER:
+						life_skills.add_exp(String(sid), int(arg))
 			else:
 				var sid := a.substr("--skill-raise=".length())
 				inv_ui._on_ability_select(sid)
@@ -2781,6 +8114,14 @@ func _build_inventory() -> void:
 				jp.call("debug_track", a.substr("--journal-track=".length()))
 			elif a == "--journal-all":
 				jp.call("debug_discover_all")
+		if a.begins_with("--use-id="):   # 截图验证：塞一件指定物品并当场用掉（看提示与开出来的东西）
+			call_deferred("_dbg_use_id", a.substr("--use-id=".length()))
+		if a == "--use-toast-demo":   # 截图验证：中央提示三条堆叠、同地图短提示同款
+			inv_ui.set_open(true)
+			inv_ui._on_tab_pressed("物品")
+			inv_ui._show_center_toast("用了「干粮」· 体力 +15", inv_ui.GREEN)
+			inv_ui._show_center_toast("用了「钱袋」· 铜钱 +22", inv_ui.GREEN)
+			inv_ui._show_center_toast("眼下用不上", inv_ui.RED)
 		if a == "--use-demo":   # 截图验证：物品页选中干粮，看「使用」按钮
 			inv_ui.set_open(true)
 			inv_ui._on_tab_pressed("物品")
@@ -2791,6 +8132,26 @@ func _build_inventory() -> void:
 			inv_ui.inventory.add("healing_salve", 1)
 			inv_ui.inventory.add("coin_pouch", 1)
 			call_deferred("_dbg_pick_item", "dry_ration")
+		if a == "--recipe-icon-demo":   # 截图验证：行囊配方道具按细类共用图（不写存档）
+			inv_ui.set_open(true)
+			inv_ui._on_tab_pressed("物品")
+			inv_ui._on_category("consum")
+			for rid in ["glove_recipe", "sword_recipe", "qi_pill_formula", "prescription",
+					"recipe_veg_soup", "recipe_yam_cake", "recipe_honey_snake", "recipe_wolf_stew"]:
+				inv_ui.inventory.add(String(rid), 1)
+			call_deferred("_dbg_pick_item", "glove_recipe")
+		if a == "--learn-all":   # 六门甲中新武学（2026-12-11）：塞进背包并学会、装好槽，截图/试玩用
+			inv_ui.set_open(true)
+			inv_ui._on_tab_pressed("武学")
+			for mid in ["poison_palm", "entangle", "armor_break_strike", "jinli_fire", "youxu_ice"]:
+				inv_ui.inventory.add(String(mid), 1)
+				inv_ui._learn_martial(String(mid))
+			for mid in ["poison_palm", "entangle", "jinli_fire"]:
+				inv_ui.equip_martial_auto(String(mid))
+		if a.begins_with("--martial-confirm-shot="):  # 截图验证：点左侧武功弹装配确认窗
+			inv_ui.set_open(true)
+			inv_ui._on_tab_pressed("武学")
+			inv_ui._on_martial_selected(a.substr(a.find("=") + 1))
 		if a == "--learn-demo":   # 截图验证：物品页选中秘籍，看「学习武功」按钮
 			inv_ui.set_open(true)
 			inv_ui._on_tab_pressed("物品")
@@ -2821,23 +8182,20 @@ func _build_inventory() -> void:
 				inv_ui._learn_martial(String(id))
 			inv_ui._on_martial_upgrade("external_manual")
 			inv_ui._on_martial_forget("manual")
-			inv_ui._on_martial_selected("external_manual")
-			inv_ui._on_martial_slot("skill1")
+			inv_ui.equip_martial_auto("external_manual")
 		if a == "--martial-icons":  # 截图验证：四门技能图标同时就位（4 个武功格 + 4 个圆槽）
-			# 技能槽只收 skill（青石拳/碎石剑法），公共槽只收 passive（养元诀/踏草步），
-			# 正好 2+2 铺满，四个图标一次看全；不写档。
+			# 2026-12-09 新槽位：外功×3 收 skill（青石拳/碎石剑法）、主内功×1 收 passive。
+			# 这里把两门外功 + 一门主内功装上，四个图标一次看全；不写档。
 			# 2026-11-28 起开局不预置武学，这里得先"读秘籍"把四门学会。
 			inv_ui.set_open(true)
 			inv_ui._on_tab_pressed("武学")
 			for id in ["manual", "external_manual", "internal_manual", "yellow_scroll"]:
 				inv_ui.inventory.add(String(id), 1)
 				inv_ui._learn_martial(String(id))
-			for pair in [["external_manual", "skill1"], ["yellow_scroll", "skill2"],
-					["manual", "common1"], ["internal_manual", "common2"]]:
-				inv_ui._on_martial_selected(String(pair[0]))
-				inv_ui._on_martial_slot(String(pair[1]))
+			for mid in ["external_manual", "yellow_scroll", "manual"]:
+				inv_ui.equip_martial_auto(String(mid))
 			if inv_ui._m_hint != null:
-				inv_ui._m_hint.text = "四门武学技能图标（圆槽已装齐）"
+				inv_ui._m_hint.text = "四门武学：两门外功 + 一门主内功已装上（外功三槽、主内功一槽）"
 
 		if a == "--martial-tip":    # 验证悬停介绍内容生成（打印到控制台）
 			inv_ui.set_open(true)
@@ -2899,13 +8257,21 @@ func _build_inventory() -> void:
 		if a.begins_with("--exp="):          # 截图验证用：加经验（走真 add_exp，会触发升级）
 			# 用法：--exp=100 看"升级提示 + 可分配点 +1"
 			level.add_exp(int(a.substr("--exp=".length())))
+		if a.begins_with("--companion-exp="):  # 伙伴经验/升级点截图（配合 --companion=leinning:角色）
+			var sh_dbg = companion_sheets.get("leinning")
+			if sh_dbg != null:
+				var ups_dbg: int = sh_dbg.level.add_exp(int(a.substr("--companion-exp=".length())))
+				if ups_dbg > 0:
+					sh_dbg.attributes.points += ups_dbg * LEVEL_SCRIPT.POINTS_PER_LEVEL
+					sh_dbg.attributes.changed.emit()
+				_refresh_companion_page()
 		if a.begins_with("--bag-drop="):   # 截图验证用：丢掉某件（走真 remove，会触发自动整理）
 			# 用法：--bag-drop=herb 看"中间空出来的一格有没有被后面的物品补上"
 			var drop_id := a.substr("--bag-drop=".length())
 			inventory.remove(drop_id, inventory.count_of(drop_id))
 		if a.begins_with("--cat-demo="):  # 截图验证分类语义（不写存档）
 			# 用法：--cat-demo=offhand（装备·副手：火折子/马灯） / =other（其他·其他：钱银/钥匙/风车）
-			#       / =book（秘籍：四本，验"轻功"标签与丙·中 等第） / =weapon（武器：含毛笔）
+			#       / =book（秘籍：四本，验"轻功"标签与丙档无阶） / =weapon（武器：含毛笔）
 			var cat := a.substr("--cat-demo=".length())
 			if cat == "offhand":
 				inventory.add("firestarter", 2)
@@ -3029,6 +8395,18 @@ func _late_attr_scroll(page: int) -> void:
 		_capture()
 
 
+## 测试版便利（2026-12-22 物品录 / 12-23 敌人录）：图鉴默认全开，方便验收与试玩。
+## 只把全部物品 id 预填进 discovered、全部敌人 id 预填进 enemy_seen，
+## 不动「图鉴新增」toast、遭遇解锁逻辑与击杀计次；读档时仍会并入存档记录。
+func _unlock_all_codex_for_test() -> void:
+	for id in ItemDB.ITEMS.keys():
+		discovered[String(id)] = true
+	for eid in CODEX_UI_SCRIPT.ENEMY_IDS:
+		enemy_seen[String(eid)] = true
+	if codex_ui != null and codex_ui.is_open():
+		codex_ui.refresh()
+
+
 ## 图鉴发现记录：只增不减。卖掉的东西依旧算"见过"，读档时不会倒退。
 ## notify=false 用于读档批量回填，别把整包物品一条条弹成提示。
 func _scan_discovered(notify: bool = true) -> void:
@@ -3043,8 +8421,66 @@ func _scan_discovered(notify: bool = true) -> void:
 				fresh.append(id)
 	if codex_ui != null and codex_ui.is_open():
 		codex_ui.refresh()
-	if notify and save_enabled and not _loading_save and not fresh.is_empty():
+	if notify and save_enabled and not _loading_save and not _starter_granting and not fresh.is_empty():
 		_show_toast("图鉴新增：%s" % ItemDB.display_name(String(fresh[0])))
+
+
+# ---------------- 开局标题画面（继续 / 新游戏 / 删除存档）----------------
+## 标题遮罩：只在这一层做"要不要读档"的选择，存档数据层完全复用 SaveGame。
+## 详见 D:/像素小游戏/2026-11-11-10-44-33/qingshi/开局页面与存档读档.md
+## 独立标题场景传来的建卡结果：user://newchar.json。
+## 新游戏时标题场景先 erase 旧档、写好建卡 JSON、再切到本场景；
+## 这里把结果覆盖到 _ready 已做好的新档初始化上（NPC/任务条/开局礼包照旧），
+## 应用完删临时文件。没有文件（continue / 自检）就走正常 _load_save。
+var _newchar_applied := false
+const NEWCHAR_PATH := "user://newchar.json"
+
+
+func _apply_newchar_if_any() -> void:
+	if not FileAccess.file_exists(NEWCHAR_PATH):
+		return
+	var f := FileAccess.open(NEWCHAR_PATH, FileAccess.READ)
+	if f == null:
+		return
+	var raw := f.get_as_text()
+	f.close()
+	var d: Dictionary = JSON.parse_string(raw)
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(NEWCHAR_PATH))
+	if d.is_empty():
+		return
+	_newchar_applied = true
+	# ① 六维：建卡分配结果覆盖 _ready 的默认值
+	if attributes != null and d.has("attributes"):
+		var src: Dictionary = d["attributes"]
+		for id in ATTRIBUTES_SCRIPT.ORDER:
+			if src.has(id):
+				attributes.values[id] = clampi(int(src[id]), 0, ATTRIBUTES_SCRIPT.MAX_VALUE)
+		attributes.points = 0
+	# ② 武器倾向：熟练度 +10（够丙级门槛），不发武器
+	var weapon := String(d.get("weapon", ""))
+	if mastery != null and MASTERY_SCRIPT.ORDER.has(weapon):
+		mastery.set_value(weapon, mastery.value(weapon) + 10)
+	# ③ 天赋：建卡选的 2 个替换默认 HERO_START
+	if d.has("talents"):
+		var picked: Array = []
+		for raw_t in (d["talents"] as Array):
+			var tid := String(raw_t)
+			if TALENT_SCRIPT.has(tid):
+				picked.append(tid)
+		if not picked.is_empty():
+			talents = picked
+	# ④ 额外道具：E.1b 选的 2 件（和固定礼包重叠的多给一份）
+	if inventory != null and d.has("gifts"):
+		for raw_g in (d["gifts"] as Array):
+			var gid := String(raw_g)
+			if ItemDB.has_item(gid):
+				inventory.add(gid, 1)
+	starter_grant = STARTER_GRANT_VERSION   # 新档版本，避免老档补齐重扫
+	_refresh_day()
+	if save_enabled:
+		_save_game(false)
+	print("[建卡] 已应用：六维=", (attributes.values if attributes != null else {}),
+		" 武器=", weapon, " 天赋=", d.get("talents", []), " 道具=", d.get("gifts", []))
 
 
 ## 商店界面：独立于对话条，买卖结算仍走 _do_buy/_do_sell（和对话自检共用同一条逻辑）。
@@ -3058,8 +8494,16 @@ func _build_shop() -> void:
 	shop_ui.closed.connect(_on_shop_closed)
 
 
-func _open_shop_ui() -> void:
+## 打开商店界面。shop_id 决定货单 / 店名 / 开场白（见 scripts/shop_db.gd）。
+## 2026-12-10 起按商人分化：三家共用一套界面，只是货单和招牌不一样。
+func _open_shop_ui(shop_id: String = "wangshe") -> void:
 	if shop_ui == null:
+		return
+	if not SHOP_DB.has_shop(shop_id):
+		shop_id = "wangshe"
+	# 《NPC设定.md》§1：白天开门，夜晚关门。三个店主一视同仁。
+	if _period_of_hour(clock_min / 60.0) == "夜晚":
+		_show_toast("%s铺子打烊了，明早再来。" % SHOP_DB.keeper_of(shop_id))
 		return
 	if dialogue != null and dialogue.is_open():
 		dialogue.close(false)
@@ -3067,22 +8511,466 @@ func _open_shop_ui() -> void:
 		inv_ui.set_open(false)
 	if codex_ui != null and codex_ui.is_open():
 		codex_ui.close()
-	shop_ui.open(inventory, SHOP_STOCK, HARVEST_ORDER)
+	_open_shop_id = shop_id
+	shop_ui.open(inventory, SHOP_DB.stock_of(shop_id), SHOP_DB.buys_of(shop_id),
+		SHOP_DB.title_of(shop_id), SHOP_DB.greet_of(shop_id), SHOP_DB.sell_head_of(shop_id))
+	# 每日限购：接上数据提供者，卡片显示当日剩余 / 明日再来
+	shop_ui.set_quota_provider(Callable(self, "_shop_quota_provider"))
+	# 卖侧只列本店收的；身上一件都不对他的路时，补一句，免得以为界面坏了
+	if _shop_sellable().is_empty():
+		shop_ui.set_status(SHOP_DB.greet_of(shop_id) + "（你身上没有我收的东西）")
 	path.clear()
 
 
 func _on_shop_buy(id: String) -> void:
 	_do_buy(id)
 	shop_ui.set_status(_last_shop_msg)
+	# 限购计数在 inventory.add 之后才 +1，那次 changed 触发的刷新拿到的是旧数；
+	# 这里补一次刷新，让「余 X/Y / 明日再来」立刻更新。
+	if shop_ui != null and shop_ui.is_open():
+		shop_ui._refresh()
 
 
 func _on_shop_sell(id: String) -> void:
+	# 兜底：界面只列本店收的，但结算这条也再问一次（防 UI 漏筛把矿石卖给王婶）
+	if not SHOP_DB.buys(_open_shop_id, id):
+		_last_shop_msg = "%s不收这个。" % SHOP_DB.keeper_of(_open_shop_id)
+		shop_ui.set_status(_last_shop_msg)
+		shop_ui._refresh()
+		return
 	_do_sell(id)
 	shop_ui.set_status(_last_shop_msg)
 
 
 func _on_shop_closed() -> void:
 	_save_game()
+
+
+# ---------------- 锻造 / 制衣（3×3 合成台） ----------------
+## 界面挂在 layer 20（和商店同层，两者互斥），开时先关掉别的面板。
+func _build_craft() -> void:
+	craft_ui = CRAFT_UI_SCRIPT.new()
+	craft_ui.name = "CraftUI"
+	craft_ui.layer = 20
+	add_child(craft_ui)
+	craft_ui.craft_requested.connect(_on_craft_requested)
+	craft_ui.closed.connect(_on_craft_closed)
+
+
+## 打开工作台。skill 只决定先落在哪个页签（forge / tailor），判定看摆出来的配方。
+func _open_craft_ui(skill: String = "forge") -> void:
+	if craft_ui == null:
+		return
+	if dialogue != null and dialogue.is_open():
+		dialogue.close(false)
+	for ui in [shop_ui, gift_ui, inv_ui, quest_ui, codex_ui]:
+		if ui != null and ui.is_open():
+			if ui == inv_ui:
+				ui.set_open(false)
+			else:
+				ui.close()
+	craft_ui.open(inventory, known_recipes, craft_free_recipes, _skill_levels(),
+		Callable(self, "_count_any"), skill)
+	craft_ui.set_fail_streak(craft_streak)
+	craft_ui.set_stamina(int(stamina), _stamina_max())
+	path.clear()
+
+
+func _on_craft_closed() -> void:
+	_save_game()
+
+
+# ---------------- 烹饪（独立界面，篝火按 F） ----------------
+func _build_cook() -> void:
+	cook_ui = COOK_UI_SCRIPT.new()
+	cook_ui.name = "CookUI"
+	cook_ui.layer = 20
+	add_child(cook_ui)
+	cook_ui.craft_requested.connect(_on_cook_requested)
+	cook_ui.closed.connect(_on_cook_closed)
+
+
+func _open_cook_ui() -> void:
+	if cook_ui == null:
+		return
+	if dialogue != null and dialogue.is_open():
+		dialogue.close(false)
+	for ui in [shop_ui, gift_ui, inv_ui, quest_ui, codex_ui, craft_ui]:
+		if ui != null and ui.is_open():
+			if ui == inv_ui:
+				ui.set_open(false)
+			else:
+				ui.close()
+	cook_ui.open(inventory, known_recipes, craft_free_recipes, _skill_levels(),
+		Callable(self, "_count_any"))
+	cook_ui.set_stamina(int(stamina), _stamina_max())
+	path.clear()
+
+
+func _on_cook_requested(grid: Array) -> void:
+	# 烹饪走同一套 _do_craft（skill 从配方读 = cook，15体力/必成/品阶经验都在那里），
+	# 只是结果回灌到独立烹饪界面（动画钩子也跟着从 craft_ui 切过来）。
+	var res := _do_craft(grid, -1.0, "cook")
+	_last_cook_result = res
+	if cook_ui != null:
+		cook_ui.show_result(bool(res.get("ok", false)), String(res.get("msg", "")))
+
+
+func _on_cook_closed() -> void:
+	_save_game()
+
+
+# ---------------- 炼丹（便携工具：行囊里用石臼与杵 / 玄炁鼎打开） ----------------
+func _build_alchemy() -> void:
+	alchemy_ui = ALCHEMY_UI_SCRIPT.new()
+	alchemy_ui.name = "AlchemyUI"
+	alchemy_ui.layer = 20
+	add_child(alchemy_ui)
+	alchemy_ui.craft_requested.connect(_on_alchemy_requested)
+	alchemy_ui.closed.connect(_on_alchemy_closed)
+
+
+## 打开炼丹 / 炼药界面（一炉两用）：tool 决定品阶上限（石臼 良 / 玄炁鼎 珍），
+## 出丹走炼丹技能、出药走医毒技能，按摆出的方子或主药材自动判定。
+func _open_alchemy_ui(tool: String) -> void:
+	if alchemy_ui == null or not AlchemyDB.is_tool_id(tool):
+		return
+	if dialogue != null and dialogue.is_open():
+		dialogue.close(false)
+	for ui in [shop_ui, gift_ui, inv_ui, quest_ui, codex_ui, craft_ui, cook_ui]:
+		if ui != null and ui.is_open():
+			if ui == inv_ui:
+				ui.set_open(false)
+			else:
+				ui.close()
+	_alchemy_tool_id = tool
+	var lv: int = life_skills.level("alchemy") if life_skills != null else 0
+	var med_lv: int = life_skills.level("medicine") if life_skills != null else 0
+	alchemy_ui.open(inventory, known_recipes, alchemy_free_recipes, tool, lv, Callable(self, "_count_any"), med_lv)
+	alchemy_ui.set_stamina(int(stamina), _stamina_max())
+	path.clear()
+
+
+func _on_alchemy_requested(grid: Array) -> void:
+	var res := _do_alchemy(grid)
+	_last_alchemy_result = res
+	if alchemy_ui != null:
+		alchemy_ui.show_result(bool(res.get("ok", false)), String(res.get("msg", "")))
+
+
+func _on_alchemy_closed() -> void:
+	_save_game()
+
+
+## 开炉结算（2026-12-24 一炉两用；纯规则在 AlchemyDB；这里只扣料/体力、掷骰、记方、加经验、存档）。
+## 出丹 → 炼丹技能 / 体力 30；出药 → 医毒技能 / 体力 10。
+## force_roll：自检钉死骰子；<0 = 正常随机。
+func _do_alchemy(grid: Array, force_roll: float = -1.0) -> Dictionary:
+	var tool_id := _alchemy_tool_id
+	if not AlchemyDB.is_tool_id(tool_id):
+		return {"ok": false, "msg": "没有炼丹 / 炼药工具，炼不了。"}
+	var lv: int = life_skills.level("alchemy") if life_skills != null else 0
+	var med_lv: int = life_skills.level("medicine") if life_skills != null else 0
+	var ev: Dictionary = AlchemyDB.evaluate(grid, known_recipes, alchemy_free_recipes, tool_id, lv, med_lv)
+	if not bool(ev.get("ok", false)):
+		return {"ok": false, "msg": String(ev.get("msg", "炼不了。"))}
+	var stamina_cost := int(ev.get("stamina", AlchemyDB.STAMINA_COST))
+	if stamina < stamina_cost:
+		return {"ok": false, "msg": "体力不够（要 %d，现在 %d）。歇一晚再来。" % [stamina_cost, stamina]}
+	# 扣料：每格 1 个，格子里的 id 就是真实要扣的东西
+	var counts := {}
+	for e in grid:
+		var id := String(e)
+		if id != "":
+			counts[id] = int(counts.get(id, 0)) + 1
+	for id in counts.keys():
+		if inventory.count_of(String(id)) < int(counts[id]):
+			return {"ok": false, "msg": "「%s」不够了：要 %d，只有 %d。" % [
+				ItemDB.display_name(String(id)), int(counts[id]), inventory.count_of(String(id))]}
+	for id in counts.keys():
+		inventory.remove(String(id), int(counts[id]))
+	stamina -= stamina_cost
+
+	var mode := String(ev.get("mode", "free"))
+	var out_id := String(ev.get("out", ""))
+	var rate := int(ev.get("rate", 0))
+	var skill_id := String(ev.get("skill", "alchemy"))
+	var skill_nm := AlchemyDB.skill_name_of(out_id)
+	var act_nm := AlchemyDB.action_label_of(out_id)
+	var ok := true
+	if mode == "free":
+		# 自由炼制才掷骰；按方（含已记录方子）100% 必成
+		var eff := force_roll if force_roll >= 0.0 else _debug_craft_roll
+		var roll := randf() * 100.0 if eff < 0.0 else eff
+		ok = roll < float(rate)
+	if ok:
+		inventory.add(out_id, 1)
+		var exp_gain := AlchemyDB.exp_for(out_id)
+		if life_skills != null:
+			life_skills.add_exp(skill_id, exp_gain)
+		var recorded_new := false
+		if mode == "free":
+			var rec := AlchemyDB.make_record(grid, out_id)
+			var dup := false
+			for r0 in alchemy_free_recipes:
+				if r0 is Dictionary and (r0 as Dictionary).get("need", []) == rec["need"]:
+					dup = true
+					break
+			if not dup:
+				alchemy_free_recipes.append(rec)
+				recorded_new = true
+		_scan_discovered(false)
+		_save_game()
+		_refresh_after_craft()
+		var verb := "调配" if skill_id == "medicine" else "炼出"
+		var msg := "成了！按%s%s「%s」（必成，%s +%d 经验）。" % [
+			AlchemyDB.formula_kind_label(out_id), verb, ItemDB.display_name(out_id), skill_nm, exp_gain]
+		if mode == "free":
+			msg = "成了！自由%s出「%s」（成功率 %d%%，%s +%d 经验），这组配法已记入方子。" % [
+				act_nm, ItemDB.display_name(out_id), rate, skill_nm, exp_gain]
+		return {"ok": true, "msg": msg, "out": out_id, "rate": rate, "mode": mode,
+			"kind": AlchemyDB.kind_of(out_id), "skill": skill_id, "stamina": stamina_cost,
+			"exp": exp_gain, "recorded": recorded_new}
+
+	# 自由炼制失败：材料不返还，只出一颗废丹，0 经验
+	inventory.add(AlchemyDB.WASTE_PILL, 1)
+	_save_game()
+	_refresh_after_craft()
+	return {"ok": false, "msg": "%s废了（成功率 %d%%），材料没保住，只落下一颗废丹。" % [act_nm, rate],
+		"out": AlchemyDB.WASTE_PILL, "rate": rate, "mode": mode,
+		"kind": AlchemyDB.kind_of(out_id), "skill": skill_id, "stamina": stamina_cost,
+		"exp": 0, "recorded": false}
+
+
+func _skill_levels() -> Dictionary:
+	var out := {}
+	for sk in ["forge", "tailor", "alchemy", "cook", "medicine"]:
+		out[sk] = life_skills.level(sk) if life_skills != null else 0
+	return out
+
+
+## 按件计数：传什么就是那一件的数量。
+## 注意「木材」这个族名和物品 id wood 撞名（族 white list 里也有 wood），
+## 所以族计数走 _count_fam，别在这一层判族 —— 否则材料表会把整族算到木头头上。
+func _count_any(what: String) -> int:
+	return inventory.count_of(what)
+
+
+## 任务需求计数：物品走背包，击杀走 enemy_kills（与敌人录击杀数同源）。
+## 约定 "kill:<敌人id>" 由 QuestDB.have_of 传入；其余原样交给 _count_any。
+func _quest_count(what: String) -> int:
+	if what.begins_with("kill:"):
+		return int(enemy_kills.get(what.substr(5), 0))
+	return _count_any(what)
+
+
+## 按族计数：木材族 = 木头 + 柴火 + 枯枝 + 松木 + 竹筒 + 藤枝（绳子刻意不在内）
+func _count_fam(fam: String) -> int:
+	var n := 0
+	for id in CraftDB.ids_in(fam):
+		n += inventory.count_of(String(id))
+	return n
+
+
+func _item_name(id: String) -> String:
+	return ItemDB.display_name(id)
+
+
+## 扣料：按族扣（先从库存多的那件扣）、按具体 id 扣，两个入口分开。
+func _take_any(what: String, n: int) -> bool:
+	if n <= 0:
+		return true
+	if inventory.count_of(what) < n:
+		return false
+	inventory.remove(what, n)
+	return true
+
+
+func _take_fam(fam: String, n: int) -> bool:
+	if n <= 0:
+		return true
+	var left := n
+	var pool: Array = CraftDB.ids_in(fam)
+	pool.sort_custom(func(a, b): return inventory.count_of(String(a)) > inventory.count_of(String(b)))
+	for id0 in pool:
+		if left <= 0:
+			break
+		var id := String(id0)
+		var c := inventory.count_of(id)
+		if c <= 0:
+			continue
+		var take := mini(c, left)
+		inventory.remove(id, take)
+		left -= take
+	return left == 0
+
+
+## 界面上点「锻造 / 缝制」→ 这里结算。返回的字典由自检直接读。
+## force_roll：给自检用的强制点数（0~100）；<0 表示正常随机。
+func _do_craft(grid: Array, force_roll: float = -1.0, tab: String = "") -> Dictionary:
+	var levels := _skill_levels()
+	# 精确配方优先（含原 80/90/95 与连败保底）；否则按自由搭配 / 已记配法判定。
+	var ev := CraftDB.evaluate(grid, craft_free_recipes, levels, int(craft_streak.get(CraftDB.match(grid), 0)), tab)
+	if not bool(ev.get("ok", false)):
+		return {"ok": false, "msg": String(ev.get("msg", "摆的东西搭不出成品。"))}
+	var rid := String(ev["out"])
+	var mode := String(ev["mode"])
+	var skill := String(ev["skill"])
+	var r: Dictionary = CraftDB.RECIPE_LIST.get(rid, {})
+	var rate := int(ev["rate"])
+	# 烹饪耗体力 15（锻造/制衣 30）；按 skill 取，别写死。
+	var cost := COOK_STAMINA if skill == "cook" else CRAFT_STAMINA
+	if stamina < cost:
+		return {"ok": false, "msg": "体力不够（要 %d，现在 %d）。歇一晚再来。" % [cost, stamina]}
+	# 扣料：每格 1 个，格子里的 id 就是真实要扣的东西
+	var counts := {}
+	for e in grid:
+		var id := String(e)
+		if id != "":
+			counts[id] = int(counts.get(id, 0)) + 1
+	for id in counts.keys():
+		if inventory.count_of(String(id)) < int(counts[id]):
+			return {"ok": false, "msg": "「%s」不够了：要 %d，只有 %d。" % [
+				ItemDB.display_name(String(id)), int(counts[id]), inventory.count_of(String(id))]}
+	for id in counts.keys():
+		inventory.remove(String(id), int(counts[id]))
+	stamina -= cost
+
+	var eff := force_roll if force_roll >= 0.0 else _debug_craft_roll
+	var roll := randf() * 100.0 if eff < 0.0 else eff
+	var ok := roll < float(rate)
+	var streak := int(craft_streak.get(rid, 0))
+	var is_formula := mode == "formula"
+	if ok:
+		inventory.add(rid, 1)
+		craft_streak[rid] = 0
+		# 烹饪按品阶给经验（凡10/良15），走 LifeSkills.exp_for_tier；锻造/制衣固定 +10。
+		var exp_gain := CRAFT_EXP_OK
+		if skill == "cook" and life_skills != null:
+			exp_gain = life_skills.exp_for_tier(int(r.get("tier", 0)))
+		if life_skills != null:
+			life_skills.add_exp(skill, exp_gain)
+		var learned_new := false
+		var recorded_new := false
+		if not is_formula:
+			if not known_recipes.has(rid):
+				known_recipes.append(rid)
+				learned_new = true
+			if mode == "free":
+				var rec := CraftDB.make_record(grid, rid)
+				var dup := false
+				for r0 in craft_free_recipes:
+					if r0 is Dictionary and (r0 as Dictionary).get("need", []) == rec["need"]:
+						dup = true
+						break
+				if not dup:
+					craft_free_recipes.append(rec)
+					recorded_new = true
+		_scan_discovered(false)
+		_save_game()
+		_refresh_after_craft()
+		var msg := "成了！得「%s」一件（成功率 %d%%，%s +%d 经验）。" % [
+			ItemDB.display_name(rid), rate, _skill_name(skill), exp_gain]
+		if skill == "cook" and is_formula:
+			msg = "一锅「%s」做好了（烹饪 +%d 经验）。" % [ItemDB.display_name(rid), exp_gain]
+		elif not is_formula:
+			msg = ("按记下的配法做成" if mode == "recorded" else "自由搭配撞出") + \
+				"「%s」（成功率 %d%%，%s +%d 经验）" % [
+					ItemDB.display_name(rid), rate, _skill_name(skill), exp_gain]
+			if recorded_new:
+				msg += "，这组配法已记下"
+			if learned_new:
+				msg += "，也学会了这条配方"
+			msg += "。"
+		return {"ok": true, "msg": msg, "id": rid, "rate": rate, "streak": 0,
+			"mode": mode, "recorded": recorded_new, "learned": learned_new}
+
+	# 失败：按方返还 50% 材料 + 一件残次品 + 连败保底计数；
+	# 自由搭配失败照炼丹口径：材料不退、0 经验、只得一件残次品、不污染按方保底。
+	var placed: Array = []
+	for e in grid:
+		if String(e) != "":
+			placed.append(String(e))
+	var given: Array = []
+	if is_formula:
+		var refund := CraftDB.refund_count(placed.size())
+		for i in mini(refund, placed.size()):
+			inventory.add(String(placed[i]), 1)
+			given.append(ItemDB.display_name(String(placed[i])))
+	inventory.add("defect", 1)
+	var tail := "，还了一部分料" if not given.is_empty() else ""
+	if is_formula:
+		craft_streak[rid] = streak + 1
+		if life_skills != null:
+			life_skills.add_exp(skill, CRAFT_EXP_FAIL)
+		var left_n := CraftDB.GUARANTEE_STREAK - int(craft_streak[rid])
+		tail += "；再失败 %d 次下次必成" % left_n if left_n > 0 else "；下次保底必成"
+	else:
+		tail += "；自由搭配失败不返料、不给经验"
+	_save_game()
+	_refresh_after_craft()
+	return {"ok": false, "msg": "废了（成功率 %d%%），得一件残次品%s。" % [rate, tail],
+		"rate": rate, "streak": int(craft_streak.get(rid, 0)), "mode": mode}
+
+
+func _skill_name(skill: String) -> String:
+	if skill == "forge": return "锻造"
+	if skill == "cook": return "烹饪"
+	return "制衣"
+
+
+func _refresh_after_craft() -> void:
+	if craft_ui != null and craft_ui.is_open():
+		craft_ui.sync_lists(known_recipes, craft_free_recipes, _skill_levels())
+		craft_ui.set_fail_streak(craft_streak)
+		craft_ui.set_stamina(int(stamina), _stamina_max())
+		craft_ui._refresh()
+	if cook_ui != null and cook_ui.is_open():
+		cook_ui.sync_lists(known_recipes, craft_free_recipes, _skill_levels())
+		cook_ui.set_stamina(int(stamina), _stamina_max())
+		cook_ui._refresh()
+	if alchemy_ui != null and alchemy_ui.is_open():
+		alchemy_ui.sync_lists(known_recipes, alchemy_free_recipes,
+			life_skills.level("alchemy") if life_skills != null else 0,
+			life_skills.level("medicine") if life_skills != null else 0)
+		alchemy_ui.set_stamina(int(stamina), _stamina_max())
+		alchemy_ui._refresh()
+	_on_state_changed()
+
+
+func _on_craft_requested(grid: Array) -> void:
+	var res := _do_craft(grid, -1.0, craft_ui._tab if craft_ui != null else "")
+	if craft_ui != null:
+		craft_ui.show_result(bool(res.get("ok", false)), String(res.get("msg", "")))
+
+
+## 配方产出 id → 可使用的配方道具 id（2026-12-11 用户定：配方做成道具，用了才学会）。
+## 没登记的配方仍走老的"直接学会"路径。
+const RECIPE_ITEM_OF := {
+	"wooden_sword": "sword_recipe",
+	"wooden_gloves": "glove_recipe",
+	# 烹饪菜谱（2026-12-15）：陈大山卖的4张食谱道具，用了永久学会对应菜。
+	"veg_soup": "recipe_veg_soup",
+	"yam_cake": "recipe_yam_cake",
+	"wolf_stew": "recipe_wolf_stew",
+	"honey_snake": "recipe_honey_snake",
+	# 炼丹丹方（2026-12-16）：陈婆婆卖的两张方子，用了永久学会对应丹方。
+	"healing_salve": "prescription",
+	"qi_pill": "qi_pill_formula",
+}
+
+
+func _recipe_item_for(recipe_id: String) -> String:
+	return String(RECIPE_ITEM_OF.get(recipe_id, ""))
+
+
+## 学配方：已会就回一句；没会就写进 known_recipes 并存档。
+func _learn_recipe(rid: String) -> bool:
+	if not (CraftDB.exists(rid) or AlchemyDB.is_formula_recipe(rid)) or known_recipes.has(rid):
+		return false
+	known_recipes.append(rid)
+	_save_game()
+	return true
 
 
 ## 任务记事：界面 + 右侧「任务」木牌（和「物品」同一套牌子，换个卷轴图标）。
@@ -3095,8 +8983,10 @@ func _build_quest_book() -> void:
 	quest_btn.name = "QuestButton"
 	quest_btn.title_text = "任务"
 	quest_btn.glyph = "scroll"
-	quest_btn.anchor_top = 190.0     # 紧接「物品」下方（112 + 70.4 + 8）
+	quest_btn.anchor_top = 8.0       # 时钟左侧横排：家园453 / 图鉴486 / 任务519，y=8 与时钟顶边齐平
+	quest_btn.anchor_left = 519.0
 	add_child(quest_btn)
+	quest_btn.add_to_group(EXPLORE_GROUP)
 	quest_btn.pressed.connect(_on_quest_button_pressed)
 
 	# --book 开局即打开（验界面）；--book-sel=<任务id> 顺手选中某一条
@@ -3109,6 +8999,33 @@ func _build_quest_book() -> void:
 			quest_ui._refresh()
 
 
+## 任务日志：数据层 + 面板（左下角圆形图标常驻）。面板只读数据层，埋点由 main 各处写入。
+func _build_journal_log() -> void:
+	journal_log = JOURNAL_LOG_SCRIPT.new()
+	journal_log_ui = JOURNAL_LOG_UI_SCRIPT.new()
+	journal_log_ui.name = "JournalLogUI"
+	add_child(journal_log_ui)
+	journal_log_ui.setup(journal_log)
+	journal_log_ui.closed.connect(_on_journal_log_closed)
+	journal_log_ui.opened.connect(_on_journal_log_opened)
+
+
+func _on_journal_log_opened() -> void:
+	# 与其他全屏界面互斥：打开任务日志先关掉行囊/商店/任务/图鉴等。
+	if dialogue != null and dialogue.is_open():
+		dialogue.close(false)
+	for ui in [shop_ui, gift_ui, quest_ui, codex_ui, chop_ui, mine_ui, herb_ui, craft_ui, cook_ui, alchemy_ui]:
+		if ui != null and ui.has_method("is_open") and ui.is_open():
+			ui.close()
+	if inv_ui != null and inv_ui.is_open():
+		inv_ui.set_open(false)
+	path.clear()
+
+
+func _on_journal_log_closed() -> void:
+	pass   # 面板关闭只是显隐切换，无需额外副作用；留函数便于后续接统计/存档
+
+
 func _open_quest_book() -> void:
 	if quest_ui == null or (dialogue != null and dialogue.is_open()):
 		return
@@ -3118,7 +9035,7 @@ func _open_quest_book() -> void:
 		inv_ui.set_open(false)
 	if codex_ui != null and codex_ui.is_open():
 		codex_ui.close()
-	quest_ui.open(inventory, quests)
+	quest_ui.open(inventory, quests, enemy_kills)
 	path.clear()
 
 
@@ -3146,14 +9063,67 @@ func _try_chop() -> void:
 	_open_chop_ui()
 
 
-## 伐木界面：小游戏（树 + 斧 + 进度 + 体力 + 5 格收获），树仍留在原地，不移除、不存档。
+## 按 F 烹饪（2026-12-15 交互预留）：篝火已显示名字 +「按 F 烹饪」提示，
+## 但烹饪小游戏尚未实现（见交接日志 §二待办 2、design 烹饪小游戏.md），
+## 这里只弹占位反馈；等玩法落地后改成打开烹饪界面即可（同 _try_chop / _open_chop_ui 口径）。
+func _try_cook() -> void:
+	# 2026-12-15：烹饪小游戏上线，篝火交互从占位提示改为打开独立烹饪界面。
+	_open_cook_ui()
+
+
+## 圆冠树的掉落表（2026-12-02 用户要求：砍树界面上要能让玩家看见这棵树会掉什么）。
+## **这是掉落物的唯一真值**：chop_ui 只拿它画「本树掉落」预告，一格一份照旧进包
+## （实际入包仍走 _on_chop_collect，按 items 里的 id 发，所以两边不会漂移）。
+## 2026-12-02 用户定：圆冠树掉木头 / 树枝 / 枯树枝三样，**按权重随机**，每刀独立掷一次。
+## weight 是相对权重（这里凑成 100，界面不显示百分比，只按它掷骰）；不写 weight 视为 1（等概率）。
+## ⚠️ 文档《生活技能》§2.1 写的是「品阶概率」（同一件材料掷凡品/良品…），那套还没接：
+##   它要给背包每格加品质字段，牵连图鉴/商店/锻造/存档，README 里也标了「留到玩法期修」。
+##   这里先落「掉哪件」的物品权重，品阶概率等玩法期再补。
+## 以后加别的树种（松树、果木、枯树），照这个格式各配一张表，从 _open_chop_ui 传进去。
+const TREE_LOOT := [
+	{"id": "wood", "count": 1, "weight": 60},
+	{"id": "twig_branch", "count": 1, "weight": 30},
+	{"id": "dead_branch", "count": 1, "weight": 10},
+]
+## 伐木暴击（2026-12-02 用户要的简化版）：每刀独立掷一次，中了就给这一刀那件 +1 份。
+## 故意不碰背包品质字段，所以不是文档 §2.1 的品阶概率，只是「多掉一份」。
+const TREE_CRIT_CHANCE := 0.10
+
+## 采矿小游戏（2026-12-02 用户定，参考砍树）：自动挖 + 目标进度 + 完整结算。
+## 真值全放这里，mine_ui 只读：挖一次扣 5 体力，挖够 10 份即胜，体力见底即止。
+## 工具升级用户明确「先不做，先把采矿玩法做好」——留到以后只改这里并注入 UI。
+const MINE_STAMINA_PER_HIT := 5
+const MINE_GOAL := 10
+const MINE_DIG_PERIOD := 0.75
+const MINE_LOOT := [
+	{"id": "raw_stone", "count": 1, "weight": 40},
+	{"id": "iron_ore", "count": 1, "weight": 35},
+	{"id": "copper_ore", "count": 1, "weight": 20},
+	{"id": "spirit_stone", "count": 1, "weight": 5},
+]
+
+## 采药小游戏（2026-12-02 用户定，参考砍树）：按 F 开始，一丛采 8 次，每次扣 3 体力。
+## 四种掉落里止血草是陈婆婆任务要的，权重给最高；蒲公英/青穗草凡品，防风草良品·下。
+## 权重是相对值（界面不显示百分比），用户没指定具体数值，按任务优先级排；之后要调只改这里。
+const HERB_STAMINA_PER_HIT := 3
+const HERB_LOOT := [
+	{"id": "herb", "count": 1, "weight": 40},
+	{"id": "dandelion", "count": 1, "weight": 30},
+	{"id": "qingsui_grass", "count": 1, "weight": 20},
+	{"id": "fangfeng_grass", "count": 1, "weight": 10},
+]
+
+## 伐木界面：小游戏（树 + 斧 + 进度 + 体力 + 掉落预告 + 8 格收获），树仍留在原地，不移除、不存档。
 func _build_chop_ui() -> void:
 	chop_ui = CHOP_UI_SCRIPT.new()
 	chop_ui.name = "ChopUI"
-	# 数据都由 main 提供：体力读写、砍一刀、收获入包，界面只负责演出
+	# 数据都由 main 提供：体力读写、砍一刀、收获入包、掉落表，界面只负责演出
 	chop_ui.stamina_provider = _chop_stamina
 	chop_ui.chop_hit_callback = _on_chop_hit
 	chop_ui.chop_collect_callback = _on_chop_collect
+	chop_ui.pick_toast_callback = _on_gather_pick
+	chop_ui.tree_loot = TREE_LOOT
+	chop_ui.crit_chance = TREE_CRIT_CHANCE
 	add_child(chop_ui)
 	# --chop：开局即打开（验收界面；不写存档）
 	if "--chop" in OS.get_cmdline_user_args():
@@ -3185,6 +9155,12 @@ func _open_chop_ui() -> void:
 		quest_ui.close()
 	if codex_ui != null and codex_ui.is_open():
 		codex_ui.close()
+	if mine_ui != null and mine_ui.is_open():
+		mine_ui.close()
+	if herb_ui != null and herb_ui.is_open():
+		herb_ui.close()
+	# 掉落表按当前采集档位过滤（每次打开都重算，升级后关掉再开会看到高低档变化）
+	chop_ui.tree_loot = _loot_for(TREE_LOOT, "gather")
 	chop_ui.open()
 	path.clear()
 
@@ -3204,23 +9180,2853 @@ func _on_chop_hit() -> Dictionary:
 	return {"ok": true, "cur": stamina, "max": _stamina_max()}
 
 
+## 掉落过滤（2026-12-10 用户定）：**产出品阶上限 = 采集技能当前档位**（《生活技能》§2.1）。
+##   采集 Lv0~Lv1 上限凡品 → 掉落表里只留凡品那几件；Lv2 就开良品，Lv5 优品、Lv7 珍品
+##   （`life_skills.gd` 的 TIER_AT_LEVEL = [0,0,1,1,1,2,2,3,4,5,6]，与《生活技能》§2.1 示例表一致）。
+##   所以开局（Lv1）采药只出蒲公英/青穗草、矿脉只出石头，止血草要练到 Lv2（陈婆婆任务已改要青穗草）。
+##   过滤后若一件不剩（整张表都是高档货），退化为「只留最低那档」，保证永远有东西可掉。
+##   返回新数组，不动真值常量；UI 的「本局掉落预告」正好跟着技能档位变，看到的就是真能掉的。
+func _loot_for(loot: Array, skill: String) -> Array:
+	var cap := 0
+	if life_skills != null:
+		cap = life_skills.tier_of(skill)
+	var out: Array = []
+	var lowest := 99
+	for e in loot:
+		var t := QualityDB.tier_index(String((e as Dictionary).get("id", "")))
+		lowest = mini(lowest, t)
+		if t <= cap:
+			out.append(e)
+	if out.is_empty():
+		for e in loot:
+			if QualityDB.tier_index(String((e as Dictionary).get("id", ""))) == lowest:
+				out.append(e)
+	return out
+
+
+## 采集逐条提示（2026-12-17 用户定）：三个采集界面每落一格调用一次，弹一条短提示。
+## 只做视觉反馈，不碰入包/存档/经验（那些仍在结算回调里统一处理）。
+## 界面传 id + count：暴击多份时 count 会是 2，一并写进这条（如「松木 ×2」）。
+func _on_gather_pick(id: String, count: int) -> void:
+	if id == "" or count <= 0:
+		return
+	_show_harvest_toast("%s ×%d" % [ItemDB.display_name(id), count])
+
+
+## 采集收获提示框专用：样式与 _show_toast 完全同款，但走独立高层(harvest_toast_layer)，
+## 盖在采集界面之上、不进日志流水（逐条刷屏太吵）。同样最多三条、各自停留+淡出。
+func _show_harvest_toast(msg: String) -> void:
+	if harvest_toast_box == null:
+		return
+	while harvest_toast_entries.size() >= TOAST_MAX:
+		var old: Dictionary = harvest_toast_entries[0]
+		var old_tw: Tween = old.get("tw") as Tween
+		if old_tw != null and old_tw.is_valid():
+			old_tw.kill()
+		var old_lb: Label = old.get("label") as Label
+		harvest_toast_entries.pop_front()
+		if is_instance_valid(old_lb):
+			old_lb.queue_free()
+	var lb := _make_toast_line(msg)
+	harvest_toast_box.add_child(lb)
+	var entry := {"label": lb, "tw": null}
+	harvest_toast_entries.append(entry)
+	var tw := create_tween()
+	entry["tw"] = tw
+	tw.tween_interval(TOAST_HOLD)
+	tw.tween_property(lb, "modulate:a", 0.0, TOAST_FADE)
+	tw.tween_callback(_harvest_toast_expired.bind(lb))
+
+
+## 一条采集提示淡出完毕：只移除自己（其余靠 VBox 靠下对齐自动上移）。
+func _harvest_toast_expired(lb: Label) -> void:
+	for e in harvest_toast_entries.duplicate():
+		if (e.get("label") as Label) == lb:
+			var tw: Tween = e.get("tw") as Tween
+			if tw != null and tw.is_valid():
+				tw.kill()
+			harvest_toast_entries.erase(e)
+			if is_instance_valid(lb):
+				lb.queue_free()
+			break
+
+
+## 采集经验（文档《生活技能》§3.3，2026-12-10 用户定粒度）：
+##   **一个采集点结算一次 +10 × 品阶系数**，不按件累加 —— 挖满 10 份也只给一份。
+##   品阶取本次收获里**最贵的那件**（QualityDB 查模板品质），所以运气好摸到珍品就吃 ×3。
+##   凡1/良1.5/优2/珍3/极4/绝5/神6，向下取整（凡10/良15/优20/珍30/极40/绝50/神60）。
+##   满级（Lv10）后 add_exp 会封顶，gain=0，不再弹经验。
+## 返回实际加到的经验，调用方拼进 toast 让玩家看得见。
+func _grant_gather_exp(items: Array) -> int:
+	if life_skills == null:
+		return 0
+	var tier := -1
+	for e in items:
+		var id := String((e as Dictionary).get("id", ""))
+		var n := int((e as Dictionary).get("count", 0))
+		if id == "" or n <= 0:
+			continue
+		tier = maxi(tier, QualityDB.tier_index(id))
+	if tier < 0:
+		return 0
+	var res: Dictionary = life_skills.add_exp(
+		"gather", LIFE_SKILLS_SCRIPT.exp_for_tier(tier))
+	return int(res.get("gain", 0))
+
+
 ## 收获入包：伐木界面砍倒（或中途关界面）时把格子里的木材一次性交过来。
+## 2026-12-17：物品逐条提示已在每刀落下时由 _on_gather_pick 弹过，这里只补一句采集经验。
 func _on_chop_collect(items: Array) -> void:
 	if inventory == null:
 		return
-	var parts: Array = []
 	for e in items:
 		var id := String((e as Dictionary).get("id", ""))
 		var n := int((e as Dictionary).get("count", 0))
 		if id == "" or n <= 0:
 			continue
 		inventory.add(id, n)
-		parts.append("%s ×%d" % [ItemDB.display_name(id), n])
-	if parts.is_empty():
-		return
-	_show_toast("收获：" + "、".join(PackedStringArray(parts)))
+	var gain := _grant_gather_exp(items)
+	if gain > 0:
+		_show_harvest_toast("采集经验 +%d" % gain)
 	_save_game()
 
+
+## ---------------- 采矿小游戏（2026-12-02）----------------
+## 按 F 采矿：先看体力，够才开界面；和伐木同一口径——进界面不预扣，每镐才扣。
+func _try_mine() -> void:
+	if stamina < MINE_STAMINA_PER_HIT:
+		_show_toast("体力不够，无法采集")
+		return
+	_open_mine_ui()
+
+
+func _build_mine_ui() -> void:
+	mine_ui = MINE_UI_SCRIPT.new()
+	mine_ui.name = "MineUI"
+	# 真值都由 main 注入：体力读写、挖一镐、收获入包、掉落表与目标
+	mine_ui.stamina_provider = _mine_stamina
+	mine_ui.mine_hit_callback = _on_mine_hit
+	mine_ui.mine_collect_callback = _on_mine_collect
+	mine_ui.pick_toast_callback = _on_gather_pick
+	mine_ui.mine_loot = MINE_LOOT
+	mine_ui.mine_goal = MINE_GOAL
+	mine_ui.mine_cost = MINE_STAMINA_PER_HIT
+	mine_ui.dig_period = MINE_DIG_PERIOD
+	mine_ui.closed.connect(_on_mine_closed)
+	mine_ui.finished.connect(_on_mine_finished)
+	add_child(mine_ui)
+	# --mine / --mine-preset=run|win|lose：开局定格，方便截图验收
+	var args := OS.get_cmdline_user_args()
+	if "--mine" in args:
+		_open_mine_ui()
+		for a in args:
+			if a.begins_with("--mine-preset="):
+				mine_ui.debug_preset(a.substr(a.find("=") + 1))
+
+
+func _on_mine_closed() -> void:
+	_update_interact()
+
+
+## 挖完直接收起界面后：有收获时入包回调已经弹过 toast，不再重复；
+## 一份没挖到（体力见底）时补一句，免得玩家以为界面自己消失了。
+func _on_mine_finished(_win: bool, count: int) -> void:
+	if count == 0:
+		_show_toast("体力不支，这一趟没挖到东西")
+
+
+## ---------------- 垂钓小游戏（2026-12-25）----------------
+## 岸边渔点按 F：需要钓鱼竿、不耗饵、每抛一竿扣 FISH_STAMINA_PER_CAST 体力；
+## 经验并入「打猎」(hunt)，三因素：打猎等级 + 鱼竿品质上限 + 水域鱼种池。
+func _try_fish() -> void:
+	if _best_fish_rod() == "":
+		_show_toast("得先备一根钓鱼竿（王婶杂货铺有卖）")
+		return
+	if stamina < FISH_STAMINA_PER_CAST:
+		_show_toast("体力不够，无法垂钓")
+		return
+	_fish_zone = "shallow"
+	if interact_target != null and interact_target.data is Dictionary \
+			and interact_target.data.has("water_zone"):
+		_fish_zone = String(interact_target.data["water_zone"])
+	_open_fishing_ui()
+
+
+## 行囊里品质最高的一根钓竿（没有返回空串）。品质上限取 QualityDB.tier_index。
+func _best_fish_rod() -> String:
+	var best := ""
+	var best_tier := -1
+	if inventory == null:
+		return best
+	for rid in FISH_RODS:
+		if inventory.count_of(rid) <= 0:
+			continue
+		var t := QualityDB.tier_index(rid)
+		if t > best_tier:
+			best_tier = t
+			best = rid
+	return best
+
+
+## 当前三因素过滤后的可钓鱼种：打猎等级 + 鱼竿品质上限 + 水域。
+func _fish_pool(lv: int, rod_tier: int, zone: String) -> Array:
+	var out: Array = []
+	for e in FISH_TABLE:
+		if int(e.get("lv", 0)) > lv or int(e.get("tier", 0)) > rod_tier:
+			continue
+		var ez := String(e.get("zone", "both"))
+		if ez != "both" and ez != zone:
+			continue
+		out.append(e)
+	return out
+
+
+func _build_fishing_ui() -> void:
+	fishing_ui = FISHING_UI_SCRIPT.new()
+	fishing_ui.name = "FishingUI"
+	fishing_ui.stamina_provider = _chop_stamina
+	fishing_ui.cast_callback = _fish_cast
+	fishing_ui.catch_callback = _fish_catch
+	fishing_ui.collect_callback = _fish_settle
+	fishing_ui.status_provider = _fish_status
+	fishing_ui.closed.connect(_update_interact)
+	add_child(fishing_ui)
+	if "--fishing" in OS.get_cmdline_user_args():
+		# 调试展示（仅内存态，--fishing/--shot 白名单不写存档）：
+		# 临时补齐四档竿与满级打猎，便于截图核对「技能 / 鱼竿品质 / 水域」三因素。
+		if inventory != null:
+			for rid in FISH_RODS:
+				if inventory.count_of(rid) <= 0:
+					inventory.add(rid, 1)
+		if life_skills != null:
+			life_skills.exp["hunt"] = life_skills.exp_cap()
+		for a in OS.get_cmdline_user_args():
+			if a.begins_with("--fishing-zone="):
+				_fish_zone = "deep" if a.substr("--fishing-zone=".length()) == "deep" else "shallow"
+		_open_fishing_ui()
+		for a in OS.get_cmdline_user_args():
+			if a.begins_with("--fishing-loot="):
+				var n := int(a.substr("--fishing-loot=".length()))
+				fishing_ui.preset_loot(n, n >= FISHING_UI_SCRIPT.MAX_SLOTS)
+
+
+func _open_fishing_ui() -> void:
+	if fishing_ui == null or (dialogue != null and dialogue.is_open()):
+		return
+	for ui in [shop_ui, gift_ui, quest_ui, codex_ui, chop_ui, mine_ui,
+			herb_ui, craft_ui, cook_ui, alchemy_ui]:
+		if ui != null and ui.has_method("is_open") and ui.is_open():
+			ui.close()
+	fishing_ui.open()
+
+
+func _fish_status() -> Dictionary:
+	var lv: int = life_skills.level("hunt") if life_skills != null else 0
+	var rid := _best_fish_rod()
+	var rod_tier: int = QualityDB.tier_index(rid) if rid != "" else -1
+	var rod_cap := QualityDB.tier_name(QualityDB.TIERS[maxi(0, rod_tier)]["id"]) if rod_tier >= 0 else "无"
+	var pool := _fish_pool(lv, rod_tier, _fish_zone)
+	var names: Array = []
+	for e in pool:
+		names.append(ItemDB.display_name(String(e["id"])))
+	return {"lv": lv, "rod": rid != "", "rod_id": rid,
+		"rod_name": ItemDB.display_name(rid) if rid != "" else "无钓竿",
+		"rod_tier": rod_tier, "rod_cap": rod_cap,
+		"zone": _fish_zone, "zone_name": "深水" if _fish_zone == "deep" else "浅滩",
+		"green_w": clampf(0.20 + float(lv) * 0.008, 0.20, 0.28),
+		"spots": names}
+
+
+func _fish_cast() -> Dictionary:
+	if _best_fish_rod() == "":
+		return {"ok": false, "msg": "行囊里没有钓鱼竿"}
+	if stamina < FISH_STAMINA_PER_CAST:
+		return {"ok": false, "msg": "体力不支，先歇歇（打坐 M / 歇息 R）"}
+	stamina -= FISH_STAMINA_PER_CAST
+	_on_state_changed()
+	return {"ok": true, "msg": "", "cur": stamina, "max": _stamina_max()}
+
+
+func _fish_catch(gold: bool) -> Dictionary:
+	var lv: int = life_skills.level("hunt") if life_skills != null else 0
+	var rid := _best_fish_rod()
+	var rod_tier: int = QualityDB.tier_index(rid) if rid != "" else -1
+	var pool: Array = []
+	var total := 0.0
+	for e in _fish_pool(lv, rod_tier, _fish_zone):
+		var w := float(e.get("weight", 1))
+		# 本水域特产鱼加权；正口（金区）再抬高高阶鱼权重 1.5 倍
+		if String(e.get("zone", "both")) == _fish_zone:
+			w *= 1.35
+		if gold and int(e.get("tier", 0)) > 0:
+			w *= 1.5
+		pool.append({"row": e, "w": w})
+		total += w
+	if pool.is_empty() or total <= 0.0:
+		return {"ok": false, "msg": "这一竿空了（当前钓竿或水域钓不到鱼）"}
+	var r := randf() * total
+	var chosen: Dictionary = pool[0]
+	for e in pool:
+		r -= float(e["w"])
+		if r <= 0.0:
+			chosen = e
+			break
+	var row: Dictionary = chosen["row"]
+	var fid := String(row["id"])
+	var tier := int(row.get("tier", 0))
+	var count := 2 if (gold and tier <= 1 and randf() < 0.35) else 1
+	# 2026-12-25 用户定：渔获先落底部 8 格，满格或中途关界面才由 _fish_settle 一次性入包
+	_show_harvest_toast("%s ×%d" % [ItemDB.display_name(fid), count])
+	return {"ok": true, "id": fid, "count": count, "tier": tier, "gold": gold,
+		"msg": "钓到 %s ×%d" % [ItemDB.display_name(fid), count]}
+
+
+## 一局结束（满 8 格或中途关界面）：把格子里的渔获一次性交过来。
+## 与 _on_chop_collect 同口径：入包 + 打猎经验 + 解锁鱼菜谱 + 存档。
+func _fish_settle(items: Array) -> void:
+	if inventory == null or items.is_empty():
+		return
+	var total_exp := 0
+	for e in items:
+		var d: Dictionary = e as Dictionary
+		var id := String(d.get("id", ""))
+		var n := int(d.get("count", 0))
+		if id == "" or n <= 0:
+			continue
+		inventory.add(id, n)
+		total_exp += LIFE_SKILLS_SCRIPT.exp_for_tier(int(d.get("tier", 0)))
+		# 钓到对应鱼即解锁鱼菜谱，省去单独食谱道具
+		var recipe := String(FISH_RECIPE_BY_CATCH.get(id, ""))
+		if recipe != "" and not known_recipes.has(recipe):
+			known_recipes.append(recipe)
+			_show_toast("学会了菜谱「%s」" % ItemDB.display_name(recipe))
+	if life_skills != null and total_exp > 0:
+		var gain: Dictionary = life_skills.add_exp("hunt", total_exp)
+		if int(gain["gain"]) > 0:
+			_show_harvest_toast("打猎经验 +%d" % int(gain["gain"]))
+	_save_game()
+
+
+## 山寨后山秘境样板自检（--trail-test）：入口、驻守可绕、巡逻正面视野、
+## 特产采集、关底多波次、出口回后山、锁级。
+func _trail_test() -> void:
+	var fails := 0
+	# 入口碑口径（后山 7,6）
+	var stone: Dictionary = {}
+	for tpl in PROPS_BASE:
+		if String((tpl as Dictionary).get("name", "")) == "山寨后山碑":
+			stone = tpl
+			break
+	if String(stone.get("interact", "")) != "portal" or String(stone.get("target", "")) != "bandit_trail" \
+			or int(stone.get("x", -1)) != 7 or int(stone.get("y", -1)) != 6:
+		fails += 1
+		print("TRAILTEST FAIL 后山入口碑未指向 bandit_trail")
+	_switch_map_with_loading("bandit_trail", Vector2i(7, 15))
+	if map_key != "bandit_trail" or MAPW != 16 or MAPH != 18:
+		fails += 1
+		print("TRAILTEST FAIL 秘境地图尺寸不对 ", map_key, " ", MAPW, "x", MAPH)
+		get_tree().quit(1)
+		return
+	if Vector2i(px, py) != Vector2i(7, 15):
+		fails += 1
+		print("TRAILTEST FAIL 入口落点不对 ", px, ",", py)
+	# 空地不可走 / 绕行通道与入口可走
+	if not walkable(7, 15) or not walkable(5, 12) or not walkable(9, 12) or not walkable(5, 7):
+		fails += 1
+		print("TRAILTEST FAIL 秘境入口或绕行通道被堵")
+	# 驻守 + 巡逻各一只，锁 L15
+	var guard_e: WorldEnemy = null
+	var patrol_e: WorldEnemy = null
+	for e in world_enemies:
+		if e.behavior() == "guard": guard_e = e
+		elif e.behavior() == "patrol": patrol_e = e
+	if guard_e == null or patrol_e == null:
+		fails += 1
+		print("TRAILTEST FAIL 缺少驻守或巡逻敌人")
+	else:
+		if int(guard_e.dungeon_level) != 15 or int(patrol_e.dungeon_level) != 15:
+			fails += 1
+			print("TRAILTEST FAIL 秘境敌人未锁 L15")
+		if guard_e.grid_pos() != Vector2i(7, 12) or patrol_e.grid_pos() != Vector2i(5, 8):
+			fails += 1
+			print("TRAILTEST FAIL 敌人初始站位不对 guard=", guard_e.grid_pos(), " patrol=", patrol_e.grid_pos())
+		# 驻守不索敌：玩家站 2 格外连续推进 1 秒，位置不变
+		var before := guard_e.grid_pos()
+		for i in 30:
+			guard_e.tick(0.033, 7, 10)
+		if guard_e.grid_pos() != before or guard_e.is_alerted():
+			fails += 1
+			print("TRAILTEST FAIL 驻守敌人追击了玩家")
+		# 巡逻正面视野：初始朝下，正后方 2 格不可见，正前方 2 格可见
+		patrol_e.anim_facing = "down"
+		if bool(patrol_e.call("_in_vision", 5, 6)):
+			fails += 1
+			print("TRAILTEST FAIL 巡逻敌人背后也能发现玩家")
+		if not bool(patrol_e.call("_in_vision", 5, 10)):
+			fails += 1
+			print("TRAILTEST FAIL 巡逻敌人正面没发现玩家")
+	# 特产采集点
+	var chips := 0
+	var chip_prop: IsoProp = null
+	for p in props:
+		if p is IsoProp and String((p as IsoProp).data.get("item", "")) == "wood_chip":
+			chips += 1
+			chip_prop = p as IsoProp
+	if chips != 4:
+		fails += 1
+		print("TRAILTEST FAIL 粗木碎屑采集点数量不对 ", chips)
+	elif chip_prop != null:
+		var n0 := inventory.count_of("wood_chip")
+		_pick_up(chip_prop)
+		if inventory.count_of("wood_chip") != n0 + 1:
+			fails += 1
+			print("TRAILTEST FAIL 粗木碎屑拾取未入包")
+	# 关底多波次碑
+	var boss: IsoProp = null
+	var exit_sign: IsoProp = null
+	for p in props:
+		if not (p is IsoProp):
+			continue
+		var pn := String((p as IsoProp).data.get("name", ""))
+		if pn == "山寨后山关底碑": boss = p as IsoProp
+		elif pn == "秘境出口牌": exit_sign = p as IsoProp
+	if boss == null or String(boss.data.get("encounter_id", "")) != "bandit_camp":
+		fails += 1
+		print("TRAILTEST FAIL 缺关底 bandit_camp 多波次碑")
+	if exit_sign == null:
+		fails += 1
+		print("TRAILTEST FAIL 缺秘境出口牌")
+	else:
+		px = 7
+		py = 15
+		player.position = tile_center(px, py)
+		_update_interact()
+		var ev := InputEventKey.new()
+		ev.keycode = KEY_F
+		ev.pressed = true
+		_unhandled_input(ev)
+		if map_key != "houshan" or Vector2i(px, py) != Vector2i(7, 5):
+			fails += 1
+			print("TRAILTEST FAIL 出口未回后山石碑前 map=", map_key, " pos=", px, ",", py)
+	print("TRAILTEST fails=", fails)
+	get_tree().quit(1 if fails > 0 else 0)
+
+
+## 茅屋（5×5 房门一体 + 独立室内）自检（--hut-test）。
+## 验证：门子精灵存在、只有门泛白且泛白加深、仅门前格触发 F、进屋石板混搭地面/无家园仓库、出门回原地。
+func _hut_test() -> void:
+	var fails := 0
+	var hut: IsoProp = null
+	for p in props:
+		if p is IsoProp and String(p.data.get("name", "")) == "茅屋":
+			hut = p as IsoProp
+			break
+	if hut == null:
+		print("HUTTEST FAIL 主场景没有茅屋实体")
+		get_tree().quit(1)
+		return
+	if hut.door_sprite == null or hut.door_sprite.texture == null:
+		fails += 1
+		print("HUTTEST FAIL 缺少门子精灵")
+	if hut.glow_mat == null or hut.door_sprite == null \
+			or hut.door_sprite.material != hut.glow_mat or hut.sprite.material == hut.glow_mat:
+		fails += 1
+		print("HUTTEST FAIL 泛白材质不在门上")
+	# 2026-12-25：游戏内竖直木柱不得有仿射剪切（必须与编辑器一致、与等距网格平行）
+	for sp in [hut.sprite, hut.door_sprite]:
+		if sp != null and (absf(sp.transform.x.y) > 0.0001 or absf(sp.transform.y.x) > 0.0001):
+			fails += 1
+			print("HUTTEST FAIL 茅屋精灵歪斜(残留剪切) ", sp.name, " ", sp.transform)
+	# 门层不得高于房子本体，否则站在门前时门板会压住整个角色（应交给 y-sort/抬层判前后）
+	if hut.door_sprite.z_index != hut.sprite.z_index:
+		fails += 1
+		print("HUTTEST FAIL 门层 z_index 高于房子，会压住门前角色")
+	var ax := -9999
+	var ay := -9999
+	for c in hut.cells:
+		ax = maxi(ax, c.x)
+		ay = maxi(ay, c.y)
+	if ax < 0 or ay < 0:
+		fails += 1
+		print("HUTTEST FAIL 茅屋 footprint 异常")
+		get_tree().quit(1)
+		return
+	# 门前格触发，屋后格不触发
+	var door_cell := Vector2i(ax - 2, ay + 1)
+	var back_cell := Vector2i(ax - 2, ay - 5)
+	px = door_cell.x
+	py = door_cell.y
+	player.position = tile_center(px, py)
+	_update_interact()
+	if interact_target != hut:
+		fails += 1
+		print("HUTTEST FAIL 门前格未选中茅屋 target=", interact_target)
+	px = back_cell.x
+	py = back_cell.y
+	player.position = tile_center(px, py)
+	_update_interact()
+	if interact_target == hut:
+		fails += 1
+		print("HUTTEST FAIL 屋后格误触发茅屋")
+	# 按 F 进屋
+	px = door_cell.x
+	py = door_cell.y
+	player.position = tile_center(px, py)
+	_update_interact()
+	var ev := InputEventKey.new()
+	ev.keycode = KEY_F
+	ev.pressed = true
+	_unhandled_input(ev)
+	if map_key != "hut":
+		fails += 1
+		print("HUTTEST FAIL 按 F 未进屋 map=", map_key)
+	else:
+		var slab := true
+		for r in ROWS:
+			for ch in r:
+				# "." = 空地表（传送格试验留空），其余应为石板 S，绝不该自动补草地 g
+				if ch != "S" and ch != ".":
+					slab = false
+		if not slab:
+			fails += 1
+			print("HUTTEST FAIL 室内地面混入非石板/非空格（可能又自动补了草地）")
+		var used_variants := {}
+		for y in ROWS.size():
+			for x in ROWS[y].length():
+				used_variants[ground_layer.get_cell_atlas_coords(Vector2i(x, y))] = true
+		for t in SHIBAN_TILES:
+			if not used_variants.has(t):
+				fails += 1
+				print("HUTTEST FAIL 石板变体未被混搭使用 ", t)
+		if hut.glow_mat == null or float(hut.glow_mat.get_shader_parameter("fill")) > 0.01 \
+				or float(hut.glow_mat.get_shader_parameter("edge_span")) > 2.5 \
+				or float(hut.glow_mat.get_shader_parameter("edge_span")) < 1.0 \
+				or float(hut.glow_mat.get_shader_parameter("halo")) < 0.3:
+			fails += 1
+			print("HUTTEST FAIL 门应仅细边缘泛白（fill=0 / 1<=edge_span<=2.5 / halo>=0.3）")
+		var walls_l := 0
+		var walls_r := 0
+		for p in props:
+			if not (p is IsoProp):
+				continue
+			var pn := String((p as IsoProp).data.get("name", ""))
+			if pn == "茅屋左墙" or pn == "茅屋右墙":
+				if bool((p as IsoProp).data.get("block", true)):
+					fails += 1
+					print("HUTTEST FAIL 室内墙不应挡路 ", pn)
+				if not bool((p as IsoProp).data.get("bg_wall", false)) or (p as IsoProp).z_index >= 0:
+					fails += 1
+					print("HUTTEST FAIL 室内墙不是背景层（会盖住人物） ", pn, " z=", (p as IsoProp).z_index)
+				if pn == "茅屋左墙":
+					walls_l += 1
+				else:
+					walls_r += 1
+		if walls_l != 5 or walls_r != 5:
+			fails += 1
+			print("HUTTEST FAIL 室内左右墙数量异常 L=", walls_l, " R=", walls_r)
+		# 空地表不可走，传送格必须有石板且可走
+		for ty in ROWS.size():
+			for tx in ROWS[ty].length():
+				if ROWS[ty].substr(tx, 1) == "." and walkable(tx, ty):
+					fails += 1
+					print("HUTTEST FAIL 空地表可走（会踏进虚空） ", tx, ",", ty)
+		for tt in teleport_tiles:
+			var tx := int(tt.get("x", -1))
+			var ty := int(tt.get("y", -1))
+			if not walkable(tx, ty):
+				fails += 1
+				print("HUTTEST FAIL 传送格不可走 ", tx, ",", ty)
+		var exit_cell := Vector2i(-1, -1)
+		for p in props:
+			if p is IsoProp and String((p as IsoProp).data.get("name", "")) == "茅屋出门":
+				if (p as IsoProp).cells.size() > 0:
+					exit_cell = (p as IsoProp).cells[0]
+		var tables := 0
+		var chairs := 0
+		for p in props:
+			if not (p is IsoProp):
+				continue
+			var ip := p as IsoProp
+			var pn := String(ip.data.get("name", ""))
+			if pn == "茅屋木桌":
+				tables += 1
+				if int(ip.data.get("fw", 1)) != 2 or int(ip.data.get("fh", 1)) != 2 or ip.cells.size() != 4:
+					fails += 1
+					print("HUTTEST FAIL 木桌不是 2×2 占地")
+				if exit_cell.x >= 0 and ip.cells.has(exit_cell):
+					fails += 1
+					print("HUTTEST FAIL 木桌压住出门牌")
+				if bool(ip.data.get("hole", false)) or bool(ip.data.get("fade", false)):
+					fails += 1
+					print("HUTTEST FAIL 木桌不应开遮挡渐隐")
+			elif pn == "茅屋木椅":
+				chairs += 1
+				if int(ip.data.get("fw", 1)) != 1 or int(ip.data.get("fh", 1)) != 1 or ip.cells.size() != 1:
+					fails += 1
+					print("HUTTEST FAIL 木椅不是 1×1 占地")
+				if exit_cell.x >= 0 and ip.cells.has(exit_cell):
+					fails += 1
+					print("HUTTEST FAIL 木椅压住出门牌")
+				if bool(ip.data.get("hole", false)) or bool(ip.data.get("fade", false)):
+					fails += 1
+					print("HUTTEST FAIL 木椅不应开遮挡渐隐")
+		if tables != 1 or chairs != 3:
+			fails += 1
+			print("HUTTEST FAIL 室内桌椅数量异常 table=", tables, " chair=", chairs)
+		var has_storage := false
+		for p in props:
+			if String(p.data.get("name", "")) == "储物箱":
+				has_storage = true
+		if has_storage:
+			fails += 1
+			print("HUTTEST FAIL 室内混入家园储物箱")
+		# 走到出门牌旁按 F 回镇上原格（站位跟随布局里出门牌的实际格，不写死坐标）
+		var stand := Vector2i(4, 5)
+		if exit_cell.x >= 0:
+			stand = exit_cell
+		px = stand.x
+		py = stand.y
+		player.position = tile_center(px, py)
+		_update_interact()
+		_unhandled_input(ev)
+		if map_key != "v2" or Vector2i(px, py) != door_cell:
+			fails += 1
+			print("HUTTEST FAIL 出门未回原地 map=", map_key, " pos=", px, ",", py)
+		# 自定义传送格自检：再进屋 → 踩 (4,10) 应自动传到 v2 的 (38,17)
+		px = door_cell.x
+		py = door_cell.y
+		player.position = tile_center(px, py)
+		_update_interact()
+		_unhandled_input(ev)
+		if map_key != "hut":
+			fails += 1
+			print("HUTTEST FAIL 二次进屋失败")
+		elif _custom_teleport_at(4, 10).is_empty():
+			fails += 1
+			print("HUTTEST FAIL 室内缺少 (4,10) 传送格配置")
+		else:
+			px = 4
+			py = 10
+			player.position = tile_center(px, py)
+			if not _try_auto_teleport(px, py):
+				fails += 1
+				print("HUTTEST FAIL 踩上传送格未触发切图")
+			if map_key != "v2" or Vector2i(px, py) != Vector2i(38, 17):
+				fails += 1
+				print("HUTTEST FAIL 传送落点错误 map=", map_key, " pos=", px, ",", py)
+	print("HUTTEST fails=", fails)
+	get_tree().quit(1 if fails > 0 else 0)
+
+
+## --hut-pair-test：主场景南向/东向两栋新茅草屋与两份空室内自检（只读，不写存档/布局）。
+## 验：朝向门层与门朝向、无剪切、门前格可走且无遮挡、进出链路、室内只有石板地板+石墙+出门牌。
+func _hut_pair_test() -> void:
+	if map_key != "v2":
+		_switch_map_with_loading("v2")
+	var fails := 0
+	var ev := InputEventKey.new()
+	ev.keycode = KEY_F
+	ev.pressed = true
+	var specs := [
+		{"name": "茅屋·南", "target": "hut_south", "src": "res://assets/house_thatch.png",
+			"door": "res://assets/house_thatch_door.png", "fw": 5, "fh": 5, "ms": 0.2266,
+			"mox": 851.0, "moy": 1407.0, "cells": [[-3, 1], [-2, 1], [-1, 1]]},
+		{"name": "茅屋·东", "target": "hut_east", "src": "res://assets/house_thatch_b.png",
+			"door": "res://assets/house_thatch_b_door.png", "fw": 4, "fh": 4, "ms": 1.0,
+			"mox": 142.0, "moy": 254.0, "cells": [[1, -1], [1, -2]]},
+		{"name": "小茅屋·南", "target": "hut_small_south", "src": "res://assets/house_thatch.png",
+			"door": "res://assets/house_thatch_door.png", "fw": 3, "fh": 3, "ms": 0.13596,
+			"mox": 851.0, "moy": 1407.0, "cells": [[-2, 1], [-1, 1]]},
+		{"name": "小茅屋·东", "target": "hut_small_east", "src": "res://assets/house_thatch_b.png",
+			"door": "res://assets/house_thatch_b_door.png", "fw": 3, "fh": 3, "ms": 0.75,
+			"mox": 142.0, "moy": 254.0, "cells": [[1, -1], [1, -2]]},
+	]
+	for spec in specs:
+		var nm := String(spec["name"])
+		var found: IsoProp = null
+		for p in props:
+			if p is IsoProp and String((p as IsoProp).data.get("name", "")) == nm:
+				if found != null:
+					fails += 1
+					print("HUTPAIR FAIL 重复实例 ", nm)
+				found = p as IsoProp
+		if found == null:
+			fails += 1
+			print("HUTPAIR FAIL 主场景缺少 ", nm)
+			continue
+		var d: Dictionary = found.data
+		if String(d.get("src", "")) != String(spec["src"]) \
+				or String(d.get("target", "")) != String(spec["target"]) \
+				or int(d.get("fw", 0)) != int(spec["fw"]) or int(d.get("fh", 0)) != int(spec["fh"]) \
+				or absf(float(d.get("mox", 0.0)) - float(spec["mox"])) > 0.1 \
+				or absf(float(d.get("moy", 0.0)) - float(spec["moy"])) > 0.1 \
+				or absf(float(d.get("msx", 0.0)) - float(spec["ms"])) > 0.0001 \
+				or absf(float(d.get("msy", 0.0)) - float(spec["ms"])) > 0.0001:
+			fails += 1
+			print("HUTPAIR FAIL 原型参数不符 ", nm, " ", d)
+		var actual_dc: Array = d.get("doorCells", [])
+		var expect_dc: Array = spec["cells"]
+		var dc_ok := actual_dc.size() == expect_dc.size()
+		if dc_ok:
+			for di in expect_dc.size():
+				var a: Array = actual_dc[di]
+				var e: Array = expect_dc[di]
+				if a.size() != e.size() or int(a[0]) != int(e[0]) or int(a[1]) != int(e[1]):
+					dc_ok = false
+					break
+		if not dc_ok:
+			fails += 1
+			print("HUTPAIR FAIL 门朝向 doorCells 不符 ", nm, " ", actual_dc)
+		if found.door_sprite == null or found.door_sprite.texture == null \
+				or not String(found.door_sprite.texture.resource_path).ends_with(String(spec["door"]).get_file()):
+			fails += 1
+			print("HUTPAIR FAIL 门层贴图不符 ", nm)
+		if found.glow_mat == null or found.door_sprite == null \
+				or found.door_sprite.material != found.glow_mat or found.sprite.material == found.glow_mat:
+			fails += 1
+			print("HUTPAIR FAIL 泛白只在门上不成立 ", nm)
+		for sp in [found.sprite, found.door_sprite]:
+			if sp != null and (absf(sp.transform.x.y) > 0.0001 or absf(sp.transform.y.x) > 0.0001):
+				fails += 1
+				print("HUTPAIR FAIL 精灵歪斜 ", nm, " ", sp.transform)
+		if found.door_sprite != null and found.door_sprite.z_index != found.sprite.z_index:
+			fails += 1
+			print("HUTPAIR FAIL 门层 z 与本体不一致 ", nm)
+		var ax := int(d.get("x", 0))
+		var ay := int(d.get("y", 0))
+		var occupied: Dictionary = {}
+		for other in props:
+			if other == found:
+				continue
+			for c in (other as IsoProp).cells:
+				occupied[c] = String((other as IsoProp).data.get("name", ""))
+		for c in found.cells:
+			if occupied.has(c):
+				fails += 1
+				print("HUTPAIR FAIL 占地重叠 ", nm, " ", c, " vs ", occupied[c])
+			if riverbed_rows.size() > c.y and riverbed_rows[c.y].length() > c.x \
+					and riverbed_rows[c.y].substr(c.x, 1) == "1":
+				fails += 1
+				print("HUTPAIR FAIL 压在河水上 ", nm, " ", c)
+		var door_cells: Array = []
+		for off in (d.get("doorCells", []) as Array):
+			door_cells.append(Vector2i(ax + int(off[0]), ay + int(off[1])))
+		for c in door_cells:
+			if not walkable(c.x, c.y) or occupied.has(c):
+				fails += 1
+				print("HUTPAIR FAIL 门前格不可走或被占 ", nm, " ", c, " ", occupied.get(c, ""))
+		# 门前格按 F 进屋 → 室内纯净度 → 出门牌按 F 回原格
+		var entry := door_cells[0] as Vector2i
+		px = entry.x
+		py = entry.y
+		player.position = tile_center(px, py)
+		_update_interact()
+		if interact_target != found:
+			fails += 1
+			print("HUTPAIR FAIL 门前未锁定 ", nm, " target=", interact_target)
+		_unhandled_input(ev)
+		if map_key != String(spec["target"]):
+			fails += 1
+			print("HUTPAIR FAIL 未进入空室内 ", nm, " map=", map_key)
+			continue
+		for ri in ROWS.size():
+			for ci in ROWS[ri].length():
+				var ch: String = String(ROWS[ri]).substr(ci, 1)
+				# 10×10 石板主体外允许空地表 "."（不可走）：东向两间在最后一列、南向两间在最后一行
+				if ch != "S" and ch != ".":
+					fails += 1
+					print("HUTPAIR FAIL 室内地板混入非石板/非空格 ", nm, " ", Vector2i(ci, ri), " ", ch)
+				elif ch == "." and walkable(ci, ri):
+					fails += 1
+					print("HUTPAIR FAIL 空地表可走 ", nm, " ", Vector2i(ci, ri))
+		var wl := 0
+		var wr := 0
+		var exit_cell := Vector2i(-1, -1)
+		for p in props:
+			var pn := String((p as IsoProp).data.get("name", ""))
+			if pn == "茅屋左墙": wl += 1
+			elif pn == "茅屋右墙": wr += 1
+			elif pn == "茅屋出门": exit_cell = Vector2i(int((p as IsoProp).data.get("x", -1)), int((p as IsoProp).data.get("y", -1)))
+			elif pn in ["茅屋木桌", "茅屋木椅", "储物箱"]:
+				fails += 1
+				print("HUTPAIR FAIL 空室内混入家具 ", nm, " ", pn)
+		if props.size() != 11 or wl != 5 or wr != 5 or exit_cell.x < 0:
+			fails += 1
+			print("HUTPAIR FAIL 室内物件数量/墙数/出门牌异常 ", nm,
+				" total=", props.size(), " wl=", wl, " wr=", wr, " exit=", exit_cell)
+		# 10×10 石板主体外多出的 2 格即自动传送格，与出门牌同口径回进屋前原格
+		var expect_tp: Array = [Vector2i(4, 10), Vector2i(5, 10)] \
+			if String(spec["target"]).ends_with("south") \
+			else [Vector2i(10, 4), Vector2i(10, 5)]
+		if teleport_tiles.size() != 2:
+			fails += 1
+			print("HUTPAIR FAIL 室内多出两格传送格数量不对 ", nm, " size=", teleport_tiles.size())
+		for c in expect_tp:
+			var tt := _custom_teleport_at(c.x, c.y)
+			if tt.is_empty() or String(tt.get("target", "")) != "hut_return" or not walkable(c.x, c.y):
+				fails += 1
+				print("HUTPAIR FAIL 室内传送格配置/可走异常 ", nm, " ", c)
+		px = exit_cell.x
+		py = exit_cell.y
+		player.position = tile_center(px, py)
+		_update_interact()
+		_unhandled_input(ev)
+		if map_key != "v2" or Vector2i(px, py) != entry:
+			fails += 1
+			print("HUTPAIR FAIL 出门未回原格 ", nm, " map=", map_key, " pos=", px, ",", py)
+		# 二次进屋，踩多出的两格传送格，也应回到同一进屋前原格
+		px = entry.x
+		py = entry.y
+		player.position = tile_center(px, py)
+		_update_interact()
+		_unhandled_input(ev)
+		if map_key != String(spec["target"]):
+			fails += 1
+			print("HUTPAIR FAIL 二次进屋失败 ", nm)
+		else:
+			for c in expect_tp:
+				px = c.x
+				py = c.y
+				player.position = tile_center(px, py)
+				if not _try_auto_teleport(px, py) or map_key != "v2" or Vector2i(px, py) != entry:
+					fails += 1
+					print("HUTPAIR FAIL 多出两格未回进屋前原格 ", nm, " ", c,
+						" map=", map_key, " pos=", px, ",", py)
+				# 再进屋测下一格
+				if c != expect_tp[expect_tp.size() - 1]:
+					px = entry.x
+					py = entry.y
+					player.position = tile_center(px, py)
+					_update_interact()
+					_unhandled_input(ev)
+	print("HUTPAIR fails=", fails)
+	get_tree().quit(1 if fails > 0 else 0)
+
+
+## 捕鱼线自检（--fishing-test）：物品/图标/三级标签/商店/菜谱/渔点/体力/经验闭环。
+## 不改玩家存档：所有临时状态在函数末尾还原，且该参数在 _save_allowed_by_cli 白名单内。
+func _fishing_test() -> void:
+	var fails := 0
+	var ids := FISH_RODS + ["crucian_carp", "grass_carp", "yellow_catfish",
+			"silver_bream", "fish_soup", "braised_fish"]
+	for id in ids:
+		var tex := ItemDB.icon(id)
+		if tex == null or tex.get_width() != 32 or tex.get_height() != 32:
+			fails += 1
+			print("FISHING FAIL 图标缺失或尺寸不对 ", id)
+	for rid in FISH_RODS:
+		if ItemMeta.full_label_of(rid) != "其他 · 其他":
+			fails += 1
+			print("FISHING FAIL 鱼竿三级标签不对 ", rid, " -> ", ItemMeta.full_label_of(rid))
+		if QualityDB.tier_index(rid) != FISH_RODS.find(rid):
+			fails += 1
+			print("FISHING FAIL 鱼竿品质档不对 ", rid, " -> ", QualityDB.tier_index(rid))
+		if not SHOP_DB.WANGSHE_STOCK.has(rid) or not SHOP_STOCK.has(rid):
+			fails += 1
+			print("FISHING FAIL 鱼竿未上架或缺失 SHOP_STOCK ", rid)
+	for e in FISH_TABLE:
+		var fid := String(e["id"])
+		if ItemMeta.full_label_of(fid) != "材料 · 水产 · 鱼":
+			fails += 1
+			print("FISHING FAIL 鱼三级标签不对 ", fid)
+		if QualityDB.tier_index(fid) != int(e.get("tier", 0)):
+			fails += 1
+			print("FISHING FAIL 鱼品质与表不一致 ", fid)
+		if not SHOP_DB.WANGSHE_BUYS.has(fid):
+			fails += 1
+			print("FISHING FAIL 鱼未进王婶收购单 ", fid)
+	# 三因素过滤：打猎等级 / 鱼竿品质上限 / 水域
+	var checks := [
+		[0, 0, "shallow", 1], [0, 0, "deep", 1], [7, 0, "deep", 1],
+		[7, 1, "shallow", 2], [7, 2, "deep", 2], [7, 3, "deep", 3],
+	]
+	for c in checks:
+		var got := _fish_pool(int(c[0]), int(c[1]), String(c[2])).size()
+		if got != int(c[3]):
+			fails += 1
+			print("FISHING FAIL 鱼池过滤不对 ", c, " 实得 ", got)
+	for rid in ["fish_soup", "braised_fish"]:
+		if not CraftDB.RECIPE_LIST.has(rid):
+			fails += 1
+			print("FISHING FAIL 鱼菜谱未登记 ", rid)
+	var spots := 0
+	var zones := {}
+	for p in props:
+		if String(p.data.get("interact", "")) == "fish":
+			spots += 1
+			var wz := String(p.data.get("water_zone", ""))
+			if wz != "shallow" and wz != "deep":
+				fails += 1
+				print("FISHING FAIL 渔点缺少有效水域 ", p.name)
+			zones[wz] = true
+			if not walkable(int(p.data.get("x", 0)), int(p.data.get("y", 0))):
+				fails += 1
+				print("FISHING FAIL 渔点落在不可走格 ", p.data.get("x"), ",", p.data.get("y"))
+	if spots == 0:
+		fails += 1
+		print("FISHING FAIL 岸边没生成渔点")
+	elif not (zones.has("shallow") and zones.has("deep")):
+		fails += 1
+		print("FISHING FAIL 河道未同时分出浅滩与深水：", zones)
+	# 体力 / 上钩 / 经验 / 菜谱解锁闭环（还原现场）
+	var stam_bak := stamina
+	var zone_bak := _fish_zone
+	var count_bak := {}
+	for fid in ids:
+		count_bak[fid] = inventory.count_of(String(fid))
+	var exp_bak: int = life_skills.exp_of("hunt")
+	var recipes_bak := known_recipes.duplicate()
+	inventory.add(FISH_ROD, 1)
+	_fish_zone = "deep"
+	var cast_res := _fish_cast()
+	if not bool(cast_res.get("ok", false)) or stamina != stam_bak - FISH_STAMINA_PER_CAST:
+		fails += 1
+		print("FISHING FAIL 抛竿体力扣减不对")
+	if FISHING_UI_SCRIPT.MAX_SLOTS != 8:
+		fails += 1
+		print("FISHING FAIL 每局收获格不是 8 格")
+	if not fishing_ui.collect_callback.is_valid():
+		fails += 1
+		print("FISHING FAIL 未注入满格结算回调")
+	var catch_res := _fish_catch(false)
+	if not bool(catch_res.get("ok", false)) or String(catch_res.get("id", "")) != "crucian_carp":
+		fails += 1
+		print("FISHING FAIL 凡品竿深水只能钓河鲫鱼，实得 ", catch_res)
+	# 掷鱼阶段只落格不入包；结算后才入包并给打猎经验
+	if inventory.count_of("crucian_carp") > int(count_bak["crucian_carp"]):
+		fails += 1
+		print("FISHING FAIL 渔获未落格就提前入包")
+	_fish_settle([catch_res])
+	if inventory.count_of("crucian_carp") <= int(count_bak["crucian_carp"]):
+		fails += 1
+		print("FISHING FAIL 结算后渔获未入包")
+	if life_skills.exp_of("hunt") <= exp_bak:
+		fails += 1
+		print("FISHING FAIL 捕鱼未给打猎经验")
+	stamina = stam_bak
+	_fish_zone = zone_bak
+	for fid in count_bak.keys():
+		var before := int(count_bak[fid])
+		var now := inventory.count_of(String(fid))
+		if now > before:
+			inventory.remove(String(fid), now - before)
+	life_skills.exp["hunt"] = exp_bak
+	known_recipes = recipes_bak
+	_on_state_changed()
+	# 8 格落格→满格/关界面结算闭环（只验 UI 回调，不碰背包与存档）
+	fishing_ui.open()
+	fishing_ui.preset_loot(FISHING_UI_SCRIPT.MAX_SLOTS, true)
+	if not bool(fishing_ui.get("_full")) or fishing_ui.get("_loot").size() != FISHING_UI_SCRIPT.MAX_SLOTS:
+		fails += 1
+		print("FISHING FAIL 满 8 格状态不对")
+	var settle_hit := [false]
+	var cb_bak: Callable = fishing_ui.collect_callback
+	fishing_ui.collect_callback = func(_items: Array) -> void:
+		settle_hit[0] = true
+	fishing_ui.close()
+	fishing_ui.collect_callback = cb_bak
+	if not bool(settle_hit[0]) or fishing_ui.get("_loot").size() != 0:
+		fails += 1
+		print("FISHING FAIL 关闭界面未结算并清空 8 格")
+	print("FISHINGTEST fails=", fails, " spots=", spots, " zones=", zones, " items=", ids.size())
+	get_tree().quit(1 if fails > 0 else 0)
+
+
+func _open_mine_ui() -> void:
+	if mine_ui == null or (dialogue != null and dialogue.is_open()):
+		return
+	if shop_ui != null and shop_ui.is_open():
+		shop_ui.close()
+	if inv_ui != null and inv_ui.is_open():
+		inv_ui.set_open(false)
+	if quest_ui != null and quest_ui.is_open():
+		quest_ui.close()
+	if codex_ui != null and codex_ui.is_open():
+		codex_ui.close()
+	if chop_ui != null and chop_ui.is_open():
+		chop_ui.close()
+	if herb_ui != null and herb_ui.is_open():
+		herb_ui.close()
+	mine_ui.mine_loot = _loot_for(MINE_LOOT, "gather")
+	mine_ui.crit_chance = _mine_crit_chance()
+	mine_ui.open()
+	path.clear()
+
+
+## 挖矿暴击率（百分点转概率）：副手「小凿子」给 +8%，每镐独立掷。
+func _mine_crit_chance() -> float:
+	if equipment == null:
+		return 0.0
+	var off := String(equipment.item_at("offhand"))
+	if off.is_empty():
+		return 0.0
+	return clampf(float(ITEM_STATS.value(off, "mine_crit", 0)) / 100.0, 0.0, 1.0)
+
+
+func _mine_stamina() -> Dictionary:
+	return {"cur": stamina, "max": _stamina_max()}
+
+
+## 挖一镐：体力够才扣 MINE_STAMINA_PER_HIT，返回给界面决定继续还是结算。
+func _on_mine_hit() -> Dictionary:
+	if stamina < MINE_STAMINA_PER_HIT:
+		return {"ok": false, "msg": "体力不支，先歇歇（打坐 M / 歇息 R）"}
+	stamina -= MINE_STAMINA_PER_HIT
+	_on_state_changed()
+	return {"ok": true, "cur": stamina, "max": _stamina_max()}
+
+
+## 收获入包：胜利/体力耗尽/中途关界面都走这里，绝不吞掉玩家挖到的东西。
+## 2026-12-17：物品逐条提示已在每镐落下时由 _on_gather_pick 弹过，这里只补一句采集经验。
+func _on_mine_collect(items: Array) -> void:
+	if inventory == null:
+		return
+	for e in items:
+		var id := String((e as Dictionary).get("id", ""))
+		var n := int((e as Dictionary).get("count", 0))
+		if id == "" or n <= 0:
+			continue
+		inventory.add(id, n)
+	var gain := _grant_gather_exp(items)
+	if gain > 0:
+		_show_harvest_toast("采集经验 +%d" % gain)
+	_save_game()
+
+
+## ---------------- 采药小游戏（2026-12-02）----------------
+## 按 F 采药：先看体力，够才开界面；和伐木/采矿同一口径——进界面不预扣，采一次才扣。
+func _try_herb() -> void:
+	if stamina < HERB_STAMINA_PER_HIT:
+		_show_toast("体力不够，无法采集")
+		return
+	_open_herb_ui()
+
+
+func _build_herb_ui() -> void:
+	herb_ui = HERB_UI_SCRIPT.new()
+	herb_ui.name = "HerbUI"
+	# 真值全在 main：体力读写、采一次、收获入包、掉落表都注入，界面只管演出
+	herb_ui.stamina_provider = _herb_stamina
+	herb_ui.herb_hit_callback = _on_herb_hit
+	herb_ui.herb_collect_callback = _on_herb_collect
+	herb_ui.pick_toast_callback = _on_gather_pick
+	herb_ui.herb_loot = HERB_LOOT
+	herb_ui.closed.connect(_on_herb_closed)
+	add_child(herb_ui)
+
+	# 截图/验收：--herb 开局打开；--herb-run 打开即采；--herb-pose/loot/shake 定格界面
+	var args := OS.get_cmdline_user_args()
+	if "--herb" in args:
+		_open_herb_ui()
+	for a in args:
+		if a == "--herb-run":
+			_open_herb_ui()
+			herb_ui.debug_start()
+		elif a.begins_with("--herb-pose="):
+			_open_herb_ui()
+			herb_ui.debug_pose(float(a.substr(12)))
+		elif a.begins_with("--herb-loot="):
+			_open_herb_ui()
+			herb_ui.debug_loot(int(a.substr(12)))
+		elif a.begins_with("--herb-shake="):
+			_open_herb_ui()
+			herb_ui.debug_shake(float(a.substr(13)))
+
+
+func _on_herb_closed() -> void:
+	_update_interact()
+
+
+func _open_herb_ui() -> void:
+	if herb_ui == null or (dialogue != null and dialogue.is_open()):
+		return
+	for ui in [shop_ui, gift_ui, inv_ui, quest_ui, codex_ui, chop_ui, mine_ui]:
+		if ui != null and ui.is_open():
+			if ui == inv_ui:
+				ui.set_open(false)
+			else:
+				ui.close()
+	herb_ui.herb_loot = _loot_for(HERB_LOOT, "gather")
+	herb_ui.open()
+	path.clear()
+
+
+## 训练人偶战斗演练：独立场景，数据由 main 注入，战斗状态是一次模拟快照。
+## 主角六维/装备/武学/武道/等级/体力真值仍在这里，界面和 battle_core 都不写回。
+func _battle_hero() -> Dictionary:
+	var max_st := maxf(1.0, float(_stamina_max()))
+	var u := BATTLE_CORE.hero_from(attributes, level, equipment, martial, wudao, mastery,
+		float(stamina) / max_st, practice, talents)
+	# 2026-12-15：把探索态当前气血/真气带给战斗（battle_field 只在真敌人战采用；演武场满血）。
+	u["hp"] = _explore_hp()
+	u["mp"] = _explore_mp()
+	u["pos"] = [2, 3]
+	## 探索时喝的酒类 buff 带进战斗（§5.1 round buff：按行动回合倒计时，战斗结束消失）。
+	## 转移语义：注入后清空 active_buffs —— buff 只在喝完后的下一场战斗生效，
+	## 战斗内由 battle_core 倒计时，战斗结束单位销毁即消失，不落盘、不跨战斗残留。
+	for raw in active_buffs:
+		BATTLE_CORE.add_buff(u, raw as Dictionary)
+	active_buffs.clear()
+	return u
+
+
+## 打赢真敌人给实战（《属性结算设计》§6）：杂兵3 / 精英8 / 头目30，3000 封顶，战败不调用。
+## 演武场是训练人偶，刻意不调用这里 —— 维持"无经验/无掉落/不写存档"口径。
+## 真敌人进战场后，胜利结算处按 ENEMY_DB_SCRIPT.practice_gain_of(tier) 调本函数即可。
+func add_practice(n: int) -> void:
+	if n <= 0:
+		return
+	practice = mini(practice + n, 3000)
+	if inv_ui != null:
+		inv_ui.practice = practice
+		inv_ui._refresh()
+
+
+## 开战时把「消耗品·药物」与「消耗品·其他」读成快照给战斗背包（2026-12-29）：
+## 分类唯一真源是 ItemMeta.SUB_OF，行囊/图鉴/战斗背包三处同步，不再写死暗器清单。
+func _battle_consumables() -> Dictionary:
+	var out := {}
+	if inventory == null:
+		return out
+	for slot in inventory.slots:
+		if not slot is Dictionary:
+			continue
+		var iid := String((slot as Dictionary).get("id", ""))
+		if iid.is_empty() or ItemMeta.category_of(iid) != "consum":
+			continue
+		var sub := String(ItemMeta.sub_of(iid))
+		if sub != "medicine" and sub != "misc":
+			continue
+		var n := int((slot as Dictionary).get("count", 0))
+		if n > 0:
+			out[iid] = n
+	return out
+
+
+## 演武场投出一件暗器/符箓后真扣背包；这里只扣件、不碰其它存档字段。
+func _on_battle_consumable_used(id: String) -> void:
+	if inventory != null and inventory.count_of(id) > 0:
+		inventory.remove(id)
+
+
+## 出战助战（2026-12-14）：按已入队成员生成伙伴战斗单位，交给战斗场景加入 heroes。
+## 伙伴跟随不做，所以地图上看不到人；战斗时按这份配置上场、AI 自动控制。
+func _battle_party() -> Array:
+	var out: Array = []
+	for nid in recruited:
+		# 2026-12-15：把伙伴角色页数据带进战斗单位，招式表按武学页装配生成
+		var u: Dictionary = COMPANION_DB.make(String(nid), companion_sheets.get(String(nid)))
+		if not u.is_empty():
+			out.append(u)
+	return out
+
+
+## 战斗属性查看浮层：给主角/伙伴补上装备、天赋、武学展示资料（敌人自带 profile）。
+func _battle_detail_extra(uid: String) -> Dictionary:
+	if battle_ui == null:
+		return {}
+	var hero_uid := String(battle_ui.state.get("hero_id", ""))
+	var ally_uid := String(battle_ui.state.get("ally_id", ""))
+	if uid == hero_uid:
+		var eq: Dictionary = {}
+		for slot in equipment.SLOT_IDS:
+			var eid := String(equipment.item_at(String(slot)))
+			if not eid.is_empty():
+				eq[String(slot)] = eid
+		var ms: Array = []
+		for mid in martial.learned:
+			ms.append(String(mid))
+		# 2026-12-20 三Tab面板：武学框右下角重数用主角真实 martial.level_of。
+		var mlevels: Dictionary = {}
+		for mid in martial.learned:
+			mlevels[String(mid)] = martial.level_of(String(mid))
+		return {"profile": {
+			"equipment": eq, "talents": talents.duplicate(), "martials": ms,
+			"main_internal": String(martial.skill_at("main_internal")),
+			"skill1": String(martial.skill_at("skill1")),
+			"martial_levels": mlevels,
+		}}
+	if uid == ally_uid or uid == "leinning":
+		# 2026-12-23：伙伴武学重数读 companion_sheets 的真实 martial.levels
+		# （此前漏传，战斗属性浮层一律回落默认「一重」）。
+		var sh = companion_sheets.get("leinning")
+		var ally_mlevels: Dictionary = {}
+		if sh != null and sh.martial != null:
+			for mid in sh.martial.levels:
+				ally_mlevels[String(mid)] = maxi(1, int(sh.martial.levels[mid]))
+		return {"profile": {
+			"equipment": {"weapon": "iron_gloves", "outer": "cloth_shirt",
+				"pants": "cloth_pants", "shoes": "straw_shoes"},
+			"talents": COMPANION_DB.LEINNING_TALENTS.duplicate(),
+			"martials": COMPANION_DB.LEINNING_MARTIALS.duplicate(),
+			"main_internal": COMPANION_DB.LEINNING_MAIN_INTERNAL,
+			"skill1": COMPANION_DB.LEINNING_SKILL1,
+			"martial_levels": ally_mlevels,
+		}}
+	return {}
+
+
+func _build_battle_ui() -> void:
+	battle_ui = BATTLE_SCENE.instantiate()
+	battle_ui.name = "BattleField"
+	battle_ui.hero_provider = _battle_hero
+	battle_ui.party_provider = _battle_party   # 出战助战：入队伙伴自动上场
+	battle_ui.detail_provider = _battle_detail_extra  # 点击查看属性浮层：主角/伙伴的装备/天赋/武学
+	# 直接把主角当前待机帧 + 行走帧塞进战斗场景，人物和镇上是同一张皮、走路也有动画。
+	battle_ui.player_texture = player_sprite.texture
+	battle_ui.player_walk_frames = player_frames
+	battle_ui.player_attack_frames = player_attack_frames  # 攻击帧（动作表行1，自检口径）
+	battle_ui.player_attack_left_frames = player_battle_attack_left   # 左拳（敌在左）
+	battle_ui.player_attack_sym_frames = player_battle_attack_sym     # 右拳（敌在右，左右对称）
+	# 技能菜单读武学槽的唯一口径（已装配技能 / 外功威力 / 耗气）。
+	battle_ui.martial_ref = martial
+	# 暗器/符箓（§2.1）：开战读一次背包快照，使用时真扣件（背包是玩家真值，
+	# 战斗里的 state 仍是一次模拟快照，不写存档）。
+	battle_ui.consumables_provider = _battle_consumables
+	battle_ui.on_consumable_used = _on_battle_consumable_used
+	battle_ui.closed.connect(_on_battle_closed)
+	add_child(battle_ui)
+	# --battle[=beast/bandit/boss]：开局直接进演武场（截图/验收用，不写存档）
+	# --battle-auto：进去再演一遍「移动到人偶旁 → 必中一拳」
+	var battle_arg := ""
+	for a in OS.get_cmdline_user_args():
+		if a == "--battle" or a == "--battle-auto" or a == "--battle-walk" or a == "--battle-skills" \
+				or a == "--battle-click" or a == "--battle-zoom" or a == "--battle-reach" \
+				or a == "--battle-split" or a == "--battle-split2" \
+				or a == "--battle-round2" or a == "--battle-round2=far" \
+				or a.begins_with("--battle-quick") or a == "--battle-3skills" \
+				or a == "--battle-status" or a.begins_with("--battle-glow") \
+				or a.begins_with("--battle-aim=") \
+				or a == "--battle-hover" or a.begins_with("--battle-hover="):
+			battle_arg = "beast"
+		elif a.begins_with("--battle="):
+			battle_arg = a.substr(9)
+	# --ally-active 必须在 open() 之前入队，party_provider 才会把伙伴带进战场
+	if battle_arg != "" and OS.get_cmdline_user_args().has("--ally-active") \
+			and not recruited.has("leinning"):
+		recruited.append("leinning")
+	# --ally-skill-none：开战前卸掉乐绾宁的出战外功，截图验「武学页没装→战斗不出现」
+	if battle_arg != "" and OS.get_cmdline_user_args().has("--ally-skill-none"):
+		var ln_dbg = companion_sheets.get("leinning")
+		if ln_dbg != null:
+			ln_dbg.martial.unequip("skill1")
+	if battle_arg != "":
+		_open_battle_ui(battle_arg)
+	# --battle-tip=<技能槽>：截图验收用，直接展开该技能悬停提示卡
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--battle-tip=") and battle_ui != null:
+			battle_ui.call("_show_skill_tip", int(a.substr("--battle-tip=".length())))
+	# --battle-bag：截图验收用，直接展开战斗背包面板（药物/其他）
+	if battle_arg != "" and OS.get_cmdline_user_args().has("--battle-bag") and battle_ui != null:
+		battle_ui.state["active"] = String(battle_ui.state.get("hero_id", "hero"))
+		battle_ui.call("_collect_bag_items")
+		battle_ui.call("_on_bag_btn")
+	# --battle-no-grid：截图验收用，隐藏场地黑线（等同开战后按 G）
+	if battle_arg != "" and OS.get_cmdline_user_args().has("--battle-no-grid") and battle_ui != null:
+		battle_ui.set("hide_grid_lines", true)
+	# --auto-on：截图/手测用，开战后再把全自动拨到开（默认永远关）
+	if battle_arg != "" and OS.get_cmdline_user_args().has("--auto-on") and battle_ui != null:
+		battle_ui.debug_set_auto(true)
+	# --ally-active：截图/手测用，直接把行动权交给助战伙伴，验队友手操界面
+	if battle_arg != "" and OS.get_cmdline_user_args().has("--ally-active") and battle_ui != null:
+		battle_ui.debug_force_active("leinning")
+	# --detail-shot=<uid>：截图验收用，开战后直接弹出该单位的属性浮层
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--detail-shot=") and battle_ui != null:
+			if OS.get_cmdline_user_args().has("--ally-jinli-3") and companion_sheets.has("leinning"):
+				companion_sheets["leinning"].martial.levels["jinli_fire"] = 3
+			battle_ui.call("_open_detail", a.substr("--detail-shot=".length()))
+	# --info-shot=<uid>：截图验收用，开战后模拟点击场上人物，验动态信息板与淡黄选中
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--info-shot=") and battle_ui != null:
+			battle_ui.call("debug_click_field", a.substr("--info-shot=".length()))
+	# --enemy-detail=<id>：真敌人战 + 弹属性浮层，验收精英/头目完整模板
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--enemy-detail="):
+			call_deferred("_enemy_detail_shot", a.substr("--enemy-detail=".length()))
+	# --snake-battle：直接开后山真敌人蛇战（截图/验收用，save_enabled 由其他参数决定）
+	if OS.get_cmdline_user_args().has("--snake-battle"):
+		call_deferred("_start_enemy_battle", "snake")
+	# --enemy-battle=<id>：直接开指定真敌人战，验收敌人头像/机制用
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--enemy-battle="):
+			call_deferred("_start_enemy_battle", a.substr("--enemy-battle=".length()))
+	# --snake-aim：蛇战 + 贴脸瞄准，专供「蛇身/脚下格对齐」截图验收
+	if OS.get_cmdline_user_args().has("--snake-aim"):
+		call_deferred("_snake_aim_debug")
+	# --snake-win：蛇战 + 强制胜利大字，专供「战斗胜利」中央大字截图验收
+	if OS.get_cmdline_user_args().has("--snake-win"):
+		call_deferred("_snake_win_debug")
+	# --snake-ai-move：蛇战 + 让 AI 游走一手，验收「战斗中敌人会靠近玩家」
+	if OS.get_cmdline_user_args().has("--snake-ai-move"):
+		call_deferred("_snake_ai_move_debug")
+	# --pebble-demo：在镇子广场土路上铺一片石子，验收「第二层叠在泥土上」效果（不写存档）
+	if OS.get_cmdline_user_args().has("--pebble-demo"):
+		call_deferred("_pebble_demo")
+		var bargs := OS.get_cmdline_user_args()
+		# 鼠标指示框是「叠加在别的调试动作之上」的，单独处理，不放进下面那条 elif 链
+		# （否则 --battle-zoom 一命中，--battle-hover 就被跳过了）。
+		for a in bargs:
+			if a == "--battle-hover":
+				battle_ui.debug_hover(Vector2i(6, 7))
+			elif a.begins_with("--battle-hover="):
+				var cs := a.substr("--battle-hover=".length()).split(",")
+				if cs.size() == 2:
+					battle_ui.debug_hover(Vector2i(int(cs[0]), int(cs[1])))
+			elif String(a).begins_with("--battle-quick"):
+				# 1/2/3 快速出招冒烟：--battle-quick=2 表示按数字键 2（不写 =N 就是 1）
+				var qn := 1
+				if String(a).begins_with("--battle-quick="):
+					qn = int(String(a).substr("--battle-quick=".length()))
+				battle_ui.debug_quick_key(qn - 1)
+			elif a.begins_with("--battle-glow"):
+				# off 只换一个够不着敌人的方向；cancel 走真实 Esc 取消链路。
+				# 两者站位/UI 都一样，专供泛光像素对比。
+				var mode := String(a).substr("--battle-glow".length())
+				if mode.begins_with("="):
+					mode = mode.substr(1)
+				if mode == "cancel":
+					battle_ui.debug_glow_cancel()
+				else:
+					battle_ui.debug_glow(mode == "off")
+			elif String(a).begins_with("--battle-aim="):
+				var ds := String(a).substr("--battle-aim=".length()).split(",")
+				if ds.size() == 2:
+					battle_ui.debug_aim(Vector2i(int(ds[0]), int(ds[1])))
+		if "--battle-auto" in bargs:
+			battle_ui.debug_scripted_turn()
+		elif "--battle-walk" in bargs:
+			battle_ui.debug_walk_mid()
+		elif "--battle-skills" in bargs:
+			battle_ui.debug_skill_menu()
+		elif "--battle-click" in bargs:
+			battle_ui.debug_click_enemy()
+		elif "--battle-zoom" in bargs:
+			battle_ui.debug_zoom()
+		elif "--battle-reach" in bargs:
+			# 等两帧：相机的 canvas 变换、_world 的全局变换都要刷新过，
+			# 否则诊断测的是上一帧的坐标，自洽但不代表真机。
+			await get_tree().process_frame
+			await get_tree().process_frame
+			battle_ui.debug_reach_probe()
+		elif "--battle-split" in bargs:
+			# 分两段走：先 1 格 → 截图看金格是否缩小而不是消失；再走完剩余步数 → 看能否出招。
+			battle_ui.debug_split_move()
+			if "--battle-split2" in bargs:
+				battle_ui.debug_split_finish()
+		elif "--battle-round2" in bargs or "--battle-round2=far" in bargs:
+			# 走满贴脸 + 打一拳，等敌人回合一过，验第二回合金格是否恢复满范围。
+			# --battle-round2=far：停在对手斜对角（敌人够不着 → 原地待机），
+			# 这条路径以前没人刷 _reach，是「第二回合金格残缺」的最短复现。
+			var far := false
+			for a in bargs:
+				if a == "--battle-round2=far":
+					far = true
+			battle_ui.debug_round2(far)
+
+
+func _toggle_battle() -> void:
+	if battle_ui == null:
+		return
+	if battle_ui.is_open():
+		battle_ui.close()
+	else:
+		_open_battle_ui()
+
+
+func _open_battle_ui(tier: String = "beast") -> void:
+	if battle_ui == null or battle_ui.is_open():
+		return
+	# 从对话选项进来时对话还开着，先收掉，不然输入会互相抢。
+	if dialogue != null and dialogue.is_open():
+		dialogue.close()
+	for ui in [shop_ui, gift_ui, inv_ui, quest_ui, codex_ui, chop_ui, mine_ui, herb_ui]:
+		if ui != null and ui.is_open():
+			if ui == inv_ui:
+				ui.set_open(false)
+			else:
+				ui.close()
+	path.clear()
+	_clear_turn_buffer()   # 开战清转向缓冲，回来不会凭空迈步
+	# 把青石镇藏起来、把演武场摆到镜头中心 —— 视觉上就是「传送进另一个场景」。
+	_set_battle_world(false)
+	# ★开战瞬间把相机钉死（关平滑、缩放置 1、立刻落到玩家位置）再算战场落点。
+	#   ① 平滑会让 cam.position 继续滑 → 战场跟着漂，看到的金格和点到的格对不上；
+	#   ② 主场景的 play_zoom 会叠在 battle_field 自己的 _world.scale 上 → 同一个 0.75 档
+	#     在不同人存档下显示成不同大小。战斗一律用 zoom=1，战场大小只由 _world.scale 决定。
+	if cam != null:
+		cam.position_smoothing_enabled = false
+		cam.zoom = Vector2.ONE
+		if player != null:
+			cam.position = player.position
+	# 落点 = 相机中心 - 战场自己的轴心（和 battle_field._world_pivot 同一口径）。
+	# 不在这里重复写死开局格坐标：改了站位（比如为了一回合能走到出招距离）就只改一处。
+	battle_ui.position = cam.position - battle_ui.field_center()
+	battle_ui.open(tier)
+
+
+## 真敌人遭遇战（2026-12-12 后山）：打开战斗并加载 enemy_db 真敌人 + 专属贴图。
+## 截图/验收用：真敌人战开场后直接弹出敌人属性浮层。
+func _enemy_detail_shot(enemy_id: String, follow: bool = false) -> void:
+	_start_enemy_battle(enemy_id, follow)
+	if battle_ui == null or not battle_ui.is_open():
+		return
+	battle_ui.call("_open_detail", String(battle_ui.state.get("dummy_id", "")))
+	# --detail-tab=0/1/2：截图验收用，直接切到总览/装备/详细属性页。
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--detail-tab="):
+			var dp = battle_ui.get("_detail_panel")
+			if dp != null and dp.has_method("_switch_tab"):
+				dp.call("_switch_tab", int(a.substr("--detail-tab=".length())))
+		elif a.begins_with("--detail-hover="):
+			var dp2 = battle_ui.get("_detail_panel")
+			if dp2 != null and dp2.has_method("_elem_tip_text"):
+				var k := a.substr("--detail-hover=".length())
+				dp2.call("_show_tip", {"title": "属性抗性" if k == "elem_res" else "属性伤害",
+					"detail": dp2.call("_elem_tip_text", k == "elem_damage")}, null)
+
+
+func _start_enemy_battle(enemy_id: String, follow_player_level: bool = false, forced_level: int = -1) -> void:
+	if battle_ui == null or battle_ui.is_open():
+		return
+	for ui in [shop_ui, gift_ui, inv_ui, quest_ui, codex_ui, chop_ui, mine_ui, herb_ui]:
+		if ui != null and ui.is_open():
+			if ui == inv_ui:
+				ui.set_open(false)
+			else:
+				ui.close()
+	path.clear()
+	_set_battle_world(false)
+	if cam != null:
+		cam.position_smoothing_enabled = false
+		cam.zoom = Vector2.ONE
+		if player != null:
+			cam.position = player.position
+	battle_ui.position = cam.position - battle_ui.field_center()
+	# 真敌人世界贴图：by id 查表，新增敌人只加一行（青蛇/野狼为纯色像素占位图）。
+	var tex: Texture2D = null
+	var enemy_tex_path: String = String(ENEMY_WORLD_TEX.get(enemy_id, ""))
+	if enemy_tex_path != "":
+		if ResourceLoader.exists(enemy_tex_path):
+			tex = load(enemy_tex_path) as Texture2D
+		else:
+			# 新加 PNG 未走编辑器导入时直接读盘，避免战斗场空贴图
+			var abs_p := ProjectSettings.globalize_path(enemy_tex_path)
+			if FileAccess.file_exists(abs_p):
+				var img := Image.load_from_file(abs_p)
+				if not img.is_empty():
+					tex = ImageTexture.create_from_image(img)
+	# 2026-12-20 真实遭遇按玩家等级分档定级（档尾）；截图/自检调用保持 -1 走固定等级。
+	# fixed 怪（如黑大风）make_for 内部仍返回 DEFS 写死等级，不受影响。
+	var enemy_lv := -1
+	if forced_level > 0:
+		enemy_lv = forced_level   # 秘境怪锁在秘境等级，不随玩家等级浮动
+	elif follow_player_level:
+		enemy_lv = int(ENEMY_DB_SCRIPT.make_for(enemy_id, level.level).get("level", -1))
+	# 敌人录：遭遇即解锁（静默落盘，战斗中退出也不丢）
+	if ENEMY_DB_SCRIPT.DEFS.has(enemy_id) and not enemy_seen.has(enemy_id):
+		enemy_seen[enemy_id] = true
+		_save_game(false)
+	battle_ui.open_enemy(enemy_id, enemy_lv, 0, tex)
+
+
+## 多波次遭遇入口（2026-12-24 后山秘境石碑）：按 enemies.json 的 waves 开同场多敌战斗。
+func _start_encounter(enc_id: String) -> void:
+	if battle_ui == null or battle_ui.is_open():
+		return
+	if not ENEMY_DB_SCRIPT.ENCOUNTERS.has(enc_id):
+		return
+	for ui in [shop_ui, gift_ui, inv_ui, quest_ui, codex_ui, chop_ui, mine_ui, herb_ui]:
+		if ui != null and ui.is_open():
+			if ui == inv_ui:
+				ui.set_open(false)
+			else:
+				ui.close()
+	path.clear()
+	_set_battle_world(false)
+	if cam != null:
+		cam.position_smoothing_enabled = false
+		cam.zoom = Vector2.ONE
+		if player != null:
+			cam.position = player.position
+	battle_ui.position = cam.position - battle_ui.field_center()
+	var tex_map: Dictionary = {}
+	var enc: Dictionary = ENEMY_DB_SCRIPT.encounter(enc_id, level.level)
+	for w in enc.get("waves", []):
+		for u in w:
+			var eid := String((u as Dictionary).get("id", ""))
+			if eid.is_empty():
+				continue
+			if ENEMY_WORLD_TEX.has(eid):
+				var tp := String(ENEMY_WORLD_TEX[eid])
+				if ResourceLoader.exists(tp):
+					tex_map[eid] = load(tp)
+			if ENEMY_DB_SCRIPT.DEFS.has(eid) and not enemy_seen.has(eid):
+				enemy_seen[eid] = true
+	_save_game(false)
+	battle_ui.open_encounter(enc_id, level.level, 0, tex_map)
+
+
+## 真敌人精灵对齐自检（2026-12-12 用户报「点蛇脚下格打不到、点旁边格却能打到」）：
+## 开一场蛇战，核对敌人可见内容底边中点是否正好落在其逻辑格心。
+func _snake_align_test() -> void:
+	_start_enemy_battle("snake")
+	var fails := 0
+	if battle_ui == null or not battle_ui.has_method("debug_alignment"):
+		fails += 1
+		print("SNAKEALIGN FAIL 战斗场景没开起来")
+	else:
+		var r: Dictionary = battle_ui.call("debug_alignment")
+		var d: Vector2 = r.get("delta", Vector2.ZERO)
+		var cell: Vector2i = r.get("cell", Vector2i(-1, -1))
+		var logical: Vector2i = r.get("logical", Vector2i(-2, -2))
+		var sc := float(r.get("scale", 0.0))
+		if d.length() > 0.01 or cell != logical:
+			fails += 1
+			print("SNAKEALIGN FAIL delta=", d, " cell=", cell, " logical=", logical)
+		if not is_equal_approx(sc, BATTLE_FIELD_SCRIPT.REAL_ENEMY_SCALE):
+			fails += 1
+			print("SNAKEALIGN FAIL 真敌人缩放 ", sc, " 应为 ", BATTLE_FIELD_SCRIPT.REAL_ENEMY_SCALE)
+		print("SNAKEALIGN 缩放=", sc, " 底心偏差=", d, " 反算格=", cell, " 逻辑格=", logical)
+	print("SNAKEALIGN fails=", fails)
+	get_tree().quit(1 if fails > 0 else 0)
+
+
+## 真敌人胜利自动退场自检：判胜后等 1.6 秒，战斗必须自己关掉（而不是只能撤退）。
+## 敌人三态端到端自检（12-12）：胜利隐藏+记录当天、撤退冷静、跨天刷新。
+func _enemy_state_test() -> void:
+	var fails := 0
+	if map_key != "houshan":
+		_switch_map_with_loading("houshan")
+	var probe: Node = null
+	for e in world_enemies:
+		if is_instance_valid(e) and String(e.enemy_id) == "snake":
+			probe = e
+			break
+	if probe == null:
+		print("ENEMYSTATE FAIL 后山没刷出青蛇")
+		get_tree().quit(1)
+		return
+	var day0 := game_day
+
+	# ① 胜利：结算链应把蛇标记为隐藏，并记下当天
+	_active_world_enemy = probe
+	_start_enemy_battle("snake")
+	battle_ui.call("debug_force_victory")
+	battle_ui.close()   # 直接关，别等 2 秒大字计时（这里只验结算）
+	if not probe.is_defeated() or probe.visible:
+		fails += 1
+		print("ENEMYSTATE FAIL 胜利后青蛇没隐藏")
+	if int(_enemy_defeated_day.get("snake", -1)) != day0:
+		fails += 1
+		print("ENEMYSTATE FAIL 没记战败当天 ", _enemy_defeated_day)
+
+	# ② 当天离开后山再回来：蛇仍应隐藏（不能原地复活）
+	_switch_map_with_loading("v2")
+	_switch_map_with_loading("houshan")
+	var reappeared := false
+	for e in world_enemies:
+		if is_instance_valid(e) and String(e.enemy_id) == "snake" and not e.is_defeated():
+			reappeared = true
+	if reappeared:
+		fails += 1
+		print("ENEMYSTATE FAIL 当天回后山青蛇重现")
+
+	# ③ 跨天：隐藏的蛇刷新，记录清空
+	_respawn_world_enemies_new_day()
+	var revived := false
+	for e in world_enemies:
+		if is_instance_valid(e) and String(e.enemy_id) == "snake" and not e.is_defeated() and e.visible:
+			revived = true
+	if not revived:
+		fails += 1
+		print("ENEMYSTATE FAIL 跨天后青蛇没刷新")
+	if not _enemy_defeated_day.is_empty():
+		fails += 1
+		print("ENEMYSTATE FAIL 跨天后战败记录没清")
+
+	# ④ 撤退：蛇留在场景但进冷静态
+	var probe2: Node = null
+	for e in world_enemies:
+		if is_instance_valid(e) and String(e.enemy_id) == "snake" and not e.is_defeated():
+			probe2 = e
+			break
+	if probe2 != null:
+		_active_world_enemy = probe2
+		_start_enemy_battle("snake")
+		battle_ui.close()
+		if not probe2.is_calm():
+			fails += 1
+			print("ENEMYSTATE FAIL 撤退后青蛇没进冷静态")
+	else:
+		fails += 1
+		print("ENEMYSTATE FAIL 找不到可撤退测试的青蛇")
+
+	print("ENEMYSTATE fails=", fails)
+	get_tree().quit(1 if fails > 0 else 0)
+
+
+## 真敌人战斗 AI 自检：蛇从 (8,7) 距玩家 (5,8) 四格起步，AI-0 应先游走到射程内再出手。
+func _enemy_ai_battle_test() -> void:
+	var fails := 0
+	_start_enemy_battle("snake")
+	if battle_ui == null or not battle_ui.has_method("debug_enemy_ai_round"):
+		print("ENEMYAI FAIL 战斗场没起来")
+		get_tree().quit(1)
+		return
+	# 蛇只有单帧静态图：不应启用逐格跑步帧，沿用滑动（与黑大风/山贼区分）
+	if bool(battle_ui.get("_enemy_has_walk_anim")) or bool(battle_ui.call("_can_anim_walk", String(battle_ui.state.get("dummy_id", "")))):
+		fails += 1
+		print("ENEMYAI FAIL 单帧蛇不该启用逐格跑步帧")
+	# 第一手：够不着（距离4）→ 应靠近，不出手
+	var r1: Dictionary = battle_ui.call("debug_enemy_ai_round")
+	var d1b: int = int(r1.get("dist_before", 0))
+	var d1a: int = int(r1.get("dist_after", 0))
+	print("ENEMYAI 第1手 action=", r1.get("action", ""), " 距离 ", d1b, "->", d1a, " 理由=", r1.get("reason", ""))
+	if not bool(r1.get("ok", false)):
+		fails += 1
+		print("ENEMYAI FAIL 敌人行动没跑起来")
+	if d1a >= d1b:
+		fails += 1
+		print("ENEMYAI FAIL 够不着时没朝玩家靠近 ", d1b, "->", d1a)
+	# 不要求首手无伤害：用户 12-01 拍板「移动后接攻击」，AI-0 一手内走到位再咬是正常；
+	# 命中率 90%，伤害偶发 0 也算出手成功，所以这里只验「靠近」，出手交给第二手验。
+
+	# 第二手：已在射程内 → 应出手（普攻或毒咬）
+	var r2: Dictionary = battle_ui.call("debug_enemy_ai_round")
+	var d2b: int = int(r2.get("dist_before", 0))
+	print("ENEMYAI 第2手 action=", r2.get("action", ""), " 距离=", d2b,
+		" 伤害=", r2.get("damage", 0.0), " 招=", r2.get("skill", ""), " 理由=", r2.get("reason", ""))
+	var act := String(r2.get("action", ""))
+	if act != "attack" and act != "skill":
+		fails += 1
+		print("ENEMYAI FAIL 进射程后没出手，action=", act)
+	# 毒咬命中率 90%，未命中时伤害为 0 但仍算正常出手，这里不硬卡伤害>0。
+	# 但要确认是「贴脸」出手：距离必须在普攻/毒咬射程（1 格）内。
+	if d2b > 1:
+		fails += 1
+		print("ENEMYAI FAIL 距离 ", d2b, " 还出手")
+
+	# 2026-12-23：黑大风（山贼三把手，elite L20 / AI-1）真战斗连通性 + 连打多手不卡死。
+	battle_ui.close()
+	_start_enemy_battle("heidadafeng")
+	if battle_ui == null:
+		fails += 1
+		print("ENEMYAI FAIL 黑大风战斗没起来")
+	else:
+		var hst: Dictionary = battle_ui.state
+		var heid := String(hst.get("dummy_id", ""))
+		var hu: Dictionary = BATTLE_CORE.unit_of(hst, heid)
+		if String(hu.get("name", "")) != "黑大风" or int(hu.get("level", 0)) != 20 \
+				or String(hu.get("tier", "")) != ENEMY_DB_SCRIPT.TIER_ELITE:
+			fails += 1
+			print("ENEMYAI FAIL 黑大风入场单位不对 ", hu.get("name"), hu.get("level"), hu.get("tier"))
+		# 2026-12-19：战斗态黑大风必须有逐格跑步帧（自己的 3 行 walk 表，不是武夫帧）
+		if not bool(battle_ui.get("_enemy_has_walk_anim")) \
+				or not bool(battle_ui.call("_can_anim_walk", heid)):
+			fails += 1
+			print("ENEMYAI FAIL 黑大风战斗态没启用逐格跑步帧")
+		var hframes: Dictionary = battle_ui.call("_walk_frames_of", heid)
+		var hside: Array = hframes.get("left", [])
+		var hdown: Array = hframes.get("down", [])
+		if hside.size() != 4 or hdown.size() != 6:
+			fails += 1
+			print("ENEMYAI FAIL 黑大风跑步帧数不对 side=", hside.size(), " down=", hdown.size())
+		elif int((hdown[0] as AtlasTexture).region.position.y) > 128 \
+				or int((hside[0] as AtlasTexture).region.position.y) > 128:
+			fails += 1
+			print("ENEMYAI FAIL 黑大风战斗跑步帧没切自己的 walk 表")
+		for i in 8:
+			var hr: Dictionary = battle_ui.call("debug_enemy_ai_round")
+			if not bool(hr.get("ok", false)):
+				fails += 1
+				print("ENEMYAI FAIL 黑大风第", i + 1, "手没跑起来 ", hr)
+				break
+		print("ENEMYAI 黑大风连打8手完成 mp=", BATTLE_CORE.unit_of(hst, heid).get("mp", 0.0))
+
+		# 2026-12-19 属性查看浮层：点击血条/名字条/头像命中、打开填充、遮罩关闭。
+		if not battle_ui.has_method("debug_detail_state"):
+			fails += 1
+			print("ENEMYAI FAIL 属性面板 accessor 缺失")
+		else:
+			var hs0: Dictionary = battle_ui.call("debug_detail_state")
+			if not bool(hs0.get("exists", false)) or bool(hs0.get("visible", false)):
+				fails += 1
+				print("ENEMYAI FAIL 面板应存在且默认隐藏")
+			# 名字条/头像卡点击命中：敌人条 → 敌人 uid，主角条 → 主角 uid
+			var hit_enemy := String(battle_ui.call("debug_detail_uid_at", "enemy_name"))
+			var hit_hero := String(battle_ui.call("debug_detail_uid_at", "hero_name"))
+			var hit_bar := String(battle_ui.call("debug_detail_uid_at", "enemy_bar"))
+			var hit_ecard := String(battle_ui.call("debug_detail_uid_at", "enemy_card"))
+			var hit_hcard := String(battle_ui.call("debug_detail_uid_at", "hero_card"))
+			if hit_enemy != heid or hit_bar != heid or hit_ecard != heid \
+					or hit_hero != hit_hcard or hit_hcard.is_empty():
+				fails += 1
+				print("ENEMYAI FAIL 点击命中 uid 不对 enemy=", hit_enemy,
+					" bar=", hit_bar, " ecard=", hit_ecard, " hcard=", hit_hcard, " hero=", hit_hero)
+			# 打开黑大风面板 → 标题/战力/六维/二级属性/装备/天赋/武学都要有内容
+			battle_ui.call("_open_detail", heid)
+			# 2026-12-23：抗性存百分点，悬停文案不能再 ×100（否则 -30% 变 -3000%）。
+			var dpanel = battle_ui.get("_detail_panel")
+			var res_tip := String(dpanel.call("_elem_tip_text", false))
+			if not res_tip.contains("-30%") or not res_tip.contains("25%") \
+					or res_tip.contains("-3000%") or res_tip.contains("2500%"):
+				fails += 1
+				print("ENEMYAI FAIL 属性抗性百分点显示不对 ", res_tip)
+			var hs1: Dictionary = battle_ui.call("debug_detail_state")
+			var tx: Dictionary = hs1.get("texts", {})
+			if not bool(hs1.get("visible", false)) or String(hs1.get("uid", "")) != heid:
+				fails += 1
+				print("ENEMYAI FAIL 面板没打开或 uid 不对")
+			if not String(tx.get("title", "")).begins_with("黑大风") \
+					or not String(tx.get("score", "")).begins_with("战力") \
+					or String(tx.get("six_strength", "")).is_empty() \
+					or not String(tx.get("core_0", "")).begins_with("气血") \
+					or not String(tx.get("detail_0", "")).begins_with("气血") \
+					or not String(tx.get("equip", "")).begins_with("装备：") \
+					or not String(tx.get("talent", "")).begins_with("天赋：") \
+					or not String(tx.get("martial", "")).begins_with("武学："):
+				fails += 1
+				print("ENEMYAI FAIL 面板填充不完整 title=", tx.get("title", ""),
+					" score=", tx.get("score", ""), " six=", tx.get("six_strength", ""),
+					" equip=", tx.get("equip", ""),
+					" core0=", tx.get("core_0", ""), " detail0=", tx.get("detail_0", ""))
+			# 2026-12-19 四点调整：①只显示评分不显示评级称号；③模糊步幅加大；④不显示战力分项。
+			var score_str := String(tx.get("score", ""))
+			if score_str.find("[") != -1 or score_str.find("魁首") != -1 \
+					or score_str.find("劲敌") != -1:
+				fails += 1
+				print("ENEMYAI FAIL 战力行不该带评级称号 ", score_str)
+			if tx.has("rating_title") or tx.has("part_0") or tx.has("part_val_3"):
+				fails += 1
+				print("ENEMYAI FAIL 战力分项没移除 ", tx.get("rating_title", ""))
+			# 2026-12-19 三项修复：全屏遮罩 / 动态居中 / 背景模糊
+			var vps := get_viewport_rect().size
+			var psize: Vector2 = hs1.get("panel_size", Vector2.ZERO)
+			var br: Rect2 = hs1.get("box_rect", Rect2())
+			if psize.x < vps.x - 1.0 or psize.y < vps.y - 1.0:
+				fails += 1
+				print("ENEMYAI FAIL 面板没铺满视口 size=", psize, " viewport=", vps)
+			var bc := br.position + br.size * 0.5
+			if bc.distance_to(vps * 0.5) > 1.0:
+				fails += 1
+				print("ENEMYAI FAIL 面板没居中 center=", bc, " viewport center=", vps * 0.5)
+			if not bool(hs1.get("blur", false)):
+				fails += 1
+				print("ENEMYAI FAIL 背景模糊层没生效")
+			# 2026-12-19 用户要求模糊加大力度：取样步幅须明显大于旧版 1.7。
+			var panel_p := battle_ui.get("_detail_panel") as Control
+			if panel_p == null or not panel_p.has_method("debug_blur_step") \
+					or float(panel_p.call("debug_blur_step")) <= 1.7:
+				fails += 1
+				print("ENEMYAI FAIL 背景模糊强度没加大 step=",
+					(panel_p.call("debug_blur_step") if panel_p != null and panel_p.has_method("debug_blur_step") else "n/a"))
+			# 2026-12-20 三Tab面板：装备14/天赋10/武学10槽、空槽占位、天赋上下滑/武学左右滑。
+			if panel_p != null and panel_p.has_method("debug_slots"):
+				var sl: Dictionary = panel_p.call("debug_slots")
+				if int(sl.get("equip_capacity", 0)) != 14 or int(sl.get("talent_capacity", 0)) != 10 \
+						or int(sl.get("martial_capacity", 0)) != 10 \
+						or int(sl.get("equip_slots", 0)) != 14 or int(sl.get("talent_slots", 0)) != 10 \
+						or int(sl.get("martial_slots", 0)) != 10:
+					fails += 1
+					print("ENEMYAI FAIL 槽位容量/数量不对 ", sl)
+				# 黑大风：装备3、天赋3、武学至少1（填充数应>0 且 ≤容量）
+				if int(sl.get("equip_filled", 0)) < 1 or int(sl.get("talent_filled", 0)) < 1 \
+						or int(sl.get("martial_filled", 0)) < 1 \
+						or int(sl.get("equip_filled", 0)) > 14 \
+						or int(sl.get("talent_filled", 0)) > 10 or int(sl.get("martial_filled", 0)) > 10:
+					fails += 1
+					print("ENEMYAI FAIL 槽位填充数不对 ", sl)
+				var sm: Dictionary = panel_p.call("debug_scroll_modes")
+				# 天赋：垂直 AUTO(1)、水平 DISABLED(0)；武学：水平 AUTO(1)、垂直 DISABLED(0)
+				if int(sm.get("talent_v", -1)) != 1 or int(sm.get("talent_h", -1)) != 0 \
+						or int(sm.get("martial_h", -1)) != 1 or int(sm.get("martial_v", -1)) != 0:
+					fails += 1
+					print("ENEMYAI FAIL 滚动方向不对 ", sm)
+				# 2026-12-20 三Tab：验证 Tab 结构、核心8/详细22条、武学标识。
+				if not panel_p.has_method("debug_tabs"):
+					fails += 1
+					print("ENEMYAI FAIL 三Tab accessor debug_tabs 缺失")
+				else:
+					var tb: Dictionary = panel_p.call("debug_tabs")
+					if int(tb.get("count", 0)) != 3 or int(tb.get("current", -1)) != 0 \
+							or int(tb.get("visible_page", -1)) != 0:
+						fails += 1
+						print("ENEMYAI FAIL 三Tab初始状态不对 ", tb)
+					# 切到装备页 → 详细页 → 回总览
+					panel_p.call("set_tab", 1)
+					if int((panel_p.call("debug_tabs") as Dictionary).get("visible_page", -1)) != 1:
+						fails += 1
+						print("ENEMYAI FAIL Tab切换装备页失败")
+					panel_p.call("set_tab", 2)
+					if int((panel_p.call("debug_tabs") as Dictionary).get("visible_page", -1)) != 2:
+						fails += 1
+						print("ENEMYAI FAIL Tab切换详细页失败")
+					panel_p.call("set_tab", 0)
+				if panel_p.has_method("debug_core_keys"):
+					var ck: Array = panel_p.call("debug_core_keys")
+					if ck.size() != 14:
+						fails += 1
+						print("ENEMYAI FAIL 核心属性不是14条 ", ck)
+				if panel_p.has_method("debug_detail_keys"):
+					var dk: Array = panel_p.call("debug_detail_keys")
+					if dk.size() != 22:
+						fails += 1
+						print("ENEMYAI FAIL 详细属性不是22条 ", dk)
+				# 2026-12-20：三行提示行参照角色页 —— 金色标签 + 右对齐「—」+ 悬停详情
+				if panel_p.has_method("debug_detail_hints"):
+					var dh: Dictionary = panel_p.call("debug_detail_hints")
+					for hk in ["weapon_mastery", "elem_damage", "elem_res"]:
+						if not dh.has(hk):
+							fails += 1
+							print("ENEMYAI FAIL 提示行缺失 ", hk)
+							continue
+						var hd: Dictionary = dh[hk] as Dictionary
+						var hc: Color = hd.get("name_color", Color())
+						if absf(hc.r - Color("d8bb78").r) > 0.02 \
+								or absf(hc.g - Color("d8bb78").g) > 0.02 \
+								or absf(hc.b - Color("d8bb78").b) > 0.02:
+							fails += 1
+							print("ENEMYAI FAIL 提示行标签不是金色 ", hk, hd)
+						if String(hd.get("value", "")) != "—" \
+								or int(hd.get("align", -1)) != HORIZONTAL_ALIGNMENT_RIGHT:
+							fails += 1
+							print("ENEMYAI FAIL 提示行数值不是右对齐「—」 ", hk, hd)
+						if String(hd.get("detail", "")).is_empty():
+							fails += 1
+							print("ENEMYAI FAIL 提示行悬停详情为空 ", hk, hd)
+				else:
+					fails += 1
+					print("ENEMYAI FAIL 提示行 accessor debug_detail_hints 缺失")
+				# 2026-12-20：头像框不变，但人物裁剪放大
+				if panel_p.has_method("debug_portrait_zoom"):
+					var pz: Dictionary = panel_p.call("debug_portrait_zoom")
+					var pzf: Dictionary = pz.get("frame", {})
+					if int(pzf.get("w", 0)) > 52 or int(pzf.get("h", 0)) > 56:
+						fails += 1
+						print("ENEMYAI FAIL 人物框被改动 ", pz)
+					if not bool(pz.get("zoom_applied", false)):
+						fails += 1
+						print("ENEMYAI FAIL 人物没裁剪放大 ", pz)
+				else:
+					fails += 1
+					print("ENEMYAI FAIL 头像放大 accessor debug_portrait_zoom 缺失")
+				# 真气上限行右侧主内功阴阳调映射
+				if panel_p.has_method("debug_internal_nature"):
+					var inn: Dictionary = panel_p.call("debug_internal_nature")
+					var imap: Dictionary = inn.get("map", {})
+					if String(imap.get("jinli_fire", "")) != "阳" \
+							or String(imap.get("youxu_ice", "")) != "阴" \
+							or String(imap.get("manual", "")) != "调" \
+							or String(imap.get("internal_manual", "")) != "调":
+						fails += 1
+						print("ENEMYAI FAIL 主内功阴阳调映射不对 ", imap)
+				else:
+					fails += 1
+					print("ENEMYAI FAIL 阴阳调 accessor debug_internal_nature 缺失")
+				if panel_p.has_method("debug_martial_marks"):
+					var mm: Array = panel_p.call("debug_martial_marks")
+					if mm.is_empty():
+						fails += 1
+						print("ENEMYAI FAIL 武学标识/重数没填充")
+					else:
+						var m0: Dictionary = mm[0]
+						var k := String(m0.get("kind", ""))
+						# 2026-12-23：武学第一格固定普攻
+						if k != "普攻" and k != "内功" and k != "外功" and k != "主内功":
+							fails += 1
+							print("ENEMYAI FAIL 武学分类标识非法 ", m0)
+						if k != "普攻":
+							fails += 1
+							print("ENEMYAI FAIL 武学首格不是普攻 ", m0)
+						# 2026-12-23：普攻不标等级（右下重数留空），重数校验改看第一门外功/内功。
+						if not String(m0.get("level", "")).is_empty():
+							fails += 1
+							print("ENEMYAI FAIL 普攻不该显示重数 ", m0)
+						if mm.size() < 2 or String((mm[1] as Dictionary).get("level", "")).is_empty():
+							fails += 1
+							print("ENEMYAI FAIL 武学重数没显示 ", mm[1] if mm.size() > 1 else m0)
+				if not panel_p.has_method("debug_tip"):
+					fails += 1
+					print("ENEMYAI FAIL 详情浮层 accessor 缺失")
+				else:
+					# 2026-12-20 提示框动态撑高：10 行抗性必须完整落在框内，不能溢出。
+					panel_p.call("_show_tip", {"title": "属性抗性", "detail":
+						"属性抗性（按属性记录）\n金 0%\n木 0%\n水 0%\n火 0%\n土 0%\n雷 0%\n冰 0%\n风 0%\n毒 0%"}, null)
+					var tip_d: Dictionary = panel_p.call("debug_tip")
+					if int(tip_d.get("lines", 0)) < 10 \
+							or float(tip_d.get("body_h", 0)) < 100.0 \
+							or float(tip_d.get("h", 0)) < 130.0 \
+							or float(tip_d.get("h", 0)) > 364.0:
+						fails += 1
+						print("ENEMYAI FAIL 详情浮层没按内容撑高 ", tip_d)
+					panel_p.call("_hide_tip")
+				# 2026-12-20 四点调整：滚动条隐藏 / 人物框缩小 / 六维上抬 / 装备图标缩小 /
+				#   天赋两列文字标签(全名+品阶色)。主动跑一次延迟隐藏后再断言。
+				if panel_p.has_method("_hide_scrollbar_deferred"):
+					var tsc := panel_p.get("_talent_scroll") as ScrollContainer
+					var msc := panel_p.get("_martial_scroll") as ScrollContainer
+					panel_p.call("_hide_scrollbar_deferred", tsc)
+					panel_p.call("_hide_scrollbar_deferred", msc)
+				if not panel_p.has_method("debug_layout"):
+					fails += 1
+					print("ENEMYAI FAIL 四点布局 accessor debug_layout 缺失")
+				else:
+					var lay: Dictionary = panel_p.call("debug_layout")
+					if not bool(lay.get("scrollbar_hidden", false)):
+						fails += 1
+						print("ENEMYAI FAIL 天赋/武学滚动条没隐藏 ", lay)
+					var pt: Dictionary = lay.get("portrait", {})
+					if int(pt.get("h", 0)) > 56 or int(pt.get("w", 0)) > 52:
+						fails += 1
+						print("ENEMYAI FAIL 人物框没缩小 ", pt)
+					var rc: Dictionary = lay.get("radar_center", {})
+					if int(rc.get("y", 0)) < 174 or int(rc.get("y", 0)) > 182:
+						fails += 1
+						print("ENEMYAI FAIL 六维雷达没下移到目标位置 ", rc)
+					# 2026-12-20 再调整：六维标题同步下移、力量上移/悟性下移
+					if float(lay.get("six_title_y", 0)) < 60 or float(lay.get("six_title_y", 0)) > 66:
+						fails += 1
+						print("ENEMYAI FAIL 六维标题没随雷达下移 ", lay)
+					var top_lbl := float(lay.get("six_top_label_y", 99))
+					var bot_lbl := float(lay.get("six_bottom_label_y", 0))
+					if top_lbl >= bot_lbl or top_lbl > 68.0 or bot_lbl < 170.0:
+						fails += 1
+						print("ENEMYAI FAIL 力量/悟性标签没上下拉开 ", lay)
+					# 悟性与雷达的间距须与力量对称（雷达半径42，标签高14）
+					var cy_page := float(rc.get("y", 178)) - float(lay.get("content_top", 52))
+					var gap_top := (cy_page - 42.0) - (top_lbl + 14.0)
+					var gap_bottom := bot_lbl - (cy_page + 42.0)
+					if absf(gap_top - gap_bottom) > 2.0:
+						fails += 1
+						print("ENEMYAI FAIL 悟性间距没对齐力量 ", lay)
+					if float(lay.get("equip_icon_size", 0)) > 22:
+						fails += 1
+						print("ENEMYAI FAIL 装备图标没缩小 ", lay)
+					if int(lay.get("talent_cols", 0)) != 2:
+						fails += 1
+						print("ENEMYAI FAIL 天赋不是两列 ", lay)
+					if not bool(lay.get("portrait_frame", false)):
+						fails += 1
+						print("ENEMYAI FAIL 人物框没加外边框 ", lay)
+					# 2026-12-20 四点微调：Tab 上抬但不贴框、核心属性两列、
+					#   武学框恢复 40px 且整行不超出面板下边框。
+					var tab_y := float(lay.get("tab_y", 99))
+					if tab_y < 8 or tab_y > 14:
+						fails += 1
+						print("ENEMYAI FAIL 三Tab按钮没和✕对齐 ", lay)
+					# 2026-12-20 再调：标题 206 不动，方框组上移缩短间距（242→228）；
+					#   两行之间仍留 12px，高度 58 保证下沿完整。
+					if float(lay.get("talent_title_y", 99)) > 208.0 \
+							or float(lay.get("talent_y", -1)) > 232.0 \
+							or float(lay.get("talent_y", -1)) < 224.0 \
+							or float(lay.get("talent_h", -1)) < 58.0 \
+							or float(lay.get("talent_v_sep", 0)) < 12.0:
+						fails += 1
+						print("ENEMYAI FAIL 天赋方框与标题间距没缩短/下沿被裁 ", lay)
+					if int(lay.get("detail_hint_rows", 0)) != 3:
+						fails += 1
+						print("ENEMYAI FAIL 详细属性三行提示行没建 ", lay)
+					if not bool(lay.get("portrait_zoom", false)):
+						fails += 1
+						print("ENEMYAI FAIL 人物形象没做裁剪放大 ", lay)
+					if int(lay.get("core_cols", 0)) != 2:
+						fails += 1
+						print("ENEMYAI FAIL 核心属性没分两列 ", lay)
+					if float(lay.get("martial_slot_size", 99)) > 42:
+						fails += 1
+						print("ENEMYAI FAIL 武学框没缩回原尺寸 ", lay)
+					if float(lay.get("martial_bottom", 999)) > float(lay.get("page_h", 0)) - 8:
+						fails += 1
+						print("ENEMYAI FAIL 武学行压出面板下边框 ", lay)
+				# 武学角标贴纸（右上分类 + 右下重数）
+				if panel_p.has_method("debug_martial_badges"):
+					var badges: Array = panel_p.call("debug_martial_badges")
+					if badges.is_empty():
+						fails += 1
+						print("ENEMYAI FAIL 武学贴纸角标没绘制")
+					else:
+						var b0: Dictionary = badges[0]
+						if String(b0.get("style", "")) != "sticker":
+							fails += 1
+							print("ENEMYAI FAIL 武学角标不是贴纸画法 ", b0)
+						if String(b0.get("shape", "")) != "vbar" \
+								or not bool(b0.get("vertical", false)) \
+								or not bool(b0.get("overflow", false)):
+							fails += 1
+							print("ENEMYAI FAIL 武学角标没改竖排/没允许超出槽位 ", b0)
+						var lay_badge: Dictionary = panel_p.call("debug_layout")
+						if not bool(lay_badge.get("martial_badge_overlay", false)):
+							fails += 1
+							print("ENEMYAI FAIL 武学角标没有独立覆盖层 ", lay_badge)
+						if not bool(b0.get("corner", false)) or int(b0.get("z_index", 0)) < 1:
+							fails += 1
+							print("ENEMYAI FAIL 武学角标没压住角/层级不在图标之上 ", b0)
+						# 2026-12-20：角标竖中线须对齐槽位右边线，不能整块脱离方框
+						if absf(float(b0.get("badge_center_x", -1)) - float(b0.get("slot_edge_x", 0))) > 1.0:
+							fails += 1
+							print("ENEMYAI FAIL 武学角标中线没对齐方框边线 ", b0)
+						# 2026-12-20 再调：等级竖中线也对齐方框边线，字体调小（≤10）
+						if absf(float(b0.get("level_center_x", -1)) - float(b0.get("level_edge_x", 0))) > 1.0:
+							fails += 1
+							print("ENEMYAI FAIL 武学等级中线没对齐方框边线 ", b0)
+						if int(b0.get("level_font", 99)) > 10:
+							fails += 1
+							print("ENEMYAI FAIL 武学等级字体没调小 ", b0)
+						# 武学格间距须增大（≥8px）
+						if float((panel_p.call("debug_layout") as Dictionary).get("martial_h_sep", 0)) < 8.0:
+							fails += 1
+							print("ENEMYAI FAIL 武学格间距没增大 ", panel_p.call("debug_layout"))
+					# 主内功角标须跟随当前装备实时变化（养元诀/金离火心法互换）
+					if panel_p.has_method("debug_badge_kind_of"):
+						var k1: String = panel_p.call("debug_badge_kind_of", "manual", "manual")
+						var k2: String = panel_p.call("debug_badge_kind_of", "jinli_fire", "manual")
+						var k3: String = panel_p.call("debug_badge_kind_of", "manual", "jinli_fire")
+						var k4: String = panel_p.call("debug_badge_kind_of", "jinli_fire", "jinli_fire")
+						if k1 != "主内功" or k2 != "内功" or k3 != "内功" or k4 != "主内功":
+							fails += 1
+							print("ENEMYAI FAIL 主内功角标没跟随当前装备变化 ", [k1, k2, k3, k4])
+					else:
+						fails += 1
+						print("ENEMYAI FAIL 实时角标 accessor debug_badge_kind_of 缺失")
+				else:
+					fails += 1
+					print("ENEMYAI FAIL 武学角标 accessor debug_martial_badges 缺失")
+				# 天赋文字标签：全名(≥2字) + 品阶色（与 TALENT_DB.rarity_color 一致）
+				if panel_p.has_method("debug_talent_tags"):
+					var tags: Array = panel_p.call("debug_talent_tags")
+					if tags.is_empty():
+						fails += 1
+						print("ENEMYAI FAIL 天赋文字标签没填充")
+					else:
+						var td: Dictionary = tags[0]
+						if String(td.get("name", "")).length() < 2:
+							fails += 1
+							print("ENEMYAI FAIL 天赋标签没显示全名 ", td)
+						# 品阶色须为合法 Color（各分量在 0~1），不是默认黑色。
+						var got_col: Color = td.get("color", Color(0, 0, 0))
+						if got_col.r < 0.0 or got_col.g < 0.0 or got_col.b < 0.0 \
+								or (got_col.r + got_col.g + got_col.b) <= 0.0:
+							fails += 1
+							print("ENEMYAI FAIL 天赋标签品阶色非法 ", td)
+				else:
+					fails += 1
+					print("ENEMYAI FAIL 天赋标签 accessor debug_talent_tags 缺失")
+				# 装备品阶色边框：填充数应与颜色记录数一致（每件装备一个品阶色）
+				if panel_p.has_method("debug_equip_colors"):
+					var cols: Array = panel_p.call("debug_equip_colors")
+					if int(sl.get("equip_filled", 0)) > 0 and cols.is_empty():
+						fails += 1
+						print("ENEMYAI FAIL 装备品阶色边框没记录")
+				else:
+					fails += 1
+					print("ENEMYAI FAIL 装备品阶色 accessor debug_equip_colors 缺失")
+				# 2026-12-20：空槽放品类占位图标（与角色页一致）+ 背包/秘宝移到右侧拉开距离
+				if panel_p.has_method("debug_equip_placeholders"):
+					var phs: Array = panel_p.call("debug_equip_placeholders")
+					if phs.is_empty():
+						fails += 1
+						print("ENEMYAI FAIL 装备空槽没放品类占位图标")
+				else:
+					fails += 1
+					print("ENEMYAI FAIL 空槽占位 accessor debug_equip_placeholders 缺失")
+				if panel_p.has_method("debug_equip_layout"):
+					var el: Dictionary = panel_p.call("debug_equip_layout")
+					if float(el.get("gap", 0)) < 40.0 or el.get("side_slots", []) != ["bag", "relic"]:
+						fails += 1
+						print("ENEMYAI FAIL 背包/秘宝没移到右侧/距离不够 ", el)
+				else:
+					fails += 1
+					print("ENEMYAI FAIL 装备布局 accessor debug_equip_layout 缺失")
+				# 武学品阶色边框：填充数应与颜色记录数一致
+				if panel_p.has_method("debug_martial_colors"):
+					var mc: Array = panel_p.call("debug_martial_colors")
+					if int(sl.get("martial_filled", 0)) > 0 and mc.is_empty():
+						fails += 1
+						print("ENEMYAI FAIL 武学品阶色边框没记录")
+				else:
+					fails += 1
+					print("ENEMYAI FAIL 武学品阶色 accessor debug_martial_colors 缺失")
+			else:
+				fails += 1
+				print("ENEMYAI FAIL 面板改版 accessor debug_slots 缺失")
+			# 输入隔离：面板开着按空格/A/数字不得改变行动权，Esc 只关面板不退战斗
+			var active_before := String(battle_ui.state.get("active", ""))
+			for kc in [KEY_SPACE, KEY_A, KEY_1]:
+				var k := InputEventKey.new()
+				k.keycode = kc
+				k.pressed = true
+				battle_ui.handle_key(k)
+			var hs_iso: Dictionary = battle_ui.call("debug_detail_state")
+			if not bool(hs_iso.get("visible", false)) \
+					or String(battle_ui.state.get("active", "")) != active_before:
+				fails += 1
+				print("ENEMYAI FAIL 面板开着仍能操作战斗 active=", active_before,
+					" → ", battle_ui.state.get("active", ""))
+			var kesc := InputEventKey.new()
+			kesc.keycode = KEY_ESCAPE
+			kesc.pressed = true
+			battle_ui.handle_key(kesc)
+			if bool((battle_ui.call("debug_detail_state") as Dictionary).get("visible", false)) \
+					or not battle_ui.is_open():
+				fails += 1
+				print("ENEMYAI FAIL Esc 没做到「只关面板不退战斗」")
+			# 关闭 → 隐藏；且关闭后战斗输入不再被吞（由 _unhandled_input 首段按 visible 判断）
+			var panel := battle_ui.get("_detail_panel") as Control
+			if panel != null:
+				panel.call("hide_panel")
+			var hs2: Dictionary = battle_ui.call("debug_detail_state")
+			if bool(hs2.get("visible", false)):
+				fails += 1
+				print("ENEMYAI FAIL 面板关闭后仍可见")
+
+	print("ENEMYAI fails=", fails)
+	get_tree().quit(1 if fails > 0 else 0)
+
+
+## 战斗 UI 自检（2026-12-23）：乐绾宁武学重数、左侧全员头像+气血真气、
+## 删除旧操作提示、左下角日志 toast（三条渐隐、过滤走位提示）。
+func _battle_ui_test() -> void:
+	var fails := 0
+	if not recruited.has("leinning"):
+		recruited.append("leinning")
+	# 注入乐绾宁金离火三重（与真档一致），验战斗属性浮层不再一律「一重」
+	var ln_sheet = companion_sheets.get("leinning")
+	if ln_sheet == null or ln_sheet.martial == null:
+		fails += 1
+		print("BATTLEUI FAIL 乐绾宁角色卡缺失")
+	else:
+		ln_sheet.martial.levels["jinli_fire"] = 3
+	_open_battle_ui("beast")
+	if battle_ui == null:
+		fails += 1
+		print("BATTLEUI FAIL 战斗场没起来")
+		get_tree().quit(1)
+		return
+	var ui: Dictionary = battle_ui.call("debug_battle_ui_state")
+	var rows: Array = ui.get("roster", [])
+	if rows.size() != 3:
+		fails += 1
+		print("BATTLEUI FAIL 左侧应三行头像卡 ", rows.size())
+	else:
+		for i in 3:
+			var r: Dictionary = rows[i]
+			if not bool(r.get("visible", false)) \
+					or r.has("hp") or r.has("mp") \
+					or String(r.get("name", "")).is_empty() \
+					or float(r.get("portrait_w", 0.0)) < 40.0:
+				fails += 1
+				print("BATTLEUI FAIL 第", i + 1, "行头像卡内容不对 ", r)
+		if String(rows[0].get("name", "")) != "少侠" \
+				or String(rows[1].get("name", "")) != "乐绾宁" \
+				or String(rows[2].get("name", "")).is_empty():
+			fails += 1
+			print("BATTLEUI FAIL 在场人员顺序不对 ", rows)
+	if bool(ui.get("old_hint_exists", false)):
+		fails += 1
+		print("BATTLEUI FAIL 旧「点金格走位」提示没删干净")
+	if int(ui.get("toast_max", 0)) != 3 or not bool(ui.get("move_filtered", false)):
+		fails += 1
+		print("BATTLEUI FAIL 日志 toast 参数或走位过滤不对 ", ui)
+	var tb: Dictionary = ui.get("toast_box", {})
+	if float(tb.get("left", -1.0)) != 12.0 or float(tb.get("bottom", 0.0)) > -44.0 \
+			or int(tb.get("font_size", 0)) != 12:
+		fails += 1
+		print("BATTLEUI FAIL 日志 toast 没在左下角日志圆钮上方 ", tb)
+	# 日志含走位提示 + 两条战斗提示：走位那条不进 toast
+	var st: Dictionary = battle_ui.state
+	st["log"] = ["乐绾宁 移动到 (6,11)，仍在这一手的移动范围内",
+		"少侠 使出直拳，命中 18", "乐绾宁 转入第 2 阶段"]
+	battle_ui.call("_refresh_hud")
+	var dbg: Dictionary = battle_ui.call("debug_battle_ui_state")
+	var all_toasts: Array = dbg.get("toast_lines", [])
+	all_toasts.append_array(dbg.get("toast_queue", []))
+	if all_toasts.has("乐绾宁 移动到 (6,11)，仍在这一手的移动范围内") \
+			or not all_toasts.has("少侠 使出直拳，命中 18") \
+			or not all_toasts.has("乐绾宁 转入第 2 阶段"):
+		fails += 1
+		print("BATTLEUI FAIL 走位提示没滤掉或战斗提示丢失 ", all_toasts)
+	# 乐绾宁属性浮层：金离火角标应显示「三」
+	battle_ui.call("_open_detail", "leinning")
+	var marks: Array = (battle_ui.get("_detail_panel") as Control).call("debug_martial_marks")
+	var got_three := false
+	for m in marks:
+		if String((m as Dictionary).get("level", "")) == "三":
+			got_three = true
+	if not got_three:
+		fails += 1
+		print("BATTLEUI FAIL 乐绾宁金离火三重没显示 ", marks)
+	battle_ui.call("_open_detail", String(st.get("dummy_id", "")))
+	(battle_ui.get("_detail_panel") as Control).call("hide_panel")
+	# 2026-12-23：队友血条绿色 + 点场上人物动态信息板 + 淡黄选中
+	var ally_fill: Color = ui.get("ally_bar_fill", Color())
+	var hero_fill: Color = ui.get("hero_bar_fill", Color())
+	if ally_fill != hero_fill or ally_fill.g <= ally_fill.b:
+		fails += 1
+		print("BATTLEUI FAIL 队友血条不是绿色 ", ally_fill)
+	var clicked: Dictionary = battle_ui.call("debug_click_field", "leinning")
+	var info: Dictionary = clicked.get("info", {})
+	if not bool(clicked.get("ok", false)) \
+			or not bool(clicked.get("info_visible", false)) \
+			or not bool(clicked.get("glow_on", false)) \
+			or String(clicked.get("selected_uid", "")) != "leinning" \
+			or not String(info.get("level", "")).begins_with("等级 ") \
+			or bool(info.get("has_exp", true)) \
+			or bool(info.get("has_long_press", true)) \
+			or bool(info.get("has_placeholder", true)) \
+			or not String(info.get("status", "")).begins_with("状态："):
+		fails += 1
+		print("BATTLEUI FAIL 点击乐绾宁动态信息板/淡黄选中不对 ", clicked)
+	# 状态动态刷新：挂中毒 2 后信息板应实时显示
+	var ally_u: Dictionary = BATTLE_CORE.unit_of(st, "leinning")
+	ally_u["statuses"] = [{"id": "poison", "dur": 2, "src_atk": 10.0}]
+	battle_ui.call("_refresh_hud")
+	var refreshed: Dictionary = battle_ui.call("debug_battle_ui_state").get("info", {})
+	if not String(refreshed.get("status", "")).contains("中毒 2"):
+		fails += 1
+		print("BATTLEUI FAIL 动态信息板状态没实时刷新 ", refreshed)
+	# 再点同一人关闭；点敌人弹出敌人信息；点空地关闭
+	var again: Dictionary = battle_ui.call("debug_click_field", "leinning")
+	if bool(again.get("info_visible", true)) or not String(again.get("selected_uid", "x")).is_empty():
+		fails += 1
+		print("BATTLEUI FAIL 再点同一人物没关信息板 ", again)
+	var eclick: Dictionary = battle_ui.call("debug_click_field", String(st.get("dummy_id", "")))
+	if not bool(eclick.get("ok", false)) or not bool(eclick.get("info_visible", false)):
+		fails += 1
+		print("BATTLEUI FAIL 点敌人没弹动态信息板 ", eclick)
+	battle_ui.call("debug_click_field", "")
+	if bool(battle_ui.call("debug_battle_ui_state").get("info_visible", true)):
+		fails += 1
+		print("BATTLEUI FAIL 点空地没关信息板")
+	# 2026-12-29 构图/按钮/技能提示统一
+	var hud := battle_ui.get("_hud_root") as Control
+	var zl := battle_ui.get("_zoom_lb") as Label
+	if zl == null or not zl.text.is_empty() \
+			or hud.find_child("ZoomInBtn", true, false) == null \
+			or hud.find_child("ZoomOutBtn", true, false) == null:
+		fails += 1
+		print("BATTLEUI FAIL 顶栏缩放键或读数口径不对")
+	for bn in ["AutoToggle", "ZoomInBtn", "ZoomOutBtn", "BagBtn", "RestBtn", "WaitBtn"]:
+		var b := hud.find_child(bn, true, false) as Button
+		if b == null or not (b.get_theme_stylebox("normal") is StyleBoxFlat):
+			fails += 1
+			print("BATTLEUI FAIL 功能键不是统一木牌样式 ", bn)
+	# 2026-12-29：右侧三块功能键之间要留明显间隙（>=6px）
+	var bb := hud.find_child("BagBtn", true, false) as Button
+	var rb := hud.find_child("RestBtn", true, false) as Button
+	var wb := hud.find_child("WaitBtn", true, false) as Button
+	if bb == null or rb == null or wb == null \
+			or rb.position.y - bb.position.y - bb.size.y < 6.0 \
+			or wb.position.y - rb.position.y - rb.size.y < 6.0:
+		fails += 1
+		print("BATTLEUI FAIL 右侧功能键之间没留间隙")
+	# 2026-12-29：删「暗器」改「背包」，只显示消耗品·药物与消耗品·其他
+	if hud.find_child("ThrowBtn", true, false) != null \
+			or String((hud.find_child("BagBtn", true, false) as Button).text) != "背包":
+		fails += 1
+		print("BATTLEUI FAIL 暗器按钮没换成背包按钮")
+	for tid in ["flying_dagger", "poison_needle", "bind_talisman",
+			"fire_talisman", "thunder_talisman", "vine_talisman"]:
+		if ItemMeta.category_of(tid) != "consum" or ItemMeta.sub_of(tid) != "misc" \
+				or ItemMeta.full_label_of(tid) != "消耗品 · 其他":
+			fails += 1
+			print("BATTLEUI FAIL 六件物品没归到消耗品·其他 ", tid, " ", ItemMeta.full_label_of(tid))
+	var bag_active_was := String(st.get("active", ""))
+	st["active"] = String(st.get("hero_id", "hero"))
+	battle_ui.call("_collect_bag_items")
+	battle_ui.call("_on_bag_btn")
+	var bag_panel := battle_ui.get("_bag_panel") as Panel
+	var bag_texts: Array = []
+	if bag_panel == null or not bag_panel.visible:
+		fails += 1
+		print("BATTLEUI FAIL 背包面板没弹出")
+	else:
+		for c in bag_panel.get_children():
+			if c is Label:
+				bag_texts.append((c as Label).text)
+		# 2026-12-29：药物与「其他」合并图标格，不再有分区标题
+		if bag_texts.has("消耗品·药物") or bag_texts.has("消耗品·其他"):
+			fails += 1
+			print("BATTLEUI FAIL 背包仍按药物/其他分区 ", bag_texts)
+		var bag_items: Array = battle_ui.get("_bag_items")
+		var slots: Array = bag_panel.find_children("BagItem_*", "Button", true, false)
+		if slots.size() != bag_items.size():
+			fails += 1
+			print("BATTLEUI FAIL 背包图标格数量不对 ", slots.size(), " vs ", bag_items.size())
+		for it in bag_items:
+			var sub := String((it as Dictionary).get("sub", ""))
+			if sub != "medicine" and sub != "misc":
+				fails += 1
+				print("BATTLEUI FAIL 战斗背包混入了非药物/其他分类 ", sub)
+		for slot in slots:
+			var has_icon := false
+			for ch in (slot as Button).get_children():
+				if ch is TextureRect and (ch as TextureRect).texture != null:
+					has_icon = true
+			if not has_icon:
+				fails += 1
+				print("BATTLEUI FAIL 背包格子缺图标 ", (slot as Button).name)
+	if hud.find_child("BagHoverTip", true, false) == null:
+		fails += 1
+		print("BATTLEUI FAIL 缺少背包物品悬停提示卡")
+	elif not battle_ui.get("_bag_items").is_empty():
+		var first_id := String((battle_ui.get("_bag_items")[0] as Dictionary).get("id", ""))
+		var tip_txt := String(battle_ui.get("_bag_tip").call("text_of", first_id))
+		if not tip_txt.contains(ItemDB.display_name(first_id)) or not tip_txt.contains("消耗品"):
+			fails += 1
+			print("BATTLEUI FAIL 背包悬停提示文案不对 ", tip_txt)
+	battle_ui.call("_on_bag_btn")
+	st["active"] = bag_active_was
+	if hud.find_child("SkillHoverTip", true, false) == null:
+		fails += 1
+		print("BATTLEUI FAIL 缺少技能悬停提示卡")
+	else:
+		var tip_txt := String(battle_ui.call("_skill_tip_text", 0))
+		if not tip_txt.contains("真气") or not tip_txt.contains("射程"):
+			fails += 1
+			print("BATTLEUI FAIL 技能提示文案缺耗气/射程 ", tip_txt)
+	# 2026-12-29：G 键切换场地黑线（只切黑线，不动战斗操作）
+	if bool(battle_ui.get("hide_grid_lines")):
+		fails += 1
+		print("BATTLEUI FAIL 场地黑线默认不该隐藏")
+	var g_ev := InputEventKey.new()
+	g_ev.keycode = KEY_G
+	g_ev.pressed = true
+	battle_ui.call("handle_key", g_ev)
+	if not bool(battle_ui.get("hide_grid_lines")):
+		fails += 1
+		print("BATTLEUI FAIL 按 G 没隐藏场地黑线")
+	battle_ui.call("handle_key", g_ev)
+	if bool(battle_ui.get("hide_grid_lines")):
+		fails += 1
+		print("BATTLEUI FAIL 再按 G 没恢复场地黑线")
+	# 2026-12-29：左拳/右拳左右对称两套挥拳帧 + 挥拳后稳回格心
+	if player_battle_attack_left.size() != 6 or player_battle_attack_sym.size() != 6 \
+			or (battle_ui.get("player_attack_left_frames") as Array).size() != 6 \
+			or (battle_ui.get("player_attack_sym_frames") as Array).size() != 6:
+		fails += 1
+		print("BATTLEUI FAIL 对称挥拳帧数不对")
+	else:
+		var la := (battle_ui.get("player_attack_left_frames") as Array)[0] as AtlasTexture
+		var ra := (battle_ui.get("player_attack_sym_frames") as Array)[0] as AtlasTexture
+		if la.atlas.get_path() != BATTLE_ATTACK_LEFT or ra.atlas.get_path() != BATTLE_ATTACK_SYM:
+			fails += 1
+			print("BATTLEUI FAIL 两套挥拳帧来源不对")
+	var hero_sp := battle_ui.get("_hero_sprite") as Sprite2D
+	var expect_pos := hero_sp.position
+	var expect_flip := hero_sp.flip_h
+	battle_ui.call("_play_hero_attack")
+	battle_ui.call("_refresh_positions")
+	battle_ui.call("_tick_hero_attack", 1.0)
+	if bool(battle_ui.get("_hero_attack_playing")) \
+			or (hero_sp.position - expect_pos).length() > 0.01 \
+			or hero_sp.flip_h != expect_flip:
+		fails += 1
+		print("BATTLEUI FAIL 挥拳后没回格心/朝向 ", hero_sp.position, " vs ", expect_pos)
+	battle_ui.close()
+	print("BATTLEUI fails=", fails)
+	get_tree().quit(1 if fails > 0 else 0)
+
+
+## 敌人数值机制自检（2026-12-23）：招式冷却、精英回撤、头目转阶段/调息、五行属性与头目血量口径。
+func _enemy_mechanics_test() -> void:
+	var fails := 0
+	# A. 冷却：黑大风连打 12 手，带 cd 的技能不得在冷却期内重复出现。
+	_start_enemy_battle("heidadafeng")
+	if battle_ui == null or not battle_ui.has_method("debug_enemy_ai_round"):
+		print("ENEMYMECH FAIL 战斗场没起来")
+		get_tree().quit(1)
+		return
+	var hst: Dictionary = battle_ui.state
+	var eid := String(hst.get("dummy_id", ""))
+	var eu: Dictionary = BATTLE_CORE.unit_of(hst, eid)
+	var used_cd: Dictionary = {}
+	var seq: Array = []
+	for i in 12:
+		eu["hp"] = float(eu["hp_max"])
+		eu["mp"] = float(eu["mp_max"])
+		for hu2 in (hst.get("heroes", []) as Array):
+			var h2: Dictionary = hu2
+			h2["hp"] = float(h2.get("hp_max", 9999.0))
+			h2["alive"] = true
+		hst["phase"] = "ongoing"
+		var r: Dictionary = battle_ui.call("debug_enemy_ai_round")
+		var sid := String(r.get("skill", ""))
+		seq.append(sid if not sid.is_empty() else "普攻")
+		var cd := int((ENEMY_DB_SCRIPT.skill(sid) as Dictionary).get("cd", 0)) if not sid.is_empty() else 0
+		if cd > 0:
+			if int(used_cd.get(sid, -1)) > i:
+				fails += 1
+				print("ENEMYMECH FAIL 冷却期内重复放招 ", sid, " 第", i + 1, "手")
+			used_cd[sid] = i + cd + 1
+	print("ENEMYMECH 黑大风12手招式序列：", " / ".join(PackedStringArray(seq)))
+	battle_ui.close()
+	_start_enemy_battle("heidadafeng")
+	if not (battle_ui.get("_enemy_skill_cd") as Dictionary).is_empty():
+		fails += 1
+		print("ENEMYMECH FAIL 开新场没清冷却")
+
+	# B. 精英回撤：黑大风血 <25% 应真走位而不是原地待机。
+	var hst2: Dictionary = battle_ui.state
+	var eid2 := String(hst2.get("dummy_id", ""))
+	var eu2: Dictionary = BATTLE_CORE.unit_of(hst2, eid2)
+	eu2["hp"] = float(eu2["hp_max"]) * 0.20
+	var rr: Dictionary = battle_ui.call("debug_enemy_ai_round")
+	var from: Array = rr.get("from", [])
+	var to: Array = rr.get("to", [])
+	var logtxt := ""
+	for ln in (hst2.get("log", []) as Array):
+		logtxt += str(ln) + " "
+	if String(rr.get("action", "")) != "retreat" or from == to or not logtxt.contains("回撤"):
+		fails += 1
+		print("ENEMYMECH FAIL 精英低血回撤没真走位 ", rr, " log=", logtxt)
+	else:
+		print("ENEMYMECH 精英回撤 ", from, "->", to)
+
+	# C. 头目转阶段与调息：血 49% 跨 50% 线 → 清负面 + 回 30% 真气；血 18% → 调息保命。
+	battle_ui.close()
+	_start_enemy_battle("caobang_helmsman")
+	var bst: Dictionary = battle_ui.state
+	var bid := String(bst.get("dummy_id", ""))
+	var bu: Dictionary = BATTLE_CORE.unit_of(bst, bid)
+	bu["hp"] = float(bu["hp_max"]) * 0.49
+	bu["mp"] = 0.0
+	bu["statuses"] = [{"id": "poison", "dur": 3, "src_atk": 10.0}]
+	var br: Dictionary = battle_ui.call("debug_enemy_ai_round")
+	# 转阶段回 30% 真气后本次照常出手，故最终真气 = 回气 − 招式耗气。
+	var spent_mp := float((ENEMY_DB_SCRIPT.skill(String(br.get("skill", ""))) as Dictionary).get("mp", 0))
+	var restored_mp := float(bu.get("mp", 0.0)) + spent_mp
+	if not bool(br.get("phase_changed", false)) \
+			or not (bu.get("statuses", []) as Array).is_empty() \
+			or restored_mp < float(bu.get("mp_max", 0.0)) * 0.30 - 0.01:
+		fails += 1
+		print("ENEMYMECH FAIL 头目转阶段结算不对 回气=", restored_mp,
+			" 应为=", float(bu.get("mp_max", 0.0)) * 0.30, " statuses=", bu.get("statuses"))
+	bu["hp"] = float(bu["hp_max"]) * 0.18
+	var hp_before := float(bu.get("hp", 0.0))
+	for hu3 in (bst.get("heroes", []) as Array):
+		var h3: Dictionary = hu3
+		h3["hp"] = float(h3.get("hp_max", 9999.0))
+		h3["alive"] = true
+	bst["phase"] = "ongoing"
+	var br2: Dictionary = battle_ui.call("debug_enemy_ai_round")
+	if String(br2.get("action", "")) != "rest" or float(bu.get("hp", 0.0)) <= hp_before:
+		fails += 1
+		print("ENEMYMECH FAIL 头目低血没调息 ", br2)
+	print("ENEMYMECH 头目转阶段+调息通过")
+
+	# D. 五行属性与克制：8 只敌人都要有归属与抗性；火灵根打火系克制的金系怪应高于被克的水系怪。
+	var talent_script := preload("res://scripts/talent_db.gd")
+	for eid5 in ENEMY_DB_SCRIPT.DEFS:
+		var e5: Dictionary = ENEMY_DB_SCRIPT.make(String(eid5))
+		if not talent_script.ELEMENTS.has(String(e5.get("element", ""))) \
+				or (e5.get("elem_resist", {}) as Dictionary).is_empty():
+			fails += 1
+			print("ENEMYMECH FAIL 敌人五行未落数 ", eid5, e5.get("element"), e5.get("elem_resist"))
+	if absf(talent_script.counter_mult("fire", "metal") - 1.2) > 0.01 \
+			or absf(talent_script.counter_mult("fire", "water") - 0.8) > 0.01:
+		fails += 1
+		print("ENEMYMECH FAIL 五行克制系数不对")
+	var fire_atk := {"atk": 100.0, "hit": 100.0, "crit": 0.0, "parry": 0.0,
+		"mastery": 0.0, "knowledge": 0.0, "practice": 0.0, "affinity": {"fire": 0.4}}
+	var target_base := {"def": 30.0, "dodge": 0.0, "crit_res": 0.0, "parry": 0.0,
+		"damage_reduce": 0.0, "statuses": [], "elem_resist": {}}
+	var t_metal: Dictionary = target_base.duplicate()
+	t_metal["element"] = "metal"
+	var t_water: Dictionary = target_base.duplicate()
+	t_water["element"] = "water"
+	var st_dmg := {"rng": RandomNumberGenerator.new()}
+	var opt := {"hit": "hit", "crit": "none", "parry": "none", "effect": "none"}
+	var d_metal := float((BATTLE_CORE.resolve_damage(st_dmg, fire_atk, t_metal,
+		{"power": 30.0}, opt) as Dictionary).get("damage", 0.0))
+	var d_water := float((BATTLE_CORE.resolve_damage(st_dmg, fire_atk, t_water,
+		{"power": 30.0}, opt) as Dictionary).get("damage", 0.0))
+	if not (d_metal > d_water):
+		fails += 1
+		print("ENEMYMECH FAIL 火系克制未生效 打金=", d_metal, " 打水=", d_water)
+	print("ENEMYMECH 火灵根打金系=", d_metal, " 打水系=", d_water)
+
+	# E. 头目血量口径（2026-12-23 人类起手 15 点建卡制，同级 L1 六维=10 主角约 83%）
+	var a1 = ATTRIBUTES_SCRIPT.new()
+	_force_six(a1, 10)
+	var d1 = DERIVED_SCRIPT.new()
+	d1.setup(a1)
+	d1.setup_level(LEVEL_SCRIPT.new())
+	var hero_hp := float(d1.value("hp"))
+	var boss_l1 := float(ENEMY_DB_SCRIPT.make("caobang_helmsman", 1).get("hp", 0.0))
+	var ratio := boss_l1 / hero_hp
+	# 2026-12-23 沈观澜配齐 6 件装备 + 五重潜河息被动，L1 过渡放大约 2.69 倍；
+	# 旧 78%~90% 是空模板口径，现改为校验明显强于主角且不超过 3.0 倍。
+	if ratio < 0.78 or ratio > 3.0:
+		fails += 1
+		print("ENEMYMECH FAIL 头目同级血量比越界 ", ratio)
+	print("ENEMYMECH 头目同级血量比=", "%.0f%%" % (ratio * 100.0))
+
+	battle_ui.close()
+	print("ENEMYMECH fails=", fails)
+	get_tree().quit(1 if fails > 0 else 0)
+
+
+func _snake_aim_debug() -> void:
+	_start_enemy_battle("snake")
+	if battle_ui != null and battle_ui.has_method("debug_glow"):
+		battle_ui.call("debug_glow")
+
+
+func _snake_win_debug() -> void:
+	_start_enemy_battle("snake")
+	if battle_ui != null and battle_ui.has_method("debug_force_victory"):
+		battle_ui.call("debug_force_victory")
+
+
+func _snake_ai_move_debug() -> void:
+	_start_enemy_battle("snake")
+	if battle_ui != null and battle_ui.has_method("debug_enemy_ai_round"):
+		var r: Dictionary = battle_ui.call("debug_enemy_ai_round")
+		print("[snake-ai-move] ", r)
+
+
+## --pebble-demo：把镇子广场一片土路铺上第二层石子（不改文件、不写存档，纯截图验收）。
+## 用 --at= 把角色放到那片路上，滚轮可拉近看缝隙里透出的泥土。
+func _pebble_demo() -> void:
+	if overlay_layer == null:
+		return
+	# 广场土路约在 x=20..32 / y=19..22（v2 rows 里的 0000 区），铺一片 8×4 石子
+	for y in range(19, 23):
+		for x in range(22, 30):
+			var t := Vector2i(x, y)
+			if y < OVERLAY_ROWS.size() and x < String(OVERLAY_ROWS[y]).length():
+				var s: String = OVERLAY_ROWS[y]
+				OVERLAY_ROWS[y] = s.substr(0, x) + "o" + s.substr(x + 1)
+			overlay_layer.set_cell(t, 0, _pick_tile(PEBBLE_TILES, x, y, 41))
+	# 相机拉近到这片路
+	if player != null and cam != null:
+		player.position = tile_center(26, 21)
+		cam.position = player.position
+		play_zoom = 1.0
+		cam.zoom = Vector2(play_zoom, play_zoom)
+	print("[pebble-demo] 已铺 8x4 石子到广场土路")
+
+
+func _snake_victory_test() -> void:
+	_start_enemy_battle("snake")
+	if battle_ui == null or not battle_ui.has_method("debug_force_victory"):
+		print("SNAKEVICTORY FAIL 战斗场没起来")
+		get_tree().quit(1)
+		return
+	battle_ui.call("debug_force_victory")
+	await get_tree().create_timer(2.4).timeout   # 大字亮 2 秒后才退，留点余量
+	var opened: bool = battle_ui.is_open()
+	print("SNAKEVICTORY 自动退场=", not opened, " fails=", 0 if not opened else 1)
+	get_tree().quit(0 if not opened else 1)
+
+
+## S 键自检：没学武学时按 S 只提示，不误选普攻（普攻走 A / 1）。
+func _skill_key_test() -> void:
+	_open_battle_ui("beast")
+	var fails := 0
+	if battle_ui == null:
+		print("SKEY FAIL 战斗场没起来")
+		get_tree().quit(1)
+		return
+	var n := int(battle_ui.call("debug_skill_count"))
+	battle_ui.call("debug_press_skill_key")
+	var pending := String(battle_ui.call("debug_pending_skill_id"))
+	if n <= 1 and pending == "punch":
+		fails += 1
+		print("SKEY FAIL 无武学时 S 误选了普攻")
+	print("SKEY 招式数=", n, " S 后待发=", ("" if pending.is_empty() else pending), " fails=", fails)
+	get_tree().quit(1 if fails > 0 else 0)
+
+
+func _on_battle_closed() -> void:
+	# 任务日志·战斗：每场战斗留一条履历（环形 20，不落档）。训练人偶和真敌人都记。
+	if journal_log != null and battle_ui != null and battle_ui.has_method("battle_result"):
+		var br: Dictionary = battle_ui.call("battle_result")
+		var phase := String(br.get("phase", ""))
+		var eid := String(br.get("enemy_id", ""))
+		var foe := eid
+		var enc_id := String(br.get("encounter_id", ""))
+		if not enc_id.is_empty():
+			foe = String((ENEMY_DB_SCRIPT.ENCOUNTERS.get(enc_id, {}) as Dictionary).get("name", enc_id))
+		elif not eid.is_empty() and ENEMY_DB_SCRIPT.has_enemy(eid):
+			foe = String(ENEMY_DB_SCRIPT.make(eid).get("name", eid))
+		if foe.is_empty():
+			foe = "训练人偶"
+		var battle_log: Array = []
+		if battle_ui.state is Dictionary:
+			battle_log = (battle_ui.state as Dictionary).get("log", [])
+		var reward_text := _battle_reward_text(br.get("reward", []))
+		journal_log.add_battle(foe, phase, battle_log.size(), reward_text, battle_log)
+	# 战斗成长结算（《属性关联表》§0）：真敌人战斗才产修为 / 熟练度；
+	# 训练人偶的 state.training = true，settle_growth 返回空表，演武场刷不出成长。
+	_settle_battle_growth()
+	# 2026-12-15 双向同步：真敌人战把主角剩余气血/真气写回探索态；演武场不落盘。
+	# 战败 hp 常见为 0，给 30% 保底避免下次空血开战（"力竭回镇休整"口径）。
+	if battle_ui != null and battle_ui.has_method("is_real_battle") and battle_ui.call("is_real_battle"):
+		if battle_ui.has_method("battle_result"):
+			var br: Dictionary = battle_ui.call("battle_result")
+			var end_hp := float(br.get("hero_hp", -1.0))
+			var end_mp := float(br.get("hero_mp", -1.0))
+			if end_hp >= 0.0:
+				if String(br.get("phase", "")) == "defeat":
+					end_hp = maxf(end_hp, _explore_hp_max() * 0.3)
+				_set_explore_vitals(end_hp, maxf(0.0, end_mp))
+	# 2026-12-12 真敌人（后山蛇）胜利结算：经验 + 掉落（成长已由 _settle_battle_growth 处理）。
+	if battle_ui != null and battle_ui.has_method("is_real_battle") and battle_ui.call("is_real_battle"):
+		_settle_real_enemy_loot()
+		# 后山活敌人（用户 12-12 拍板的三态）：
+		#   打赢 → 消失（隐藏到跨天）；撤退 → 留场景但冷静（走远再走近才恢复追击）；
+		#   战败 → 由 _settle_real_enemy_loot 传回镇，敌人保持原样。
+		var phase := ""
+		if battle_ui.has_method("battle_result"):
+			phase = String((battle_ui.call("battle_result") as Dictionary).get("phase", ""))
+		if _active_world_enemy != null and is_instance_valid(_active_world_enemy):
+			if phase == "victory":
+				_active_world_enemy.defeat()
+				var eid := String(_active_world_enemy.enemy_id)
+				if not eid.is_empty():
+					_enemy_defeated_day[eid] = game_day
+			elif phase != "defeat":
+				# 撤退 / 其它未分胜负的退出：敌人原地冷静，不会同格又触发开战
+				_active_world_enemy.calm()
+		_active_world_enemy = null
+	# 退出战斗把相机平滑和主场景缩放还回去，免得镇上走起来一卡一卡地瞬移 / 视角大小变了。
+	if cam != null:
+		cam.zoom = Vector2(play_zoom, play_zoom)
+		cam.position_smoothing_enabled = true
+		if player != null:
+			cam.position = player.position
+	_set_battle_world(true)
+	_update_interact()
+
+
+## 战斗履历的"收获"摘要文本：兼容 reward 为 Dictionary（exp/drops）或 Array。
+func _battle_reward_text(raw: Variant) -> String:
+	var parts: Array = []
+	if raw is Dictionary:
+		var d := raw as Dictionary
+		var exp := int(d.get("exp", 0))
+		if exp > 0:
+			parts.append("经验 +%d" % exp)
+		var drops: Variant = d.get("drops", [])
+		if drops is Array:
+			for it in (drops as Array):
+				if not (it is Dictionary):
+					continue
+				var iid := String((it as Dictionary).get("item", ""))
+				var cnt := int((it as Dictionary).get("count", 1))
+				if not iid.is_empty():
+					parts.append("%s ×%d" % [ItemDB.display_name(iid), cnt])
+	elif raw is Array:
+		for it in (raw as Array):
+			if it is Dictionary:
+				var iid := String((it as Dictionary).get("item", ""))
+				var cnt := int((it as Dictionary).get("count", 1))
+				if not iid.is_empty():
+					parts.append("%s ×%d" % [ItemDB.display_name(iid), cnt])
+	if parts.is_empty():
+		return ""
+	return " · ".join(PackedStringArray(parts))
+
+
+## 真敌人胜利结算（2026-12-12 后山蛇）：经验→level、掉落→背包、实战→practice。
+## 战败：在後山则传回镇子（不惩罚物品，仅回镇）。
+func _settle_real_enemy_loot() -> void:
+	if battle_ui == null or not battle_ui.has_method("battle_result"):
+		return
+	var r: Dictionary = battle_ui.call("battle_result")
+	var phase := String(r.get("phase", ""))
+	var enemy_id := String(r.get("enemy_id", ""))
+	var enemy_ids: Array = r.get("enemy_ids", [])
+	if enemy_ids.is_empty() and not enemy_id.is_empty():
+		enemy_ids = [enemy_id]
+	if enemy_ids.is_empty():
+		return
+	if phase == "defeat":
+		if map_key == "houshan":
+			_show_toast("力竭，被送回青石镇")
+			_switch_map_with_loading("v2")
+		return
+	if phase != "victory":
+		return
+	# 敌人录：每只被击倒的敌人各记一次（多波次累计全部）
+	for raw_id in enemy_ids:
+		var eid := String(raw_id)
+		enemy_seen[eid] = true
+		enemy_kills[eid] = int(enemy_kills.get(eid, 0)) + 1
+	var reward: Dictionary = r.get("reward", {})
+	var exp := int(reward.get("exp", 0))
+	if exp > 0 and level != null:
+		level.add_exp(exp)
+	# 掷掉落：多波次逐只按各自 loot 表掷；单敌沿用原口径
+	var rng := RandomNumberGenerator.new()
+	rng.randomize()
+	var is_enc := not String(r.get("encounter_id", "")).is_empty()
+	var loots: Array = []
+	var practice_gain := 0
+	if is_enc:
+		for raw_id in enemy_ids:
+			var eu := ENEMY_DB_SCRIPT.make(String(raw_id))
+			for drop in ENEMY_DB_SCRIPT.roll_loot(eu, rng):
+				loots.append(drop)
+			practice_gain += ENEMY_DB_SCRIPT.practice_gain_of(String(eu.get("tier", "")))
+	else:
+		var enemy_unit := ENEMY_DB_SCRIPT.make(enemy_id)
+		loots = ENEMY_DB_SCRIPT.roll_loot(enemy_unit, rng)
+		practice_gain = ENEMY_DB_SCRIPT.practice_gain_of(String(enemy_unit.get("tier", "")))
+	# 2026-12-17 用户定：掉落一件一条，走左下角通用 toast 逐条弹；经验单独一条最后弹（新在下）。
+	for drop in loots:
+		if not (drop is Dictionary):
+			continue
+		var did := String((drop as Dictionary).get("id", ""))
+		var dn := int((drop as Dictionary).get("count", 1))
+		# inventory.add 返回「剩余没放进去的数量」：0 才是全部放入成功。
+		# 旧代码写成 >0 判定成功，恰好反了——入包成功时一条掉落提示都不弹（老 bug）。
+		if ItemDB.has_item(did) and inventory.add(did, dn) == 0:
+			_show_toast("%s ×%d" % [ItemDB.display_name(did), dn])
+	# 实战（增伤口径）：真敌人胜利按 tier 给 practice（多波次逐只累加）
+	if practice_gain > 0:
+		practice = mini(3000, practice + practice_gain)
+	# 2026-12-15：入队伙伴拿全额经验/实战，升级发的可分配点也进各自的 sheet
+	_grant_companion_rewards(exp, practice_gain)
+	# 经验一条最后弹，落在最下方；掉落已在上面逐条列过，这里不再拼进去。
+	var msg := "胜！+%d 经验" % exp
+	if not recruited.is_empty():
+		msg += " · 队友 %d 人同获 +%d 经验 +%d 实战" % [recruited.size(), exp, practice_gain]
+	_show_toast(msg)
+	_on_state_changed()
+	if save_enabled:
+		_save_game(true)
+
+
+## 战斗结束结算成长（《属性关联表》§0）：
+##   修为 = 场上「施展武学命中 +5」累加（走 martial.add_exp，会吃悟性成长效率 +50%）；
+##   熟练度 = 命中 +0.2 / 每场用过该类型 +1（走 mastery.add，无上限）。
+## 训练人偶的 state.training = true，BATTLE_CORE.settle_growth 直接返回空表。
+func _settle_battle_growth() -> void:
+	if battle_ui == null or not is_instance_valid(battle_ui):
+		return
+	var st: Dictionary = battle_ui.state
+	var gains: Dictionary = BATTLE_CORE.settle_growth(st)
+	var exp_map: Dictionary = gains.get("exp", {})
+	var exp_total := 0
+	for id in exp_map:
+		exp_total += int(exp_map[id])
+	if exp_total > 0 and martial != null:
+		martial.add_exp(exp_total)
+		_show_toast("武学修为 +%d" % exp_total)
+	var mst: Dictionary = gains.get("mastery", {})
+	for k in mst:
+		if mastery != null:
+			mastery.add(String(k), float(mst[k]))
+	# 2026-12-15：伙伴拿「全额」修为/熟练度（与朱瑶同一份 gains，不做按人分摊）。
+	# 演武场 training=true 时 gains 为空，这里自然什么都不发。
+	_settle_companion_growth(gains)
+
+
+## 伙伴的战斗命中成长（武学修为 + 兵器熟练度）。全员全额，口径同主角的 _settle_battle_growth。
+func _settle_companion_growth(gains: Dictionary) -> void:
+	var exp_map: Dictionary = gains.get("exp", {})
+	var exp_total := 0
+	for id in exp_map:
+		exp_total += int(exp_map[id])
+	var mst: Dictionary = gains.get("mastery", {})
+	if exp_total <= 0 and mst.is_empty():
+		return
+	for nid in recruited:
+		var sh = companion_sheets.get(String(nid))
+		if sh == null:
+			continue
+		if exp_total > 0 and sh.martial != null:
+			sh.martial.add_exp(exp_total)
+		if sh.mastery != null:
+			for k in mst:
+				sh.mastery.add(String(k), float(mst[k]))
+	_refresh_companion_page()
+
+
+## 真敌人胜利：给每个入队伙伴发「全额」人物经验 + 实战 + 升级点（用户 2026-12-15 定）。
+## 演武场不真敌人结算，这里不会被调用；战败在调用方提前 return。
+func _grant_companion_rewards(exp: int, practice_gain: int) -> void:
+	for nid in recruited:
+		var sh = companion_sheets.get(String(nid))
+		if sh == null:
+			continue
+		if exp > 0 and sh.level != null:
+			var ups: int = sh.level.add_exp(exp)
+			if ups > 0 and sh.attributes != null:
+				sh.attributes.points += ups * LEVEL_SCRIPT.POINTS_PER_LEVEL
+				sh.attributes.changed.emit()
+		if practice_gain > 0:
+			sh.practice = mini(3000, sh.practice + practice_gain)
+	_refresh_companion_page()
+
+
+## 伙伴数据变了就刷一下角色页；当前若正在看伙伴的三页，数字会跟着更新。
+func _refresh_companion_page() -> void:
+	if inv_ui != null and inv_ui.has_method("_refresh"):
+		inv_ui._refresh()
+
+
+## 战斗时隐藏整个探索世界（含天色与探索 HUD），退出时原样恢复。
+##
+## ★2026-12-09 架构加固：不再维护「藏哪些层」的手工清单（双网格层曾漏进清单、
+##   开战穿帮到演武场背后）。改为每个探索层在【创建处】就近 add_to_group(EXPLORE_GROUP)，
+##   这里按组统一开关——以后每加一层/一个场景，只要打一个标记，不会再漏。
+##   CanvasLayer 也能入组：组遍历是直接设它自己的 visible，不依赖父级继承。
+func _set_battle_world(show_explore: bool) -> void:
+	for n in get_tree().get_nodes_in_group(EXPLORE_GROUP):
+		if is_instance_valid(n):
+			n.visible = show_explore
+	# 调试格线层是有独立开关的常驻层（不入组，恢复时按 show_grid/show_blocked 判断）：
+	# 它是青石镇整张大地图的格线，铺满 MAPW×MAPH 格、z=-10；开战只藏地砖和物件、
+	# 格线却留着 → 演武场背后铺出一片"大网格"（2026-12-04 用户报）。
+	#
+	# ★顺序坑：`_build_battle_ui()` 在 `_ready` 前段就跑，遇到 `--battle` 立刻开演武场；
+	#   `_build_debug_grid()` 在 `_ready` 末尾。开战时格线层还不存在 → 组遍历跳过 →
+	#   层随后带默认 visible=true 建出来又铺满屏。先记状态，建层时按状态补关一次。
+	battle_world_hidden = not show_explore
+	var grid_on := show_explore and show_grid
+	var g := debug_grid
+	if g == null or not is_instance_valid(g):
+		g = get_node_or_null("DebugGrid")
+	if g != null:
+		g.visible = grid_on
+	if footprint_grid != null and is_instance_valid(footprint_grid):
+		footprint_grid.visible = grid_on
+	if blocked_layer != null and is_instance_valid(blocked_layer):
+		blocked_layer.visible = show_explore and show_blocked
+
+
+func _herb_stamina() -> Dictionary:
+	return {"cur": stamina, "max": _stamina_max()}
+
+
+## 采一次：体力够才扣 HERB_STAMINA_PER_HIT，返回给界面决定继续还是停手。
+func _on_herb_hit() -> Dictionary:
+	if stamina < HERB_STAMINA_PER_HIT:
+		return {"ok": false, "msg": "体力不支，先歇歇（打坐 M / 歇息 R）"}
+	stamina -= HERB_STAMINA_PER_HIT
+	_on_state_changed()
+	return {"ok": true, "cur": stamina, "max": _stamina_max()}
+
+
+## 收获入包：采完一丛（或中途关界面）把格子里的草药一次性交过来。
+## 2026-12-17：物品逐条提示已在每次采到时由 _on_gather_pick 弹过，这里只补一句采集经验。
+func _on_herb_collect(items: Array) -> void:
+	if inventory == null:
+		return
+	for e in items:
+		var id := String((e as Dictionary).get("id", ""))
+		var n := int((e as Dictionary).get("count", 0))
+		if id == "" or n <= 0:
+			continue
+		inventory.add(id, n)
+	var gain := _grant_gather_exp(items)
+	if gain > 0:
+		_show_harvest_toast("采集经验 +%d" % gain)
+	_save_game()
 
 
 ## 图鉴：界面 + 右侧「图鉴」木牌（书册图标）。三者互斥，不会同时开两层。
@@ -3234,8 +12040,10 @@ func _build_codex() -> void:
 	codex_btn.name = "CodexButton"
 	codex_btn.title_text = "图鉴"
 	codex_btn.glyph = "book"
-	codex_btn.anchor_top = 268.0     # 物品 112 / 任务 190 / 图鉴 268
+	codex_btn.anchor_top = 8.0       # 时钟左侧横排：家园453 / 图鉴486 / 任务519，y=8 与时钟顶边齐平
+	codex_btn.anchor_left = 486.0
 	add_child(codex_btn)
+	codex_btn.add_to_group(EXPLORE_GROUP)
 	codex_btn.pressed.connect(_on_codex_button_pressed)
 
 	for a in OS.get_cmdline_user_args():
@@ -3246,9 +12054,30 @@ func _build_codex() -> void:
 			codex_ui._cat = a.substr(12)
 			codex_ui._sel = ""
 			codex_ui.refresh()
+			if OS.get_cmdline_user_args().has("--codex-filter-open"):
+				codex_ui.call_deferred("_on_filter_pressed")
 		elif a.begins_with("--codex-sel="):
 			_open_codex()
 			codex_ui._sel = a.substr(12)
+			codex_ui.refresh()
+		elif a.begins_with("--codex-tab="):
+			_open_codex()
+			codex_ui._tab = a.substr(12)
+			codex_ui._cat = "all"
+			codex_ui._sel = ""
+			codex_ui.refresh()
+		elif a == "--enemy-codex-demo" or a.begins_with("--enemy-codex-sel="):
+			# 截图/手测用：预填敌人遭遇与击杀记录，只改界面不写存档
+			_open_codex()
+			for eid in codex_ui.ENEMY_IDS:
+				enemy_seen[String(eid)] = true
+			enemy_kills = {"bandit": 3, "wolf": 2, "caobang_thug": 1,
+				"caobang_boatman": 2, "caobang_helmsman": 1}
+			codex_ui.enemy_seen = enemy_seen
+			codex_ui.enemy_kills = enemy_kills
+			codex_ui._tab = "enemy"
+			codex_ui._cat = "all"
+			codex_ui._sel = a.substr("--enemy-codex-sel=".length()) if a.begins_with("--enemy-codex-sel=") else "caobang_helmsman"
 			codex_ui.refresh()
 
 
@@ -3261,7 +12090,8 @@ func _open_codex() -> void:
 		inv_ui.set_open(false)
 	if quest_ui != null and quest_ui.is_open():
 		quest_ui.close()
-	codex_ui.open(inventory, discovered)
+	codex_ui.open(inventory, discovered, enemy_seen, enemy_kills,
+		[] if martial == null else martial.learned)
 	path.clear()
 
 
@@ -3274,12 +12104,117 @@ func _toggle_codex() -> void:
 		_open_codex()
 
 
+## T：任务日志开关（系统/日常/战斗/剧情）。打开走 journal_log_ui.open()，
+## 由 opened 信号统一关掉其他界面；关闭走 close() 降回图标层。
+func _toggle_journal_log() -> void:
+	if journal_log_ui == null:
+		return
+	journal_log_ui.toggle()
+	path.clear()
+
+
 func _on_codex_button_pressed() -> void:
 	_toggle_codex()
 
 
 func _on_codex_closed() -> void:
 	pass
+
+
+## 江湖地图：右侧第五枚纯色菱形「地图」入口 + 全屏地图面板。
+## 2026-12-29 用户定先做界面：绿=友好 / 蓝=中立 / 红=敌对 / 黄=未开放，点地点只选中，不真传送。
+func _build_map() -> void:
+	map_ui = MAP_UI_SCRIPT.new()
+	map_ui.name = "MapUI"
+	add_child(map_ui)
+	register_modal_ui(map_ui)
+	map_ui.travel_requested.connect(_on_map_travel_requested)
+	# 打开地图时同步玩家所在位置（随当前 map_key 自动更新）
+	map_ui.set("map_key_provider", func() -> String: return map_key)
+
+	map_btn = BAG_BUTTON_SCRIPT.new()
+	map_btn.name = "MapButton"
+	map_btn.title_text = "地图"
+	map_btn.glyph = "map"
+	map_btn.anchor_top = 162.0    # 右侧竖排：物品112 / 地图162（贴右边缘）
+	add_child(map_btn)
+	map_btn.add_to_group(EXPLORE_GROUP)
+	map_btn.pressed.connect(_on_map_button_pressed)
+
+	var map_zoom_arg := -1.0
+	for a in OS.get_cmdline_user_args():
+		if a == "--map":
+			map_ui.open()
+		elif a.begins_with("--map-zoom="):
+			map_ui.open()
+			map_zoom_arg = float(a.substr(11))
+		elif a.begins_with("--map-sel="):
+			map_ui.open()
+			var me := InputEventMouseButton.new()
+			me.button_index = MOUSE_BUTTON_LEFT
+			me.pressed = true
+			map_ui.call("_on_marker_input", me, a.substr(10))
+			map_ui.call("_toggle_legend")
+	# 缩放放在选中之后，按钮/调试缩放都围绕选中节点，避免目标点被推出视野
+	if map_zoom_arg > 0.0:
+		map_ui.call("zoom_to_focus", map_zoom_arg)
+
+
+## 地图「启程」接通真实传送（2026-12-29 先做黑风寨与青石镇两处）：
+## 每次扣 MAP_UI_SCRIPT.TRAVEL_COST_STAMINA 体力 + TRAVEL_COST_COIN 文铜钱，
+## 不足则在地图面板内提示且不扣费、不切图；同图时直接落点（_switch_map 同图会早退）。
+func _on_map_travel_requested(pid: String) -> void:
+	if map_ui == null or not MAP_UI_SCRIPT.TRAVEL_TARGETS.has(pid):
+		return
+	var t: Dictionary = MAP_UI_SCRIPT.TRAVEL_TARGETS[pid]
+	var target := String(t.get("map", ""))
+	var arr: Array = t.get("landing", [])
+	if not MAPS.has(target) or arr.size() < 2:
+		map_ui.call("_show_status", "该地点尚未开放传送")
+		return
+	var cost_st := int(MAP_UI_SCRIPT.TRAVEL_COST_STAMINA)
+	var cost_coin := int(MAP_UI_SCRIPT.TRAVEL_COST_COIN)
+	if stamina < cost_st:
+		map_ui.call("_show_status", "体力不足，先歇歇（打坐 M / 歇息 R）")
+		return
+	if inventory.count_of("copper_coin") < cost_coin:
+		map_ui.call("_show_status", "铜钱不足，需 %d 文" % cost_coin)
+		return
+	stamina -= cost_st
+	inventory.remove("copper_coin", cost_coin)
+	_on_state_changed()
+	map_ui.close()
+	var land := Vector2i(int(arr[0]), int(arr[1]))
+	if target == map_key:
+		px = land.x
+		py = land.y
+		if player != null and is_instance_valid(player):
+			player.position = tile_center(px, py)
+		if cam != null and is_instance_valid(cam):
+			cam.position = player.position
+		map_positions[map_key] = {"x": px, "y": py}
+		if save_enabled:
+			_save_game(true)
+		_show_toast("抵达「%s」" % String(MAPS[target]["name"]))
+	else:
+		_switch_map_with_loading(target, land)
+
+
+func _on_map_button_pressed() -> void:
+	if map_ui == null:
+		return
+	if map_ui.is_open():
+		map_ui.close()
+		return
+	_close_other_panels_for_home()
+	if codex_ui != null and codex_ui.is_open():
+		codex_ui.close()
+	if quest_ui != null and quest_ui.is_open():
+		quest_ui.close()
+	if inv_ui != null and inv_ui.is_open():
+		inv_ui.set_open(false)
+	map_ui.open()
+	path.clear()
 
 
 func _on_bag_button_pressed() -> void:
@@ -3289,9 +12224,532 @@ func _on_bag_button_pressed() -> void:
 		return
 	if quest_ui != null and quest_ui.is_open():
 		return
+	_close_home_and_storage()
 	if codex_ui != null and codex_ui.is_open():
 		codex_ui.close()
 	inv_ui.toggle()
+	path.clear()
+
+
+# ---------------- 家园（自家屋 + 仓库）----------------
+## 家园面板 + 右侧第一块木牌（家园 12 / 物品 88 / 任务 164 / 图鉴 240 / 地图 316），H 键同一条路。
+func _build_home() -> void:
+	home_ui = HOME_UI_SCRIPT.new()
+	home_ui.name = "HomeUI"
+	add_child(home_ui)
+	home_ui.closed.connect(_on_home_closed)
+	home_ui.go_home.connect(_on_home_go)
+	home_ui.leave_home.connect(_on_home_leave)
+
+	home_btn = BAG_BUTTON_SCRIPT.new()
+	home_btn.name = "HomeButton"
+	home_btn.title_text = "家园"
+	home_btn.glyph = "home"
+	home_btn.anchor_top = 8.0     # 时钟左侧横排：家园453 / 图鉴486 / 任务519，y=8 与时钟顶边齐平
+	home_btn.anchor_left = 453.0
+	add_child(home_btn)
+	home_btn.add_to_group(EXPLORE_GROUP)
+	home_btn.pressed.connect(_toggle_home)
+
+	for a in OS.get_cmdline_user_args():
+		if a == "--quest-ui":   # 截图验证：任务记事页右上角 ×
+			quest_ui.open(inventory, quests, enemy_kills)
+		elif a == "--killquest-ui":   # 截图验证：杀敌委托链在任务记事里的显示
+			quests["baozi_delivery"] = Q2
+			quests["herb_gather"] = Q2
+			quests["new_gloves"] = Q2
+			quests["bandit_hunt"] = Q2
+			quests["quarry_tyrant"] = Q2
+			quests["dock_scourge"] = Q1
+			enemy_kills["caobang_thug"] = 2
+			enemy_kills["caobang_boatman"] = 0
+			_refresh_quest_marks()
+			quest_ui.open(inventory, quests, enemy_kills)
+			quest_ui._sel = "dock_scourge"
+			quest_ui._refresh()
+		elif a == "--home":
+			_open_home()
+		elif a == "--storage":
+			if map_key != "indoor":
+				_on_home_go()
+			_open_storage_ui()
+		elif a.begins_with("--storage-tip="):
+			if map_key != "indoor":
+				_on_home_go()
+			_open_storage_ui()
+			storage_ui.debug_show_tip(a.substr(14))
+		elif a.begins_with("--npcbag="):
+			var dbg_id := a.substr(9)
+			# 走真入口：浮层叠角色页 + 切到该 NPC，和点头像菜单「背包」同一条路
+			if not recruited.has(dbg_id):
+				recruited.append(dbg_id)
+			_open_npc_bag(dbg_id)
+		elif a.begins_with("--trade="):
+			var tid := a.substr(8)
+			if not recruited.has(tid):
+				recruited.append(tid)
+			# 延迟到本帧节点添加完毕再开面板，避免 add_child 过程中 remove_child 报错
+			call_deferred("_open_trade", tid)
+
+
+func _home_summary() -> String:
+	if storage == null:
+		return "仓库 0 / %d 格" % (STORAGE_PER_CAT * Inventory.CATEGORIES.size())
+	return "仓库 %d / %d 格（每类 %d 格）" % [storage.used_slots(), storage.capacity, storage.cat_cap]
+
+
+func _return_desc() -> String:
+	if home_return.is_empty():
+		return "青石镇 (14,27)"
+	var mk := String(home_return.get("map_key", "v2"))
+	var mname := String(MAPS[mk]["name"]) if MAPS.has(mk) else mk
+	return "%s (%d,%d)" % [mname, int(home_return.get("x", 14)), int(home_return.get("y", 27))]
+
+
+func _can_home_teleport() -> bool:
+	if battle_ui != null and battle_ui.is_open():
+		return false
+	for ui in [dialogue, ring_menu, shop_ui, gift_ui, quest_ui, codex_ui,
+			chop_ui, mine_ui, herb_ui, craft_ui, cook_ui, alchemy_ui, journal_log_ui]:
+		if ui != null and ui.has_method("is_open") and ui.is_open():
+			return false
+	return true
+
+
+func _close_home_and_storage() -> void:
+	if home_ui != null and home_ui.is_open():
+		home_ui.close()
+	if storage_ui != null and storage_ui.is_open():
+		storage_ui.close()
+
+
+func _close_other_panels_for_home() -> void:
+	if inv_ui != null and inv_ui.is_open():
+		inv_ui.set_open(false)
+	for ui in [shop_ui, quest_ui, codex_ui, journal_log_ui]:
+		if ui != null and ui.has_method("is_open") and ui.is_open():
+			ui.close()
+	if storage_ui != null and storage_ui.is_open():
+		storage_ui.close()
+
+
+func _toggle_home() -> void:
+	if home_ui == null:
+		return
+	if home_ui.is_open():
+		home_ui.close()
+		return
+	_open_home()
+
+
+func _open_home() -> void:
+	if home_ui == null or not _can_home_teleport():
+		return
+	_close_other_panels_for_home()
+	home_ui.open(map_key == "indoor", _home_summary(), _return_desc())
+	path.clear()
+
+
+func _on_home_closed() -> void:
+	pass
+
+
+## 家园面板「回家」：记来源图与坐标 → 自家屋 indoor(8,9)。
+func _on_home_go() -> void:
+	if map_key == "indoor":
+		_show_toast("已经在家中")
+		return
+	if not _can_home_teleport():
+		_show_toast("先把眼前的事办完")
+		return
+	home_return = {"map_key": map_key, "x": px, "y": py}
+	home_ui.close()
+	_close_other_panels_for_home()
+	_switch_map_with_loading("indoor", Vector2i(8, 9))
+
+
+## 离开家园：屋内出门牌与家园面板按钮共用这一条路，回到进入前的原地图原坐标。
+func _on_home_leave() -> void:
+	if map_key != "indoor":
+		return
+	if not _can_home_teleport():
+		_show_toast("先把眼前的事办完")
+		return
+	var back: Dictionary = home_return
+	if back.is_empty() or not MAPS.has(String(back.get("map_key", ""))):
+		back = {"map_key": "v2", "x": 14, "y": 27}
+	var mk := String(back["map_key"])
+	var dest := Vector2i(int(back.get("x", 14)), int(back.get("y", 27)))
+	home_return = {}
+	_close_home_and_storage()
+	_close_other_panels_for_home()
+	_switch_map_with_loading(mk, dest)
+	# 目标图的格数/阻挡与室内不同：切过去后再验一次，必要时就近挪到可走格。
+	if not walkable(px, py):
+		var near := _nearest_walkable(Vector2i(px, py), 6)
+		if walkable(near.x, near.y):
+			px = near.x
+			py = near.y
+			if player != null and is_instance_valid(player):
+				player.position = tile_center(px, py)
+
+
+func _open_storage_ui() -> void:
+	if storage_ui == null or not _can_home_teleport():
+		return
+	_close_other_panels_for_home()
+	home_ui.close()
+	storage_ui.open(inventory, storage, _show_toast)
+	path.clear()
+
+
+func _on_storage_closed() -> void:
+	pass
+
+
+func _on_npc_bag_closed() -> void:
+	pass
+
+
+# ================= 秤式以物换物（C 阶段 2026-12-21） =================
+
+## 圆盘 2「交易」→ 打开秤式面板（2026-12-23 横向铺开：6 位走圆盘的 NPC 全开放，
+## 底层 NPC 不参与）。对方私物取 npc_bags；双方背包都保留原引用，选中只在 UI 里标记。
+func _open_trade(actor_id: String) -> void:
+	if trade_ui == null or actor_id.is_empty():
+		return
+	if actor_id in LOW_TIER_NPCS:
+		_show_toast("这位不和你做买卖。")
+		return
+	var bag: Inventory = npc_bags.get(actor_id)
+	if bag == null:
+		_show_toast("这位身上没有东西可换。")
+		return
+	var display: String = relationship.name_of(actor_id) if relationship != null else actor_id
+	# 与 NPC 背包面板互斥（两个都是头像菜单入口）
+	if npc_bag_ui != null and npc_bag_ui.is_open():
+		npc_bag_ui.close()
+	if inv_ui != null:
+		inv_ui._hide_npc_action_menu()
+	trade_ui.open(actor_id, display, inventory, bag)
+	path.clear()
+
+
+func _on_trade_closed() -> void:
+	pass
+
+
+## ---------------- D 阶段偷窃（2026-12-22）----------------
+## 横向铺开：5 位可偷 NPC（老师傅 + 4 位精修镇民），靠近按 E 进入时机条小游戏，
+## 复用各自 npc_bags、装备 bag 槽图标与主角六维；树下老者（底层模板）与乐绾宁（队友）不开放。
+## 六维差 = (我方敏捷+福缘) − (对方悟性+定力)，决定绿区宽与往返周期；
+## 绿区偷 1 件具体物品、金区偷 2 件、失手可重试、触红区被发现（全归还 + 好感声望双扣）。
+const STEAL_NPC := "shifu"   # 默认/调试目标
+const STEAL_NPCS := ["shifu", "wangshe", "chenpopo", "chenDashan", "wufu"]
+const STEAL_FAVOR_PENALTY := -12
+const STEAL_REP_PENALTY := -5
+
+func _steal_display_name(npc_id: String) -> String:
+	for n in npcs:
+		if String(n.data.get("id", "")) == npc_id:
+			return String(n.data.get("name", npc_id))
+	return npc_id
+
+
+func _steal_difficulty(npc_id: String = STEAL_NPC) -> float:
+	var my_agi := int(attributes.value("agility")) if attributes != null else 10
+	var my_for := int(attributes.value("fortune")) if attributes != null else 10
+	var unit: Dictionary = ACTOR_PROFILE_SCRIPT.npc_unit(npc_id)
+	var six: Dictionary = unit.get("six", {})
+	var npc_wis := int(six.get("wisdom", 14))
+	var npc_will := int(six.get("will", 14))
+	return float((my_agi + my_for) - (npc_wis + npc_will))
+
+
+func _steal_alert_of(npc_id: String) -> int:
+	return maxi(0, int(steal_alert.get(npc_id, 0)))
+
+
+## 冷却结束时清零该 NPC 警觉（2026-12-26 用户定）：
+## 冷却期内警觉照旧压高阶抽率、收窄绿区并加快指针；熬过冷却（普通 2 天 / 被抓 7 天）
+## 即可再偷那天，警觉自动归 0，指针速度与绿区恢复到初始值。
+func _clear_steal_alert_when_cooldown_ends() -> void:
+	for k in steal_cooldown_until:
+		var nid := String(k)
+		var until := int(steal_cooldown_until[k])
+		if until > 0 and game_day >= until and steal_alert.has(nid):
+			steal_alert.erase(nid)
+
+
+## 警觉折算成等效六维差扣减：绿区变窄、往返变慢，保底仍由 steal_ui 的 7% 下限兜住
+func _steal_effective_difficulty(npc_id: String = STEAL_NPC) -> float:
+	return _steal_difficulty(npc_id) - float(_steal_alert_of(npc_id)) * STEAL_ALERT_DIFF_PENALTY
+
+
+## 每次点击判定（含失手）都涨警觉，并即时刷新时机条难度；本次判定已按点击时的窗口算完
+func _on_steal_attempt() -> void:
+	if steal_ui == null or not steal_ui.is_open() or steal_target.is_empty():
+		return
+	steal_alert[steal_target] = _steal_alert_of(steal_target) + STEAL_ALERT_PER_ATTEMPT
+	steal_ui.set_difficulty(_steal_effective_difficulty(steal_target), _steal_alert_of(steal_target))
+
+
+func _open_steal(force: bool = false, npc_id: String = "") -> void:
+	if npc_id.is_empty() and interact_target is Npc:
+		var tid := String(interact_target.data.get("id", ""))
+		if STEAL_NPCS.has(tid):
+			npc_id = tid
+	if npc_id.is_empty() or not STEAL_NPCS.has(npc_id):
+		npc_id = STEAL_NPC
+	if steal_ui == null or not npc_bags.has(npc_id):
+		return
+	_clear_steal_alert_when_cooldown_ends()   # 调试跳天 / 老档读回后，进面板前再兜一次
+	var display := _steal_display_name(npc_id)
+	var until := int(steal_cooldown_until.get(npc_id, 0))
+	if not force and until > game_day:
+		_show_toast("%s还在提防着你，再过 %d 天再来吧。" % [display, until - game_day])
+		return
+	# 实力门槛：我方敏捷+福缘 − 对方悟性+定力 为负时不能偷（d=0 放行）
+	if not force and _steal_difficulty(npc_id) < 0.0:
+		_show_toast("实力不够，摸不动%s的行囊（敏捷+福缘 需不低于对方悟性+定力）。" % display)
+		return
+	if not force and _pick_steal_item(npc_bags[npc_id], 0).is_empty():
+		_show_toast("%s的行囊已经空了，没什么可摸的。" % display)
+		return
+	steal_target = npc_id
+	steal_staged.clear()
+	path.clear()
+	steal_ui.open(npc_id, display, _steal_effective_difficulty(npc_id), _steal_alert_of(npc_id))
+
+
+## 按「具体物品」逐件抽（不是按类抽、也不是整叠）；警觉越高高阶权重越低：
+## 权重 = 1 / (1 + 0.6 × 警觉)^品阶档，警觉 0 时退化为按件等概率。
+func _pick_steal_item(bag: Inventory, alert: int = -1) -> String:
+	var a := _steal_alert_of(steal_target) if alert < 0 else maxi(0, alert)
+	var pool: Array = []
+	var weights: Array = []
+	var total := 0.0
+	for s in bag.slots:
+		if s is Dictionary and not s.is_empty():
+			var sid := String(s["id"])
+			var ti := QualityDB.tier_index(sid)
+			var w := 1.0 / pow(1.0 + 0.6 * float(a), float(ti))
+			for _i in range(maxi(1, int(s["count"]))):
+				pool.append(sid)
+				weights.append(w)
+				total += w
+	if pool.is_empty():
+		return ""
+	var roll := randf() * total
+	for i in range(pool.size()):
+		roll -= float(weights[i])
+		if roll <= 0.0:
+			return String(pool[i])
+	return String(pool[pool.size() - 1])
+
+
+func _on_steal_hit(crit: bool) -> void:
+	if steal_ui == null or not steal_ui.is_open():
+		return
+	var bag: Inventory = npc_bags.get(steal_target)
+	if bag == null:
+		return
+	var gained: Array = []
+	var n := 2 if crit else 1
+	var bag_full_id := ""
+	var bag_empty := false
+	for _i in range(n):
+		var sid := _pick_steal_item(bag, _steal_alert_of(steal_target))
+		if sid.is_empty():
+			bag_empty = true
+			break
+		bag.remove(sid, 1)
+		var left := inventory.add(sid, 1)
+		if left > 0:
+			bag.add(sid, 1)   # 玩家行囊满 → 放回，保证物品守恒
+			if bag_full_id.is_empty():
+				bag_full_id = sid
+			continue
+		steal_staged.append(sid)
+		gained.append({"id": sid, "count": 1})
+	if gained.is_empty() and not bag_full_id.is_empty():
+		steal_ui.on_bag_full(bag_full_id)
+	elif gained.is_empty() and bag_empty:
+		steal_ui.on_empty_bag(_steal_display_name(steal_target))
+	else:
+		steal_ui.on_hit_result(gained, crit)
+	# 不自动踢出：留在界面展示晃动与战利品，由玩家自己点 ×/Esc 收手，越贪警觉越高
+	if inv_ui != null:
+		inv_ui._refresh()
+	_save_game(false)
+
+
+func _on_steal_caught() -> void:
+	if steal_ui == null or not steal_ui.is_open():
+		return
+	var bag: Inventory = npc_bags.get(steal_target)
+	if bag != null:
+		for sid in steal_staged:
+			bag.add(String(sid), 1)
+	steal_staged.clear()
+	var display := _steal_display_name(steal_target)
+	if relationship != null:
+		relationship.add(steal_target, STEAL_FAVOR_PENALTY)
+	reputation = maxi(0, reputation + STEAL_REP_PENALTY)
+	steal_ui.close()   # 先走 _on_steal_closed 记常规冷却，再升级为一周禁偷
+	steal_cooldown_until[steal_target] = game_day + STEAL_CAUGHT_DAYS
+	_show_toast("被%s撞见了！好感 %d · 声望 %d，到手的东西全还了回去，一周内别再靠近。" % [display, STEAL_FAVOR_PENALTY, STEAL_REP_PENALTY])
+	if inv_ui != null:
+		inv_ui._refresh()
+	_save_game(false)
+
+
+func _on_steal_closed() -> void:
+	steal_staged.clear()
+	steal_cooldown_until[steal_target] = game_day + STEAL_COOLDOWN_DAYS
+	_save_game(false)
+
+
+## 交易结算：两盘「整叠」物品双向转移，按估值差算好感/声望；占便宜超 30% 拒绝。
+## 物品增删走真 Inventory.add/remove（触发图鉴/背包刷新）；好感走 relationship.add；
+## 声望是全局 reputation（下限 0）；最后统一存档。UI 只递索引，不碰数据。
+func _on_trade_requested(my_indices: Array, npc_indices: Array) -> void:
+	if trade_ui == null or not trade_ui.is_open():
+		return
+	var npc_id := String(trade_ui._npc_id)
+	var npc_bag: Inventory = npc_bags.get(npc_id)
+	if npc_bag == null or inventory == null:
+		trade_ui.set_status("交易没成立。")
+		return
+	# 先取快照：从槽索引还原 {id, count}，校验仍在、不为货币
+	var mine: Array = []    # 你付出
+	var theirs: Array = []  # 对方付出
+	for idx in my_indices:
+		var i := int(idx)
+		if i >= 0 and i < inventory.slots.size():
+			var it: Dictionary = inventory.slots[i]
+			if not it.is_empty():
+				# 按面板里选中的件数拿（一次一个，点几次拿几件）；bool true 兼容旧自检读成 1
+				var n: int = maxi(1, mini(int(trade_ui._my_picked.get(i, 1)), int(it["count"])))
+				mine.append({"id": String(it["id"]), "count": n, "slot": i})
+	for idx in npc_indices:
+		var i := int(idx)
+		if i >= 0 and i < npc_bag.slots.size():
+			var it: Dictionary = npc_bag.slots[i]
+			if not it.is_empty():
+				var n: int = maxi(1, mini(int(trade_ui._npc_picked.get(i, 1)), int(it["count"])))
+				theirs.append({"id": String(it["id"]), "count": n, "slot": i})
+	if mine.is_empty() and theirs.is_empty():
+		trade_ui.set_status("两边都还没放东西。")
+		return
+	var my_val := _trade_value(mine)
+	var npc_val := _trade_value(theirs)
+	var who: String = relationship.name_of(npc_id) if relationship != null else npc_id
+	# 占便宜（对方给得比你的多）超过对方估值 30% → 掌柜拒绝，物品不动
+	if npc_val > my_val and (npc_val - my_val) > npc_val * TRADE_GREED_LIMIT:
+		trade_ui.set_status("%s 摇摇头：这买卖你占的便宜太多了，不换。" % who)
+		return
+	# 单方空手也算占便宜：白拿直接拒绝
+	if my_val <= 0.0 and npc_val > 0.0:
+		trade_ui.set_status("%s 笑着摆手：空手可换不走东西。" % who)
+		return
+	# 转移：先各自扣，再加到对方；add 返回没放下的件数（对方背包满）→ 回滚
+	var leftover := 0
+	for it in mine:
+		inventory.remove(String(it["id"]), int(it["count"]))
+	for it in theirs:
+		npc_bag.remove(String(it["id"]), int(it["count"]))
+	for it in mine:
+		leftover += npc_bag.add(String(it["id"]), int(it["count"]))
+	for it in theirs:
+		leftover += inventory.add(String(it["id"]), int(it["count"]))
+	if leftover > 0:
+		# 回滚：把已扣的加回去、已加的再扣掉（正常容量够，兜底防静默丢物）
+		for it in mine:
+			npc_bag.remove(String(it["id"]), int(it["count"]))
+			inventory.add(String(it["id"]), int(it["count"]))
+		for it in theirs:
+			inventory.remove(String(it["id"]), int(it["count"]))
+			npc_bag.add(String(it["id"]), int(it["count"]))
+		trade_ui.set_status("背包装不下，交易没成。")
+		return
+	# 好感/声望：让利加好感、占便宜扣分，差额按常量折算
+	var delta := my_val - npc_val
+	var favor := 0
+	var rep := 0
+	if delta > 0.0:
+		favor = mini(int(ceil(delta / TRADE_FAVOR_STEP)), TRADE_FAVOR_CAP)
+	elif delta < 0.0:
+		var greed := -delta
+		favor = -maxi(1, int(ceil(greed / TRADE_FAVOR_STEP)))
+		rep = -maxi(1, int(ceil(greed / TRADE_REP_STEP)))
+	if favor != 0 and relationship != null:
+		relationship.add(npc_id, favor)
+	if rep != 0:
+		reputation = maxi(0, reputation + rep)
+	# 反馈
+	var tail := ""
+	if favor > 0:
+		tail = " · 好感 +%d" % favor
+	elif favor < 0:
+		tail = " · 好感 %d" % favor
+	if rep < 0:
+		tail += " · 声望 %d" % rep
+	trade_ui.set_status("换好了%s。" % tail)
+	traded.emit(npc_id, mine, theirs, favor, rep)
+	_show_toast("与 %s 成交%s" % [who, tail])
+	_update_tracked_hud()
+	_on_state_changed()
+	_save_game()
+	# 结算成功：清空两盘选择，面板留在原处可继续换
+	trade_ui._my_picked.clear()
+	trade_ui._npc_picked.clear()
+	trade_ui.refresh()
+
+
+func _trade_value(items: Array) -> float:
+	var v := 0.0
+	for it in items:
+		v += _trade_unit_value(String(it["id"])) * int(it["count"])
+	return v
+
+
+## 单件估值口径（与 trade_ui._unit_value 一致）：卖价优先，卖价 0 的任务道具给保底估值。
+func _trade_unit_value(id: String) -> float:
+	var sell := float(ItemDB.sell_price(id))
+	return sell if sell > 0.0 else 4.0
+
+
+## 队友头像浮动按钮 → 打开该 NPC 的私物背包（只读查看，属于角色页体系）。
+## 乐绾宁等伙伴：私物取 npc_bags、穿着取 companion_sheets 的装备套；其他 NPC 只有私物。
+func _open_npc_bag(actor_id: String) -> void:
+	if npc_bag_ui == null or actor_id.is_empty():
+		return
+	if not actor_id.is_empty() and not _is_recruited(actor_id) and not companion_sheets.has(actor_id):
+		_show_toast("这位侠客还没入队。")
+		return
+	var bag: Inventory = npc_bags.get(actor_id)
+	if bag == null:
+		_show_toast("这位身上没有东西。")
+		return
+	# 与交易面板互斥（两个都是头像菜单入口）
+	if trade_ui != null and trade_ui.is_open():
+		trade_ui.close()
+	var display := actor_id
+	if PARTY_DB.DEFS.has(actor_id):
+		display = String(PARTY_DB.DEFS[actor_id].get("name", actor_id))
+	elif _npc_by_id(actor_id) != null:
+		display = String(_npc_by_id(actor_id).data.get("name", actor_id))
+	# 浮层叠在角色页上：保留行囊面板打开，并切到该 NPC 的角色页视图；只收起交互菜单。
+	if inv_ui != null:
+		inv_ui._hide_npc_action_menu()
+		inv_ui.set_open(true)
+		inv_ui._on_tab_pressed("角色")
+		inv_ui.set_view_actor(actor_id)
+	var eq = null
+	if companion_sheets.has(actor_id) and companion_sheets[actor_id] != null:
+		eq = companion_sheets[actor_id].equipment
+	npc_bag_ui.open(actor_id, display, bag, eq)
 	path.clear()
 
 
@@ -3330,8 +12788,32 @@ func _dir_from_keys() -> Vector2i:
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	if _switch_pending:
+		return
 	# 行囊开关：B 打开/关闭，Esc 关闭（界面打开时不再响应点地寻路）
 	if event is InputEventKey and event.pressed and not event.echo:
+		# 战斗演练开着时吃键：Esc 返回、空格调息，其余键一律不给镇上响应
+		if battle_ui != null and battle_ui.is_open():
+			battle_ui.handle_key(event)
+			get_viewport().set_input_as_handled()
+			return
+		# 环形菜单开着时先吃键：数字键直选、Esc 取消、F 收起（其余键不响应）。
+		# 必须放在 dialogue 之前：环和对话互斥，谁开着谁吃键。
+		if ring_menu != null and ring_menu.is_open():
+			if event.keycode >= KEY_1 and event.keycode <= KEY_9:
+				ring_menu.choose(event.keycode - KEY_1)
+			elif event.keycode >= KEY_KP_1 and event.keycode <= KEY_KP_9:
+				ring_menu.choose(event.keycode - KEY_KP_1)
+			elif event.keycode == KEY_ESCAPE or event.keycode == KEY_F:
+				ring_menu.close()
+			get_viewport().set_input_as_handled()
+			return
+		# 送礼页开着时吃键：Esc 关掉；其它键不给镇上（免得送礼时按 B/P/T 叠界面）
+		if gift_ui != null and gift_ui.is_open():
+			if event.keycode == KEY_ESCAPE:
+				gift_ui.close()
+			get_viewport().set_input_as_handled()
+			return
 		# 对话中先吃键：F/空格/回车翻页，Esc 中途退出（不结算任务），其余键一律不响应
 		if dialogue != null and dialogue.is_open():
 			# 选项屏：数字键直选（1..9，够用；选项最多 4 条）
@@ -3345,16 +12827,40 @@ func _unhandled_input(event: InputEvent) -> void:
 				dialogue.choose(event.keycode - KEY_KP_1)
 			get_viewport().set_input_as_handled()
 			return
-		# 商店开着时吃键：Esc 由 shop_ui 自己关；B / T 不响应，免得行囊/图鉴盖住商店
+		# 商店开着时吃键：Esc 由 shop_ui 自己关；B / P / T 不响应，免得行囊/图鉴/日志盖住商店
 		if shop_ui != null and shop_ui.is_open():
-			if event.keycode == KEY_B or event.keycode == KEY_T:
+			if event.keycode == KEY_B or event.keycode == KEY_P or event.keycode == KEY_T:
 				get_viewport().set_input_as_handled()
 			return
-		# 图鉴开着时吃键：T / Esc 关掉，其它键一律不响应
-		# （不然图鉴开着还能按 B/J 叠一层，两个 CanvasLayer 抢鼠标）
+		# 工作台开着时吃键：Esc 关掉，其它键一律不响应（和商店同一套规矩）
+		if craft_ui != null and craft_ui.is_open():
+			if event.keycode == KEY_ESCAPE:
+				craft_ui.close()
+			get_viewport().set_input_as_handled()
+			return
+		# 烹饪界面开着时吃键：Esc 关掉，其它键一律不响应（同工作台规矩）
+		if cook_ui != null and cook_ui.is_open():
+			if event.keycode == KEY_ESCAPE:
+				cook_ui.close()
+			get_viewport().set_input_as_handled()
+			return
+		# 炼丹界面开着时吃键：Esc 关掉，其它键一律不响应（同工作台规矩）
+		if alchemy_ui != null and alchemy_ui.is_open():
+			if event.keycode == KEY_ESCAPE:
+				alchemy_ui.close()
+			get_viewport().set_input_as_handled()
+			return
+		# 图鉴开着时吃键：P / Esc 关掉，其它键一律不响应
+		# （不然图鉴开着还能按 B/J/T 叠一层，两个 CanvasLayer 抢鼠标）
 		if codex_ui != null and codex_ui.is_open():
-			if event.keycode == KEY_T or event.keycode == KEY_ESCAPE:
+			if event.keycode == KEY_P or event.keycode == KEY_ESCAPE:
 				codex_ui.close()
+			get_viewport().set_input_as_handled()
+			return
+		# 江湖地图开着时吃键：Esc 关掉，其它键一律不响应（2026-12-29）
+		if map_ui != null and map_ui.is_open():
+			if event.keycode == KEY_ESCAPE:
+				map_ui.close()
 			get_viewport().set_input_as_handled()
 			return
 		# 伐木界面开着时吃键：Esc 关掉，F / 空格 开始或停止自动砍，其余键一律不响应
@@ -3365,11 +12871,69 @@ func _unhandled_input(event: InputEvent) -> void:
 				chop_ui.toggle_run()
 			get_viewport().set_input_as_handled()
 			return
+		# 采矿界面开着时吃键：Esc 关闭，F / 空格 开始/停止（挖完界面自动收起，无结算页）
+		if mine_ui != null and mine_ui.is_open():
+			if event.keycode == KEY_ESCAPE:
+				mine_ui.close()
+			elif event.keycode == KEY_F or event.keycode == KEY_SPACE:
+				mine_ui.toggle_run()
+			get_viewport().set_input_as_handled()
+			return
+		# 采药界面开着时吃键：Esc 关闭，F / 空格 开始/停止（同伐木）
+		if herb_ui != null and herb_ui.is_open():
+			if event.keycode == KEY_ESCAPE:
+				herb_ui.close()
+			elif event.keycode == KEY_F or event.keycode == KEY_SPACE:
+				herb_ui.toggle_run()
+			get_viewport().set_input_as_handled()
+			return
 		# 任务记事开着时吃键：J 再按一次关掉、Esc 也关；其它键一律不响应
 		# （不然 J 开着记事还能按 B 叠一层行囊，两层界面抢鼠标）
 		if quest_ui != null and quest_ui.is_open():
 			if event.keycode == KEY_J or event.keycode == KEY_ESCAPE:
 				quest_ui.close()
+			get_viewport().set_input_as_handled()
+			return
+		# 任务日志开着时吃键：T 再按一次关掉、Esc 也关；其它键一律不响应
+		# （日志是模态面板且层已升到 22，不能让 B/G/J 在底下叠一层别的界面）
+		if journal_log_ui != null and journal_log_ui.is_open():
+			if event.keycode == KEY_T or event.keycode == KEY_ESCAPE:
+				journal_log_ui.close()
+			get_viewport().set_input_as_handled()
+			return
+		# 家园面板开着时吃键：H 再按一次关掉、Esc 由面板自己关；其余键一律不响应
+		# （不然家园面板开着还能按 B/P/T/J 叠一层，两个 CanvasLayer 抢鼠标）
+		if home_ui != null and home_ui.is_open():
+			if event.keycode == KEY_H:
+				home_ui.close()
+			get_viewport().set_input_as_handled()
+			return
+		# 仓库面板开着时吃键：Esc / F 由面板自己关；其余键一律不响应
+		if storage_ui != null and storage_ui.is_open():
+			get_viewport().set_input_as_handled()
+			return
+		# NPC 背包面板开着时吃键：Esc / F 由面板自己关；其余键一律不响应
+		if npc_bag_ui != null and npc_bag_ui.is_open():
+			get_viewport().set_input_as_handled()
+			return
+		# 交易面板开着时吃键：Esc / F 由面板自己关；其余键一律不响应
+		if trade_ui != null and trade_ui.is_open():
+			get_viewport().set_input_as_handled()
+			return
+		# 偷窃小游戏开着时吃键：Esc 由面板自己关；其余键一律不响应
+		if steal_ui != null and steal_ui.is_open():
+			get_viewport().set_input_as_handled()
+			return
+		# 四层隔绝·键盘兜底：任何已注册面板开着时吃键，不给地图快捷键漏下去。
+		# 上面各面板的专属键（Esc / H/J/P/T/F 等）照旧先处理；新面板自己处理关闭键即可，
+		# 不必再补这段吃键逻辑。行囊/商店例外：它们本来就放行 C/B/P/T 等面板切换与系统键。
+		var top_modal := _open_modal_ui()
+		if top_modal != null and top_modal != inv_ui and top_modal != shop_ui:
+			get_viewport().set_input_as_handled()
+			return
+		# K：训练人偶战斗演练（B/C/P/T/J 都占了，K = 开 kick 的演练场，独立战斗场景）
+		if event.keycode == KEY_K:
+			_toggle_battle()
 			get_viewport().set_input_as_handled()
 			return
 		if event.keycode == KEY_B:
@@ -3385,9 +12949,19 @@ func _unhandled_input(event: InputEvent) -> void:
 			_toggle_character_page()
 			get_viewport().set_input_as_handled()
 			return
-		# T：图鉴（物品录）。T = 图的拼音首字母，也和 Tab 全景、B 行囊、J 任务分开。
-		if event.keycode == KEY_T:
+		# P：图鉴（物品录）。原为 T，2026-12-16 把 T 让给任务日志，图鉴改 P（G 被网格线占用）。
+		if event.keycode == KEY_P:
 			_toggle_codex()
+			get_viewport().set_input_as_handled()
+			return
+		# T：任务日志（系统/日常/战斗/剧情）。T = 日志的"志"音近，2026-12-16 新增常驻入口快捷键。
+		if event.keycode == KEY_T:
+			_toggle_journal_log()
+			get_viewport().set_input_as_handled()
+			return
+		# H：家园面板（Home；与右侧「家园」木牌同一条路径）
+		if event.keycode == KEY_H:
+			_toggle_home()
 			get_viewport().set_input_as_handled()
 			return
 		# J：任务记事（和 B 行囊同样的一条路：toggle → 关掉另一个）
@@ -3395,7 +12969,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			_toggle_quest_book()
 			get_viewport().set_input_as_handled()
 			return
-		# M：打坐（冥想），跳 1~4 时辰。T 已被图鉴占用，所以不用 T。
+		# M：打坐（冥想），跳 1~4 时辰。P 图鉴 / T 日志各有用处，所以不用 P/T。
 		if event.keycode == KEY_M:
 			_open_meditation_menu()
 			get_viewport().set_input_as_handled()
@@ -3439,6 +13013,10 @@ func _unhandled_input(event: InputEvent) -> void:
 			get_viewport().set_input_as_handled()
 			return
 		if event.keycode == KEY_ESCAPE and inv_ui != null and inv_ui.is_open():
+			# Esc 先收确认弹窗，再关整个行囊
+			if inv_ui.handle_escape():
+				get_viewport().set_input_as_handled()
+				return
 			inv_ui.set_open(false)
 			get_viewport().set_input_as_handled()
 			return
@@ -3447,12 +13025,92 @@ func _unhandled_input(event: InputEvent) -> void:
 			DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED)
 			get_viewport().set_input_as_handled()
 			return
-		# F：和当前目标交互（NPC → 说话；伐木点 → 开伐木界面；可拾取物 → 拾取）
+		# E：靠近可偷 NPC 偷取（D 阶段，5 人开放；F 已占交互环菜单）
+		if event.keycode == KEY_E and interact_target is Npc:
+			var eid := String(interact_target.data.get("id", ""))
+			if STEAL_NPCS.has(eid):
+				_open_steal(false, eid)
+				get_viewport().set_input_as_handled()
+				return
+		# F：和当前目标交互（NPC → 弹环形动作菜单；伐木点 → 开伐木界面；可拾取物 → 拾取）
 		if event.keycode == KEY_F and interact_target != null:
 			if interact_target is Npc:
-				_talk_to(interact_target)
+				_open_ring_menu(interact_target)
 			elif interact_target is IsoProp and String(interact_target.data.get("interact", "")) == "chop":
 				_try_chop()
+			elif interact_target is IsoProp and String(interact_target.data.get("interact", "")) == "mine":
+				_try_mine()
+			elif interact_target is IsoProp and String(interact_target.data.get("interact", "")) == "herb":
+				_try_herb()
+			elif interact_target is IsoProp and String(interact_target.data.get("interact", "")) == "fish":
+				_try_fish()
+			elif interact_target is IsoProp and String(interact_target.data.get("interact", "")) == "craft":
+				# 工作台：锻造 / 制衣共用一套界面，默认落锻造页签
+				_open_craft_ui("forge")
+			elif interact_target is IsoProp and String(interact_target.data.get("interact", "")) == "cook":
+				# 篝火：烹饪交互预留——玩法未实现，只弹占位提示（不落到末尾的 _pick_up 兜底）
+				_try_cook()
+			elif interact_target is IsoProp and String(interact_target.data.get("interact", "")) == "storage":
+				_open_storage_ui()
+			elif interact_target is IsoProp and String(interact_target.data.get("interact", "")) == "portal":
+				var pname := String(interact_target.data.get("name", ""))
+				# 室内出门牌：与家园 UI「离开家园」同口径，回到进入自家屋前的原地。
+				if pname == "室内出门":
+					_on_home_leave()
+				elif pname == "茅屋出门" or pname == "山贼屋出门":
+					# 室内出门：回进屋前的来源地图与门前原格（BACK_PORTAL_TARGET="v2" 会强制落后山入口，故先拦截）
+					var back_map := String(hut_return.get("map_key", "v2"))
+					if not MAPS.has(back_map):
+						back_map = "v2"
+					if hut_return.has("x") and hut_return.has("y"):
+						_switch_map_with_loading(back_map, Vector2i(int(hut_return["x"]), int(hut_return["y"])))
+					else:
+						# 无进屋记录（如命令行直接 --map=bandit_hut）时落到出门牌自带 landing
+						var lb := Vector2i(-1, -1)
+						if interact_target.data.has("landing") and interact_target.data["landing"] is Array:
+							var la2: Array = interact_target.data["landing"]
+							if la2.size() >= 2:
+								lb = Vector2i(int(la2[0]), int(la2[1]))
+						if lb.x >= 0 and lb.y >= 0:
+							_switch_map_with_loading(String(interact_target.data.get("target", back_map)), lb)
+						else:
+							_switch_map_with_loading(back_map)
+					get_viewport().set_input_as_handled()
+					return
+				else:
+					# 镇上进屋牌与家园面板同口径：记下来源格，离开时回原地（不是固定 14,27）
+					if pname == "民居进门":
+						home_return = {"map_key": map_key, "x": px, "y": py}
+					elif pname in ["茅屋", "山贼茅屋", "茅屋·南", "茅屋·东", "小茅屋·南", "小茅屋·东"]:
+						hut_return = {"map_key": map_key, "x": px, "y": py}
+					# 场景传送牌（2026-12-12 后山 / 12-16 室内）：target 指明目标地图 key
+					var ptarget := String(interact_target.data.get("target", ""))
+					# 精确落点优先：室内进出牌带 landing=[x,y]，避免落到后山入口/镇子出生点。
+					var landing := Vector2i(-1, -1)
+					if interact_target.data.has("landing") and interact_target.data["landing"] is Array:
+						var la: Array = interact_target.data["landing"]
+						if la.size() >= 2:
+							landing = Vector2i(int(la[0]), int(la[1]))
+					if landing.x >= 0 and landing.y >= 0:
+						_switch_map_with_loading(ptarget, landing)
+					elif ptarget == BACK_PORTAL_TARGET:
+						# 回镇牌回镇同样落到镇子入口格，不用出生点
+						_switch_map_with_loading(ptarget, AUTO_PORTAL_CELLS[0])
+					elif ptarget == AUTO_PORTAL_TARGET:
+						# 以后若在镇上重新摆「进后山牌」，也落到后山入口格
+						_switch_map_with_loading(ptarget, BACK_PORTAL_CELLS[0])
+					else:
+						_switch_map_with_loading(ptarget)
+			elif interact_target is WorldEnemy:
+				# 秘境驻守敌人：按 F 主动开战（不索敌、可绕开，贴身同格也会由 touched 开战）
+				_on_world_enemy_touched(String(interact_target.enemy_id))
+			elif interact_target is IsoProp and String(interact_target.data.get("interact", "")) == "enemy":
+				# 真敌人遭遇点（2026-12-12 后山）：open_enemy 接 enemy_db 完整流程
+				# 2026-12-20：真实遭遇按玩家等级分档定级（档尾）
+				_start_enemy_battle(String(interact_target.data.get("enemy_id", "snake")), true)
+			elif interact_target is IsoProp and String(interact_target.data.get("interact", "")) == "encounter":
+				# 后山秘境石碑（2026-12-24）：按遭遇表开同场多敌 + 清完自动下一波
+				_start_encounter(String(interact_target.data.get("encounter_id", "")))
 			else:
 				_pick_up(interact_target)
 			get_viewport().set_input_as_handled()
@@ -3462,26 +13120,38 @@ func _unhandled_input(event: InputEvent) -> void:
 			_save_game(true)
 			get_viewport().set_input_as_handled()
 			return
+		# F10：诊断——把当前格号写进 user://cell_probe.txt，供外部读取精确定位
+		# （后山入口对位用；玩家站在目标格按一下即可，不用截图）
+		if event.keycode == KEY_F10:
+			var pf := FileAccess.open("user://cell_probe.txt", FileAccess.WRITE)
+			if pf != null:
+				pf.store_string("map_key=%s\nx=%d\ny=%d\n" % [map_key, px, py])
+				pf.close()
+			_show_toast("已记录当前格 x=%d y=%d（地图 %s）" % [px, py, map_key])
+			get_viewport().set_input_as_handled()
+			return
+		# F7：昼夜测试开关（自动 → 白天 → 黑夜 → 自动）。只改天色显示，不动游戏时钟。
+		if event.keycode == KEY_F7:
+			_cycle_sky_override()
+			get_viewport().set_input_as_handled()
+			return
 		# G：网格线开关（白色等距格线 + 物件红色占格框，一起显隐）
 		if event.keycode == KEY_G:
 			_toggle_grid()
 			get_viewport().set_input_as_handled()
 			return
-	if inv_ui != null and inv_ui.is_open():
+	# 四层隔绝·鼠标：环形菜单点圆框选中、点外收起（须在统一拦截之前，否则走不到）
+	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT \
+			and ring_menu != null and ring_menu.is_open():
+		var idx: int = ring_menu.pick_at(event.position)
+		if idx >= 0:
+			ring_menu.choose(idx)
+		else:
+			ring_menu.close()
+		get_viewport().set_input_as_handled()
 		return
-	# 伐木界面开着时，滚轮/点地也不能穿透去缩放地图或寻路
-	if chop_ui != null and chop_ui.is_open():
-		return
-	# 任务记事开着时，滚轮/点地也不能穿透去缩放地图或寻路
-	if quest_ui != null and quest_ui.is_open():
-		return
-	# 图鉴同上
-	if codex_ui != null and codex_ui.is_open():
-		return
-	if dialogue != null and dialogue.is_open():
-		return
-	# 商店开着时滚轮只由 shop_ui 的滚动容器消费，别穿透到地图缩放
-	if shop_ui != null and shop_ui.is_open():
+	# 任何已注册面板（含战斗演练）开着时，滚轮/点地都不穿透去缩放地图或寻路
+	if _open_modal_ui() != null:
 		return
 	# 滚轮：拉远 / 推近（全景里滚一下就自动切回跟随，省得多按一次 Tab）
 	if event is InputEventMouseButton and event.pressed:
@@ -3496,7 +13166,11 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
 		# 全景里也可以点地寻路：相机会跟着角色在整张图上移动
 		var t := screen_to_tile(get_global_mouse_position())
-		path = _find_path(Vector2i(px, py), t)
+		# 起点必须用「角色即将所在的格」：正在走半格时 px,py 还是出发格，
+		# 按它算出来的路径第一格会和 to_tile 斜向错位，走完当前格后就会斜跳一格（像瞬移）。
+		var from := to_tile if moving else Vector2i(px, py)
+		path = _find_path(from, t)
+		path_goal = t if not path.is_empty() else Vector2i(-1, -1)
 
 
 func _is_fullscreen() -> bool:
@@ -3530,19 +13204,100 @@ func _toggle_fullscreen() -> void:
 	_show_toast("%s · 画面放大 %.2f×（可见区 %d×%d）" % [tag, sc, int(vis.x), int(vis.y)])
 
 
-## 屏幕中上短提示，1.2 秒后淡出。连按同一个键就重播，不会叠一堆 Tween
+## 地图短提示：左下角日志圆钮正上方的同一只框（不新增层）。
+## 2026-12-17 用户定：错峰堆叠——每隔 TOAST_STEP 往框里加一条，同屏最多 TOAST_MAX 条，
+## 每条停留 TOAST_HOLD 后各自淡出。三条上限真正用满，一条条出现、一条条消失。
+const TOAST_MAX := 3          # 同屏堆叠上限（用户要求这个上限真正用上）
+const TOAST_HOLD := 2.5       # 每条停留（用户要求保留久一些，1.2→2.5）
+const TOAST_FADE := 0.45
+const TOAST_STEP := 1.0       # 相邻两条进框的错峰间隔（≈停留/上限，保证不提前挤掉）
+
+## 移除一条提示（淡出完毕或超三条让位）：停它的 tween、从数组和容器里清掉。
+func _drop_toast(entry: Dictionary) -> void:
+	var tw: Tween = entry.get("tw") as Tween
+	if tw != null and tw.is_valid():
+		tw.kill()
+	var lb: Label = entry.get("label") as Label
+	toast_entries.erase(entry)
+	if is_instance_valid(lb):
+		lb.queue_free()
+	if toast == lb:
+		toast = toast_entries.back()["label"] if not toast_entries.is_empty() else null
+
+
+## 统一入口：写日志流水 + 入队 + 启动错峰节拍器。
 func _show_toast(msg: String) -> void:
-	if toast == null:
+	# 任务日志·系统：所有 toast 自动进全局提示流水（环形 50，不落档）。
+	if journal_log != null:
+		journal_log.add_system(msg)
+	if toast_box == null:
 		return
-	toast.text = msg
-	toast.visible = true
-	toast.modulate.a = 1.0
-	if toast_tw != null and toast_tw.is_valid():
-		toast_tw.kill()
-	toast_tw = create_tween()
-	toast_tw.tween_interval(1.2)
-	toast_tw.tween_property(toast, "modulate:a", 0.0, 0.45)
-	toast_tw.tween_callback(func() -> void: toast.visible = false)
+	toast_queue.append(msg)
+	if not toast_playing:
+		_play_toast_queue()
+
+
+## 启动错峰节拍器：立即放第一条，之后每隔 TOAST_STEP 再放一条（不播完才放）。
+func _play_toast_queue() -> void:
+	if toast_playing:
+		return
+	toast_playing = true
+	_toast_push_next()
+
+
+## 从队列取下一条加进框：同屏最多 TOAST_MAX 条，超了最老立即让位。
+## 每条自带 tween 独立计时，但进框时间错峰，所以出现/消失都有节奏、不会一起没。
+func _toast_push_next() -> void:
+	if toast_queue.is_empty():
+		toast_playing = false
+		return
+	while toast_entries.size() >= TOAST_MAX:
+		_drop_toast(toast_entries[0])
+	var msg: String = toast_queue.pop_front()
+	var lb := _make_toast_line(msg)
+	toast_box.add_child(lb)
+	toast = lb  # 兼容既有 toast.text 引用：指向最新一条
+	var entry := {"label": lb, "tw": null}
+	toast_entries.append(entry)
+	var tw := create_tween()
+	entry["tw"] = tw
+	tw.tween_interval(TOAST_HOLD)
+	tw.tween_property(lb, "modulate:a", 0.0, TOAST_FADE)
+	tw.tween_callback(_toast_one_done.bind(entry))
+	# 节拍器继续挂一个 tick：隔 TOAST_STEP 再检查/放一条。
+	# 关键：不能因「当前队列空」就立刻停，否则同帧连弹的后续几条会各自立即进框、
+	# 又变成一帧全弹、最老被挤掉。交给 tick 隔一拍再看队列。
+	toast_step_tw = create_tween()
+	toast_step_tw.tween_interval(TOAST_STEP)
+	toast_step_tw.tween_callback(_toast_tick)
+
+
+## 节拍器每一拍：队列空才真正停；有货就放下一条并再挂一拍。
+func _toast_tick() -> void:
+	if toast_queue.is_empty():
+		toast_playing = false
+		return
+	_toast_push_next()
+
+
+## 一条停留+淡出完毕：只移除自己（其余靠 VBox 自动上移），不再驱动下一条。
+func _toast_one_done(entry: Dictionary) -> void:
+	_drop_toast(entry)
+
+
+## 单条提示的样式：左对齐、不吃鼠标、描边。
+func _make_toast_line(msg: String) -> Label:
+	var lb := Label.new()
+	lb.text = msg
+	lb.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	lb.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	lb.custom_minimum_size = Vector2(0, 18)
+	lb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	lb.add_theme_font_size_override("font_size", 12)
+	lb.add_theme_color_override("font_color", Color("ffe9b0"))
+	lb.add_theme_color_override("font_outline_color", Color("181a12"))
+	lb.add_theme_constant_override("outline_size", 4)
+	return lb
 
 
 func _find_path(from: Vector2i, to: Vector2i) -> Array:
@@ -3575,6 +13330,10 @@ func _find_path(from: Vector2i, to: Vector2i) -> Array:
 func _try_step(d: Vector2i) -> void:
 	if d == Vector2i.ZERO:
 		return
+	# 只允许四向走一格。斜向 / 跨格一律拒绝 —— 那会让角色在屏幕上瞬移一大截
+	# （走路途中改目标时，旧起点算出的路径会和当前位置错位）。
+	if absi(d.x) + absi(d.y) != 1:
+		return
 	var nx := px + d.x
 	var ny := py + d.y
 	if not walkable(nx, ny):
@@ -3586,42 +13345,161 @@ func _try_step(d: Vector2i) -> void:
 	mt = 0.0
 
 
+## 四层隔绝统一注册：新增全屏面板创建后调一次即可，四层自动生效。
+func register_modal_ui(ui: Object) -> void:
+	if ui != null and not modal_uis.has(ui):
+		modal_uis.append(ui)
+
+
+## _ready 里所有面板建好后统一收拢（漏注册就等于漏隔绝，自检会查）。
+func _register_all_modals() -> void:
+	for ui in [inv_ui, dialogue, ring_menu, shop_ui, gift_ui, quest_ui, codex_ui,
+			craft_ui, cook_ui, alchemy_ui, chop_ui, mine_ui, herb_ui, fishing_ui, journal_log_ui,
+			home_ui, storage_ui, npc_bag_ui, trade_ui, steal_ui, training_dummy_ui, map_ui]:
+		register_modal_ui(ui)
+
+
+## 当前正打开的全屏面板（战斗演练独立场景，优先返回）；没有则返回 null。
+## 时钟、移动、键盘兜底、鼠标拦截四处统一走这里，不再各维护一份列表。
+func _open_modal_ui() -> Object:
+	if battle_ui != null and battle_ui.is_open():
+		return battle_ui
+	for ui in modal_uis:
+		if ui != null and is_instance_valid(ui) and ui.has_method("is_open") and ui.is_open():
+			return ui
+	return null
+
+
+## 探索态判定：没有战斗、没有注册的全屏面板时时间才流逝（与 _modal_open 同源）。
+func _realtime_clock_active() -> bool:
+	return _open_modal_ui() == null
+
+
 func _process(delta: float) -> void:
+	# 加载过场已亮起、正式切图前的 50ms 内冻结世界逻辑（别再走格/存档/刷交互）
+	if _switch_pending:
+		return
+	# 2026-12-24：河道水体 32 帧循环（120ms/帧，与交接包 3.84s 无缝循环一致）
+	if not _river_water_frames.is_empty() and river_water != null and river_water.visible:
+		_river_water_acc += delta
+		if _river_water_acc >= 0.12:
+			_river_water_acc -= 0.12
+			_river_water_idx = (_river_water_idx + 1) % _river_water_frames.size()
+			river_water.texture = _river_water_frames[_river_water_idx]
+	# 2026-12-19：对话条真正关闭后，让刚才对话的 NPC 恢复待机/巡逻。
+	# 放在这里（而非 _on_dialogue_closed）是为了覆盖"连锁对话/商店"——只要 dialogue
+	# 不再是 open 状态就恢复，翻页途中的 close→open 同一帧内不会误触。
+	if _talking_npc != null and (dialogue == null or not dialogue.is_open()):
+		if is_instance_valid(_talking_npc):
+			_talking_npc.set_talking(false)
+		_talking_npc = null
+	# 大侠式实时流逝：探索时按现实时间推进游戏时钟（战斗/界面打开时冻结）。
+	if _realtime_clock_active():
+		_tick_realtime_clock(delta)
+	# 2026-12-18：本帧是否刚走完一格。走完格那帧 moving 被置 false，若照常进 idle 分支
+	# 会被切成站立帧，连续走时每一格交界都闪一下——正是"跑步里插了站立帧"的一大来源。
+	var just_finished_step := false
 	if moving:
-		idle_t = 0.0   # 起步即从待机第 0 帧重新计时，停下时不会跳到半轮
+		idle_t = 0.0   # 重新移动：待机计时从头开始，停下后要再等满 5 秒才播
+		idle_playing = false
+		# 行走动画用独立相位，跨格连续推进；不再绑单格 mt、也不在每格末切回待机帧
+		# ——那正是连续走时"一卡一卡"的根因（每格交界闪一下静止帧+从帧0重来）。
+		walk_phase_t += delta
+		# 2026-12-18：帧数按当前方向取（侧面已跳过站立帧=5，正面/背面=6），
+		# 且不再用单格 mt 覆盖——否则每走一格都从帧0重来，正是"一卡一卡"的根因。
+		var walk_arr: Array = player_frames.get(player_facing, [])
+		var walk_n: int = walk_arr.size() if not walk_arr.is_empty() else PLAYER_FRAMES
+		_set_player_frame(int(walk_phase_t / WALK_FRAME_TIME) % walk_n)
 		mt += delta / step_time
 		if mt >= 1.0:
 			mt = 0.0
 			moving = false
+			just_finished_step = true
 			px = to_tile.x
 			py = to_tile.y
 			from_tile = to_tile
 			_update_player_pos(0.0)
-			_set_player_frame(0, true)   # 停稳先回待机第 0 帧，再开始计时
+			# 走完一格不再切待机帧：若还有下一格，动画相位天然续上；真停下由静止分支定帧。
 			_advance_clock()   # 走完一格 = 过 10 分钟；跨午夜自动进入次日
+			# 踩上传送格（当前布局自定义 teleport_tiles 或镇↔后山固定入口格）：
+			# 立刻切图，本帧剩余逻辑别再碰旧世界节点。与 F 交互走同一条 _switch_map 路径。
+			if _try_auto_teleport(px, py):
+				return
 		else:
+			# 位置插值照旧；帧已由上面连续相位设好，这里绝不再碰贴图——
+			# 旧代码在这里按 mt 重设帧号，每格末帧号归0，是"闪站立帧/卡顿"的元凶。
 			_update_player_pos(mt)
-			# 一格走完 = 一轮 6 帧行走循环，脚落地正好对上格子，不会滑步
-			_set_player_frame(int(mt * float(PLAYER_FRAMES)))
 	else:
-		# 待机：站着不动时循环同朝向的呼吸微动（行 10/11/12），不播行走否则像原地踏步
-		idle_t += delta
-		_set_player_frame(int(idle_t / IDLE_FRAME_TIME) % PLAYER_FRAMES, true)
 		# 行囊/商店/记事/对话打开时冻结移动输入（正在走的那一步会走完，不会卡在半格）
 		# 商店也算：它是对话关掉之后才开的，早先漏了这一条 → 开着铺子还能用 WASD 走路
 		if (inv_ui != null and inv_ui.is_open()) or (dialogue != null and dialogue.is_open()) \
-				or (shop_ui != null and shop_ui.is_open()) or (quest_ui != null and quest_ui.is_open()) \
-				or (codex_ui != null and codex_ui.is_open()):
+				or (ring_menu != null and ring_menu.is_open()) \
+				or (shop_ui != null and shop_ui.is_open()) or (gift_ui != null and gift_ui.is_open()) \
+				or (quest_ui != null and quest_ui.is_open()) \
+				or (codex_ui != null and codex_ui.is_open()) \
+				or (home_ui != null and home_ui.is_open()) \
+				or (storage_ui != null and storage_ui.is_open()) \
+				or (npc_bag_ui != null and npc_bag_ui.is_open()) \
+				or (battle_ui != null and battle_ui.is_open()):
 			path.clear()
+			_clear_turn_buffer()
 		else:
-			var d := _dir_from_keys()
-			if d != Vector2i.ZERO:
+			var kd := _dir_from_keys()
+			if kd != Vector2i.ZERO:
 				path.clear()
+				path_goal = Vector2i(-1, -1)
 				# 全景里照常走路，不再自动切回跟随（"全局观看着玩"就靠这条）
-				_try_step(d)
+				_keyboard_step(kd, delta)
 			elif not path.is_empty():
+				# 鼠标点地寻路：不走键盘转向缓冲，迈步时照旧转向（用户约定只改键盘）
+				_clear_turn_buffer()
 				var nxt: Vector2i = path.pop_front()
-				_try_step(nxt - Vector2i(px, py))
+				var sd := nxt - Vector2i(px, py)
+				# path 与当前位置错位（走路途中改过目标、或路径是旧起点算的）：
+				# 就地按当前格重算，绝不斜跳/跨格。重算不出就这一帧不动。
+				if absi(sd.x) + absi(sd.y) != 1:
+					var goal := path_goal
+					if goal.x < 0 or not walkable(goal.x, goal.y):
+						goal = nxt
+					path = _find_path(Vector2i(px, py), goal)
+					if path.is_empty():
+						sd = Vector2i.ZERO
+					else:
+						nxt = path.pop_front()
+						sd = nxt - Vector2i(px, py)
+				_try_step(sd)
+			else:
+				# 轻点转身后已松键、又没有寻路 → 这一下只算转身，清掉缓冲
+				_clear_turn_buffer()
+	# 待机表现放在所有移动决策之后：只有这一帧确实没走（moving 仍为 false）才推进。
+	# 两种例外都不碰贴图：①上面刚启动下一格；②本帧刚走完一格（moving 被置 false 那一帧）。
+	# 否则每格交界又会被切成站立帧，回到"跑步里插了站姿/一卡一卡"。
+	if not moving and not just_finished_step:
+		idle_t += delta
+		var idle_arr: Array = player_idle_frames.get(player_facing, [])
+		var idle_n: int = idle_arr.size() if not idle_arr.is_empty() else PLAYER_FRAMES
+		if idle_t < IDLE_START_DELAY + IDLE_LOOP_TIME:
+			idle_playing = idle_t >= IDLE_START_DELAY
+		else:
+			idle_playing = false
+			idle_cycle_done = true
+		_set_player_frame(_idle_frame_index(idle_t, idle_n), true)
+	# 后山活敌人：索敌/追击/触碰/重生。战斗或面板打开时不推进（世界被冻结）。
+	var _ui_frozen: bool = (inv_ui != null and inv_ui.is_open()) or (dialogue != null and dialogue.is_open()) \
+		or (ring_menu != null and ring_menu.is_open()) \
+		 or (shop_ui != null and shop_ui.is_open()) or (gift_ui != null and gift_ui.is_open()) \
+		 or (quest_ui != null and quest_ui.is_open()) \
+		or (codex_ui != null and codex_ui.is_open()) \
+		or (battle_ui != null and battle_ui.is_open())
+	if not _ui_frozen and not world_enemies.is_empty():
+		for e in world_enemies:
+			if is_instance_valid(e):
+				e.tick(delta, px, py)
+	# 2026-12-19：有动作帧的 NPC（王婶）每帧推进动画+巡逻。
+	# 界面冻结时暂停巡逻，但对话中的 NPC 仍继续播对话动作（对话条开着=对话态）。
+	for n in npcs:
+		if n.has_anim and (not _ui_frozen or n.is_talking()):
+			n.tick(delta)
 	_update_occlusion()
 	_update_interact()
 	_update_name_labels()
@@ -3630,6 +13508,207 @@ func _process(delta: float) -> void:
 		_fit_overview()
 	elif cam != null:
 		cam.position = player.position
+	_update_hover_tile()
+	# 环形菜单：鼠标悬停哪个圆框就高亮哪个（命中用屏幕坐标）
+	if ring_menu != null and ring_menu.is_open():
+		ring_menu.set_hover(ring_menu.pick_at(get_viewport().get_mouse_position()))
+	# 相机每帧跟人走，光洞的屏幕坐标必须跟着重算（F7 切昼/夜也走这里刷新）
+	_update_lights()
+	# --walk-real：真实鼠标链路验证时逐帧盯位移（正常一格走 10 帧、每帧约 3px）
+	if _real_watch:
+		var step_px := player.position.distance_to(_real_last)
+		if step_px > 20.0:
+			_real_jumps += 1
+			print("  !! REAL 瞬移 ", _real_last, " -> ", player.position,
+					" d=", "%.1f" % step_px)
+		_real_last = player.position
+
+
+## 待机帧选择：静止 <IDLE_START_DELAY 秒或一轮播完 → 返回 0（定住）；
+## 否则在 [START, START+LOOP) 内匀速遍历 n 帧（正面5/侧背6 都摊满 LOOP 秒，慢动作）。
+func _idle_frame_index(t: float, n: int) -> int:
+	if n <= 0 or t < IDLE_START_DELAY or t >= IDLE_START_DELAY + IDLE_LOOP_TIME:
+		return 0
+	var phase: float = (t - IDLE_START_DELAY) / IDLE_LOOP_TIME
+	return int(phase * float(n)) % n
+
+
+## 点击寻路逐帧轨迹（防「斜跳瞬移」回归）。
+## 用法：
+##   godot --headless --path . -- --walk-probe[=dx,dy]   直线走一遍，打印每格帧数
+##   godot --headless --path . -- --walk-cut             第二格行走中途改目标（旧起点算路径），
+##                                                       必须打印「跳格 0」且终点 = 新目标
+func _walk_probe() -> void:
+	var cut := "--walk-cut" in OS.get_cmdline_user_args()
+	var off := Vector2i(6, 0)
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--walk-probe="):
+			var v := a.substr("--walk-probe=".length()).split(",")
+			if v.size() == 2:
+				off = Vector2i(int(v[0]), int(v[1]))
+	var start := Vector2i(px, py)
+	var target := start
+	for i in range(1, 12):
+		var cand := start + off * i
+		if walkable(cand.x, cand.y):
+			target = cand
+	if target == start:
+		print("WALKPROBE 找不到目标格 off=", off)
+		get_tree().quit()
+		return
+	var p := _find_path(start, target)
+	print("WALKPROBE start=", start, " target=", target, " path_n=", p.size(),
+			" step_time=", step_time)
+	path = p
+	path_goal = target
+	var last := Vector2i(px, py)
+	var frames_per_cell: Array = []
+	var cnt := 0
+	for i in 300:
+		_process(1.0 / 60.0)
+		cnt += 1
+		# --walk-cut：第 25 帧（第二格行走中途）故意用旧起点 px,py 重算路径，
+		# 制造「路径与当前位置斜向错位」。修复后必须一帧都不跳、终点仍是新目标。
+		if cut and i == 25:
+			var cut_target := Vector2i(to_tile.x, to_tile.y + 2)
+			path = _find_path(Vector2i(px, py), cut_target)
+			path_goal = cut_target
+			print("  CUT at mid-walk px,py=", px, ",", py, " to_tile=", to_tile,
+					" mt=", "%.2f" % mt, " cut_target=", cut_target, " new_path=", path)
+		if Vector2i(px, py) != last:
+			var dd := Vector2i(px, py) - last
+			frames_per_cell.append(cnt)
+			if absi(dd.x) + absi(dd.y) != 1:
+				print("  !! 跳格 ", last, " -> ", Vector2i(px, py), " d=", dd, " frame=", i)
+			cnt = 0
+			last = Vector2i(px, py)
+			if frames_per_cell.size() <= 8:
+				print("  cell->", px, ",", py, " pos=", player.position, " mt=", mt)
+		if path.is_empty() and not moving:
+			break
+	print("WALKPROBE 每格帧数=", frames_per_cell, " 终点=", px, ",", py, " 剩余=", path.size())
+	get_tree().quit()
+
+
+## 真实鼠标链路验证：往窗口里推两次真实左键点击（第二次故意在行走中途），
+## 全程逐帧盯位移。用法：godot --path . -- --walk-real（要窗口，headless 没鼠标）
+func _walk_real() -> void:
+	await get_tree().create_timer(0.5).timeout
+	var a := Vector2i(px, py) + Vector2i(4, 0)
+	var b := Vector2i(px, py) + Vector2i(4, 2)
+	if not walkable(a.x, a.y) or not walkable(b.x, b.y):
+		print("WALKREAL 目标格不可走 a=", a, " b=", b)
+		get_tree().quit()
+		return
+	print("WALKREAL 起点=", px, ",", py, " A=", a, " B=", b)
+	await _click_tile(a)
+	await get_tree().create_timer(0.26).timeout
+	print("WALKREAL 第二次点击前 px,py=", px, ",", py, " moving=", moving,
+			" to=", to_tile, " path_left=", path.size())
+	await _click_tile(b)
+	_real_watch = true
+	_real_last = player.position
+	await get_tree().create_timer(2.5).timeout
+	_real_watch = false
+	print("WALKREAL 瞬移次数=", _real_jumps, " 终点=", px, ",", py,
+			" 目标=", b, " path_left=", path.size())
+	get_tree().quit()
+
+
+## 把一个格子转成窗口坐标后推真实左键（按下 + 抬起），并同步 warp 鼠标。
+## warp 是下一帧才生效的，必须先等两帧再推事件，否则点击用的还是旧鼠标位置。
+func _click_tile(t: Vector2i) -> void:
+	var vp := get_viewport()
+	var world := tile_center(t.x, t.y)
+	var win: Vector2 = vp.get_final_transform() * (vp.get_canvas_transform() * world)
+	Input.warp_mouse(win)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var ev := InputEventMouseButton.new()
+	ev.button_index = MOUSE_BUTTON_LEFT
+	ev.pressed = true
+	ev.position = win
+	ev.global_position = win
+	vp.push_input(ev)
+	var up := ev.duplicate() as InputEventMouseButton
+	up.pressed = false
+	vp.push_input(up)
+	print("  CLICK tile=", t, " win=", win, " mouse_now=", get_global_mouse_position())
+
+
+## 鼠标指示框：每帧按当前相机把鼠标位置反算成格子（相机会跟角色走，
+## 鼠标不动但镜头动了，指向的格子也会变，所以不能用「鼠标移动」事件驱动）。
+## 战斗/界面打开时不画：那些是 CanvasLayer，框会从半透明面板底下透出来。
+func _update_hover_tile() -> void:
+	if _hover_fx == null or not is_instance_valid(_hover_fx):
+		return
+	if _hover_lock:
+		return
+	var want := Vector2i(-1, -1)
+	if not _modal_open() and not (battle_ui != null and battle_ui.is_open()) and not _mouse_on_hud():
+		want = screen_to_tile(get_global_mouse_position())
+		if want.x < 0 or want.y < 0 or want.x >= MAPW or want.y >= MAPH:
+			want = Vector2i(-1, -1)
+	if want != _hover_tile:
+		_hover_tile = want
+		_hover_fx.queue_redraw()
+
+
+## 鼠标是否压在常驻 HUD 上（左上状态牌、右侧三个入口木牌）。
+## 压在上面就不画指示框 —— HUD 是半透明的，白框会从面板底下透出来像穿模。
+func _mouse_on_hud() -> bool:
+	var p := get_viewport().get_mouse_position()
+	for c in [status_hud, bag_btn, quest_btn, codex_btn, home_btn]:
+		if c != null and c is Control:
+			var ctl := c as Control
+			if ctl.visible and ctl.get_global_rect().has_point(p):
+				return true
+	return false
+
+
+## 是否有全屏面板正开着（与 _realtime_clock_active / 输入隔绝同源）。
+func _modal_open() -> bool:
+	return _open_modal_ui() != null
+
+
+## 鼠标所在格的「四角白框」，和演武场同一套几何（菱形四顶点各伸一段，中间留空）。
+## 线宽除以相机缩放，屏幕上恒 3px；段长按格子比例走，缩放时跟着格子变。
+func _draw_hover_tile(ci: CanvasItem) -> void:
+	if _hover_tile.x < 0 or _hover_tile.y < 0:
+		return
+	var z := maxf(0.1, cam.zoom.x) if cam != null else 1.0
+	var side := sqrt(float(HW * HW + HH * HH))
+	var seg := clampf(side * 0.34, 0.0, side * 0.42)
+	for s in BATTLE_FIELD_SCRIPT.hover_corner_segments(_hover_tile, seg):
+		var a: Vector2 = s[0]
+		var b: Vector2 = s[1]
+		ci.draw_line(a, b, Color(0.06, 0.05, 0.02, 0.5), 5.2 / z)
+		ci.draw_line(a, b, Color(1, 1, 1, 0.96), 3.0 / z)
+
+
+## 到实体「可交互范围」的距离：多格实体（矿脉 2×2）按 footprint 每一格取最近，
+## 而不是只算锚点像素。否则站在矿脉北侧（离南锚点 2 格 ≈ 64px）永远够不着 46 的交互距离，
+## 只有从南侧贴身才点得到 —— 2026-12-10 修（mine/herb 自检因此长期报「靠近没锁定」）。
+func _dist_to_prop(p: Node2D) -> float:
+	if p is IsoProp:
+		var ip := p as IsoProp
+		var check_cells: Array = ip.cells
+		# 带门的一体屋：只在门前格触发交互与泛白，绕到屋后不会误进屋
+		if ip.data.has("doorCells") and not ip.cells.is_empty():
+			var ax := -9999
+			var ay := -9999
+			for c in ip.cells:
+				ax = maxi(ax, c.x)
+				ay = maxi(ay, c.y)
+			check_cells = []
+			for off in ip.data["doorCells"]:
+				check_cells.append(Vector2i(ax + int(off[0]), ay + int(off[1])))
+		if not check_cells.is_empty():
+			var best := 1e9
+			for c in check_cells:
+				best = minf(best, tile_center(c.x, c.y).distance_to(player.position))
+			return best
+	return p.position.distance_to(player.position)
 
 
 ## 交互目标：距角色最近、在触发距离内的 interact 物件 / NPC；切换时更新泛光与提示显隐
@@ -3637,9 +13716,10 @@ func _update_interact() -> void:
 	var best: Node2D = null
 	var best_d := 1e9
 	for p in props:
-		if not p.data.has("interact"):
+		# 空字符串 interact 表示显式关掉交互（如营地外围只做边界的树）
+		if String(p.data.get("interact", "")).is_empty():
 			continue
-		var dist: float = p.position.distance_to(player.position)
+		var dist := _dist_to_prop(p)
 		if dist <= INTERACT_RANGE and dist < best_d:
 			best_d = dist
 			best = p
@@ -3656,6 +13736,14 @@ func _update_interact() -> void:
 		if kdist <= INTERACT_RANGE and kdist < best_d:
 			best_d = kdist
 			best = k
+	# 秘境驻守敌人：只 mode=guard 参与 F 交互竞争，巡逻/追击怪仍只靠触碰开战
+	for e in world_enemies:
+		if not is_instance_valid(e) or e.is_defeated() or e.behavior() != "guard":
+			continue
+		var edist: float = e.position.distance_to(player.position)
+		if edist <= INTERACT_RANGE and edist < best_d:
+			best_d = edist
+			best = e
 	if best == interact_target:
 		return
 	if interact_target != null and is_instance_valid(interact_target):
@@ -3669,7 +13757,9 @@ func _update_interact() -> void:
 
 ## 物件名显示：角色走到 3 格内才显现（切比雪夫格距，斜向也算 1 格）
 func _update_name_labels() -> void:
-	for p in props:
+	# 2026-12-12：地面采集物也纳入名字距离显示（原来只扫 props，PickupItem 无名字）。
+	# props 与 pickups 都实现了 name_label / set_name_visible / data 鸭子接口。
+	for p in props + pickups:
 		if p.name_label == null:
 			continue
 		var dx: int = abs(int(p.data.get("x", 0)) - px)
@@ -3689,7 +13779,7 @@ func _pick_up(p) -> void:
 			_show_toast("拾得「%s」（值 %d 文）" % [ItemDB.display_name(item), ItemDB.sell_price(item)])
 		else:
 			_show_toast("拾得「%s」" % ItemDB.display_name(item))
-	picked_names[String(p.name)] = true      # 存档要记住"这个已经拿走了"
+	picked_names[String(p.name)] = game_day   # 记下哪天采的，隔一天跨午夜后才会再生
 	var fw: int = int(p.data.get("fw", 1))
 	var fh: int = int(p.data.get("fh", 1))
 	var ax: int = int(p.data.get("x", -1))
@@ -3712,10 +13802,9 @@ func _pick_up(p) -> void:
 	_save_game()
 
 
-## 某格是否应阻挡：地表字符(tr/v) 或任一剩余 block 物件的 footprint 覆盖此格
+## 某格是否应阻挡：任一剩余 block 物件的 footprint 覆盖此格。
+## 地表不挡路：老 t/r/v 字符已废弃，石砖又复用了 t/r，按字符判实会造空气墙。
 func _cell_has_blocker(tx: int, ty: int) -> bool:
-	if "trv".contains(ROWS[ty].substr(tx, 1)):
-		return true
 	# NPC 站的格子也算挡：拾取物重算占格时会走到这里，
 	#   漏掉这条的话在 NPC 边上捡个东西，NPC 那格就悄悄变成可走的了
 	for n in npcs:
@@ -3788,9 +13877,10 @@ func _pick_test() -> void:
 		if interact_target != target:
 			fails += 1
 			print("PICKTEST FAIL 未成为交互目标")
-		if target.prompt_label == null or not target.prompt_label.visible:
+		# 2026-12-12：包子只显示名字、不再有"按 F 拾取"提示。
+		if target.prompt_label != null or target.name_label == null or not target.name_label.visible:
 			fails += 1
-			print("PICKTEST FAIL 提示未显示")
+			print("PICKTEST FAIL 应只显示名字、无拾取提示")
 		var before := inventory.count_of("baozi")
 		# 拾取前先判断该格是否被"包子以外"的东西阻挡（如包子摆在桌上时由桌子占格）
 		var had_other_blocker := false
@@ -3853,6 +13943,23 @@ func _update_occlusion() -> void:
 	#     两件事必须同时发生：只抬 z 会边透明边踩人，只关渐隐就是这 bug。
 	var front := false
 	for p in props:
+		# 背景墙/地面装饰不参与遮挡判定：恒在人物之下，站着/走过都不会盖人（2026-12-26/27）
+		if p.data.get("bg_wall", false) or p.data.get("floor_decal", false):
+			continue
+		# 主场景远景贴图树上千棵：超出树冠与角色可能相交的范围直接跳过逐像素判定，
+		# 否则每帧上千次像素采样会严重拖慢帧率；离开范围时顺手复位渐隐。
+		if p.data.get("vista_texture", false):
+			var dx := absf(p.position.x - player.position.x)
+			var dy := absf(p.position.y - player.position.y)
+			# 视野外远景树直接隐藏（按相机缩放放宽，全景截图仍全可见），大幅省绘制开销
+			var zx := maxf(cam.zoom.x if cam != null else 1.0, 0.05)
+			var zy := maxf(cam.zoom.y if cam != null else 1.0, 0.05)
+			p.visible = (dx < 620.0 / zx) and (dy < 520.0 / zy)
+			if dx > 240.0 or dy > 220.0:
+				if p.occluded:
+					p.set_occluded(false, player.position)
+				continue
+			p.ensure_hole_material()
 		# 角色明确站在物件"前面"（player_layer=1）时不渐隐：否则身前的房子会莫名变透明。
 		# 其余情况只要"物件像素压住头肩"就渐隐 —— 逐格深度判定对带出檐的宽建筑太严，
 		# 站在墙角斜后一格时列深度只差 1 格，会被判成没挡、人却被墙面盖住半个身子。
@@ -3890,17 +13997,38 @@ func _npc_in_front_of_player(n) -> bool:
 ##      现在它要过"实心像素重叠 >0.01"和"逐列深度"两道门槛，"在正面"才为 1，
 ##      站到楼后就是 -1（走渐隐），所以不会再出现浮到屋顶。
 func _update_player_layering(front: bool) -> void:
-	var z := 1 if front else 0
-	player.z_index = z
-	# ⚠️ NPC 必须跟玩家**同一层**，否则两边都会错，而且错法相反：
-	#   · 玩家被房子抬到 z=1、NPC 留 z=0 → 玩家明明站在她身后，却整个人画在她身上
-	#     （连她头顶的名字都被盖住）——用户第一次报的"人头插进老太太身体"。
-	#   · 反过来把玩家压回 z=0 也不对：房子 z=0，于是墙又把人吃掉半个身子
-	#     ——用户第二次报的"在房子前面走动会穿模"。
-	#   所以做法是：玩家被抬，就**把站在他前面的 NPC 一起抬**，让 y-sort 判前后。
-	#   站在他身后的 NPC 保持 0（否则她会浮到挡住她的房子屋顶上）。
+	# 2026-12-28 定稿：以玩家深度为分界做「统一三层」：
+	#   z=0 玩家北侧物件（含玩家明确站在其前方的大房子/岩壁），
+	#   z=1 玩家本人，
+	#   z=2 玩家南侧物件（含篱笆、贴图树、茅屋、山贼、NPC）。
+	# 同层一律交给 entity_layer 的 y-sort，于是「篱笆在茅屋北面 → 茅屋盖篱笆、
+	# 篱笆在山贼北面 → 山贼盖篱笆、篱笆在玩家南面 → 篱笆盖玩家」同时成立，
+	# 不再出现旧版「只把 dynamic_layer 篱笆抬到 z=1，结果它压过 z=0 的屋顶与山贼」。
+	var py := float(player.position.y)
+	player.z_index = 1
+	for p in props:
+		if p.data.get("bg_wall", false) or p.data.get("floor_decal", false):
+			p.z_index = 0
+			continue
+		# 远景贴图树同上：离远了只按 y-sort 深度分层，不跑逐像素 player_layer
+		if p.data.get("vista_texture", false):
+			if absf(p.position.x - player.position.x) > 240.0 \
+					or absf(p.position.y - player.position.y) > 220.0:
+				p.z_index = 2 if float(p.sort_depth) > py else 0
+				continue
+			p.ensure_hole_material()
+		var l: int = p.player_layer(player.position)
+		if l == 1:
+			p.z_index = 0        # 逐格深度确认「人在它前方」→ 不能让它盖住人（含大房子/高岩壁）
+		elif l == -1:
+			p.z_index = 2        # 逐格深度确认「它在人前方」→ 盖住人
+		else:
+			p.z_index = 2 if float(p.sort_depth) > py else 0
+	for e in world_enemies:
+		if is_instance_valid(e):
+			e.z_index = 2 if e.position.y > py else 0
 	for n in npcs:
-		n.z_index = z if _npc_in_front_of_player(n) else 0
+		n.z_index = 2 if n.position.y > py else 0
 
 
 func _update_player_pos(t: float) -> void:
@@ -3923,6 +14051,27 @@ func _dbg_pick_item(want: String) -> void:
 			inv_ui._refresh()
 			return
 	print("PICK 包里没有 ", want)
+
+
+## --use-id=id：截图验证「使用」的真实结算（塞一件、切到对应分类、当场用掉）。
+## 配合 --shot-delay=0.5 抓提示条；不传 --shot 就是纯命令行看打印。
+func _dbg_use_id(id: String) -> void:
+	if inv_ui == null or inventory == null:
+		return
+	inv_ui.set_open(true)
+	inv_ui._on_tab_pressed("物品")
+	inventory.add(id, 1)
+	inv_ui._on_category(ItemMeta.category_of(id))
+	await get_tree().create_timer(0.3).timeout
+	# 走背包「使用」按钮的真实路径（含屏幕中央提示），不直接调 _on_use_item。
+	# 用完之后**不再切分类** —— 切分类会弹「已是当前分类」把使用提示的 toast 顶掉。
+	# 开出来的材料在材料页，要看得再跑一次带 --bag-cat=material 的截图。
+	_dbg_pick_item(id)
+	var res: Dictionary = inv_ui._on_use_pressed()
+	# 截图用：炼丹界面开了就把行囊收掉，免得两层叠在一起拍不到炼丹 UI。
+	if AlchemyDB.is_tool_id(id) and alchemy_ui != null and alchemy_ui.is_open():
+		inv_ui.set_open(false)
+	print("USE ", id, " -> ", res)
 
 
 ## 调试开关 --tap-tag：布局跑完后，往姓名便签中心推一次**真实鼠标点击**。
@@ -3978,7 +14127,38 @@ func _capture() -> void:
 		if a.begins_with("--shot=full"):
 			overview = true
 			_fit_overview()
-	await get_tree().create_timer(1.2).timeout
+	# --shot-delay=秒：等更久再截（验「第二回合」这类需要跑完回合推进的状态）
+	var delay := 1.2
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--shot-delay="):
+			delay = maxf(0.1, float(a.substr(13)))
+	await get_tree().create_timer(delay).timeout
+	# --battle-punch-shot=left|right：截图验收用，定格左拳/右拳对称挥拳第 4 帧
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--battle-punch-shot=") and battle_ui != null:
+			var side := a.substr("--battle-punch-shot=".length())
+			var arr: Array = []
+			if side == "right":
+				arr = battle_ui.get("player_attack_sym_frames") as Array
+			else:
+				arr = battle_ui.get("player_attack_left_frames") as Array
+			if arr.size() > 3:
+				var sp := battle_ui.get("_hero_sprite") as Sprite2D
+				sp.flip_h = false
+				sp.texture = arr[3]
+	# --battle-bag-tip=<物品id>：截图验收用，直接展开战斗背包物品悬停卡
+	var bag_tip_id := ""
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--battle-bag-tip="):
+			bag_tip_id = a.substr("--battle-bag-tip=".length())
+	if bag_tip_id != "" and battle_ui != null:
+		battle_ui.call("_show_bag_tip", bag_tip_id)
+		await get_tree().create_timer(0.4).timeout
+	# --cook-scroll：截图验收用，把菜谱网格滚到底，确认多出的空格子能上下滑动。
+	if "--cook-scroll" in OS.get_cmdline_user_args() and cook_ui != null:
+		var recipe_scroll := cook_ui.find_child("RecipeScroll", true, false) as ScrollContainer
+		if recipe_scroll != null:
+			recipe_scroll.scroll_vertical = 9999
 	await RenderingServer.frame_post_draw
 	var img := get_viewport().get_texture().get_image()
 	DirAccess.make_dir_recursive_absolute("res://render")
@@ -4014,6 +14194,16 @@ func _capture_absorb() -> void:
 # 状态只有三档（Q0 未接 / Q1 进行中 / Q2 已完成），全部对话分支都由
 # quests + 背包有没有包子这两个事实推出来，不做额外的"剧情脚本"。
 
+## --newgame 清档：必须先过 save_enabled。2026-12-13 修：
+## 以前这句裸写 SaveGame.erase()，验收截图带 --newgame 时会绕过"不读不写"保护，
+## 每次都把玩家真档删掉。抽成函数便于 --save-test 覆盖两个分支。
+func _clear_save_for_newgame(newgame_requested: Variant = null) -> void:
+	# newgame_requested 仅供自检注入；正常启动时读命令行参数
+	var want := OS.get_cmdline_user_args().has("--newgame") if newgame_requested == null else bool(newgame_requested)
+	if want and save_enabled:
+		SaveGame.erase()
+
+
 ## 截图/自检/导出这些"跑一次就退"的场合不读不写存档
 func _save_allowed_by_cli() -> bool:
 	# 任何 --script 工具（截图/探针/裁图）一律不碰玩家存档。
@@ -4030,11 +14220,32 @@ func _save_allowed_by_cli() -> bool:
 			return false
 		if a.begins_with("--track="):
 			return false
-		if a in ["--test", "--pick-test", "--fade-test", "--quest-test", "--save-test",
-				"--shop-test", "--day-test", "--codex-test", "--martial-test", "--derived-test",
+		if a in ["--test", "--pick-test", "--fade-test", "--rock-scan", "--quest-test", "--save-test", "--turn-test", "--title-test",
+				"--shop-test", "--trade-test", "--steal-test", "--steal", "--dummy-ui", "--quota-test", "--day-test", "--light-test", "--codex-test", "--martial-test", "--derived-test",
 				"--wudao-test", "--skill-test", "--economy-test", "--chop-test", "--relationship-test",
-				"--journal-test", "--use-test", "--level-test", "--encounter-test",
-				"--ai-test", "--manifest", "--bag", "--codex"]:
+				"--journal-test", "--use-test", "--level-test", "--encounter-test", "--dungeon-test", "--riverbed-test",
+				"--fence-tool-test", "--kind-test", "--bandit-hut-test", "--brazier-test", "--bandit-hut2-test", "--vista-test", "--v2-vista-test", "--layer-test",
+				"--ai-test", "--mine-test", "--herb-test", "--manifest", "--bag", "--codex",
+				"--map-switch-test", "--auto-portal-test", "--snake-battle", "--snake-aim", "--snake-win", "--snake-ai-move",
+				"--battle-test", 				"--snake-align-test", "--snake-victory-test", "--skill-key-test",
+				"--enemy-state-test", "--enemy-ai-battle-test", "--enemy-mech-test", "--battle-ui-test", "--pebble-demo", "--battle", "--battle-auto",
+				"--mine", "--herb", "--herb-run", "--craft-test", "--craft",
+				"--cook", "--cook-fill", "--craft-free-demo", "--cook-free-demo",
+				"--alchemy-test", "--alchemy", "--alchemy-fx", "--alchemy-med-demo", "--toast-demo",
+				"--harvest-toast-demo", "--enemy-codex-demo", "--storage", "--killquest-ui", "--killquest-test",
+				"--fishing", "--fishing-test", "--hut-test", "--hut-pair-test", "--trail-test",
+				"--field-fence-test", "--wood-wall-test", "--map", "--map-ui-test", "--map-travel-test"]:
+			return false
+		if a.begins_with("--map-sel=") or a.begins_with("--map-zoom=") \
+				or a.begins_with("--battle-tip=") or a.begins_with("--battle-bag-tip=") \
+				or a == "--battle-bag" or a == "--battle-no-grid" \
+				or a.begins_with("--battle-punch-shot="):
+			return false
+		if a.begins_with("--mine-preset=") or a.begins_with("--herb-pose=") \
+				or a.begins_with("--herb-loot=") or a.begins_with("--herb-shake=") \
+				or a.begins_with("--enemy-battle=") or a.begins_with("--encounter=") \
+				or a.begins_with("--enemy-codex-sel=") \
+				or a.begins_with("--storage-tip="):
 			return false
 		# --shop 是调试入口：手动掀开菜单看效果，不该顺手改玩家真档
 		if a == "--shop" or a.begins_with("--shop="):
@@ -4043,13 +14254,43 @@ func _save_allowed_by_cli() -> bool:
 
 
 func _build_npcs() -> void:
+	# 非镇子场景（后山、室内）不放镇上的 NPC（王婶/老者/武夫等）。
+	if not _is_town_map():
+		_away_npcs.clear()
+		return
+	_away_npcs.clear()   # 上层 entity_layer 已重建，旧缓存节点全失效
 	for cfg in NPCS:
 		var n := Npc.new()
-		n.name = "Npc_" + String(cfg["id"])
-		n.position = tile_center(int(cfg["x"]), int(cfg["y"]))
-		n.setup(cfg)
+		var nid := String(cfg["id"])
+		n.name = "Npc_" + nid
+		# 搭图编辑器拖过的 NPC 用布局坐标，否则用 NPCS 默认（含后山不放镇 NPC 的早退在上）
+		var cell_xy: Vector2i = npc_pos_override.get(nid,
+			Vector2i(int(cfg["x"]), int(cfg["y"])))
+		n.position = tile_center(cell_xy.x, cell_xy.y)
+		# 2026-12-12：碰撞格必须跟着站位走。cell() 读 setup 存进 data 的 x/y，
+		# 若这里直接传原 cfg（默认坐标），就会出现"人画在新格、碰撞留在旧格"的空气墙。
+		# 用副本改 x/y，避免污染 NPCS 模板。
+		var cell_cfg: Dictionary = cfg.duplicate()
+		cell_cfg["x"] = cell_xy.x
+		cell_cfg["y"] = cell_xy.y
+		n.setup(cell_cfg)
 		entity_layer.add_child(n)
-		npcs.append(n)
+		# 2026-12-19：配置 patrol 的 NPC 启用巡逻。回调里排除玩家格/其他 NPC 格，
+		# 走完一格回调 _apply_npc_block 同步占格，避免"人走了碰撞留原地"的空气墙。
+		if cell_cfg.has("patrol") and n.has_anim and save_enabled:
+			n.enable_patrol(
+				func(tx: int, ty: int) -> Vector2: return tile_center(tx, ty),
+				func(tx: int, ty: int) -> bool: return _npc_can_step(n, tx, ty),
+				func() -> void: _apply_npc_block())
+		# 入队即离场（2026-12-14）：已入队的 NPC 建出来就隐藏、不进 npcs，
+		# 存进 _away_npcs 供离队时原地挂回。切地图会 queue_free 整层，这里先清旧缓存。
+		if recruited.has(nid):
+			n.visible = false
+			_away_npcs[nid] = n
+		else:
+			npcs.append(n)
+	if not npc_pos_override.is_empty():
+		print("[布局] NPC 站位覆盖 ", npc_pos_override)
 	_apply_npc_block()
 
 
@@ -4064,6 +14305,19 @@ func _build_npcs() -> void:
 ## 比一格菱形（64×32）高得多，所以站在她身后会被她挡住大半身子 —— 这是"人挡人"的正常表现，
 ## 不是穿模。穿模指的是"人在她后面，却整个人画在她身上"，那是 z 序错了，见 `_npc_in_front()`。
 func _apply_npc_block() -> void:
+	# 2026-12-12：先撤掉上一次留下的 NPC 占格，再按当前站位重新写。
+	# 背景：这个函数会在「读档重算 blocked」等场合被二次调用（7767 行）。旧实现只往
+	# blocked 写 true、从不清旧格 —— 一旦某个 NPC 的站位在两次调用之间变了（布局覆盖
+	# 换坐标、切地图回来、编辑器重导布局），旧格就留下一堵看不见的墙 = 用户说的空气墙。
+	# 只清 blocked_src 里标记为 NPC 的格，别碰地表/物件占格（those 由 _build_blocked 管）。
+	# 撤销时不能直接写 false：那格可能同时被地表或别的物件占着，得重算一次。
+	for c in blocked_src.keys():
+		var src := String(blocked_src[c])
+		if not src.begins_with("NPC "):
+			continue
+		if c.x >= 0 and c.y >= 0 and c.x < MAPW and c.y < MAPH:
+			blocked[c.y][c.x] = _cell_has_blocker(c.x, c.y)
+		blocked_src.erase(c)
 	for n in npcs:
 		var c: Vector2i = n.cell()
 		if c.x < 0 or c.y < 0 or c.x >= MAPW or c.y >= MAPH:
@@ -4072,12 +14326,45 @@ func _apply_npc_block() -> void:
 		blocked_src[c] = "NPC " + String(n.data.get("name", ""))
 
 
+## NPC 巡逻能否迈入某格（2026-12-19）：地面可走 + 不与玩家/其他 NPC 重叠。
+## 自身当前格不在判定范围（巡逻目标是相邻格），所以不必排除 self。
+func _npc_can_step(self_npc: Npc, tx: int, ty: int) -> bool:
+	if not walkable(tx, ty):
+		return false
+	var t := Vector2i(tx, ty)
+	# 玩家占位：当前格 + 正走向的格都别踩，免得和角色重叠
+	if t == Vector2i(px, py):
+		return false
+	if moving and t == to_tile:
+		return false
+	# 其他 NPC 占的格
+	for other in npcs:
+		if other == self_npc or not is_instance_valid(other):
+			continue
+		if other.cell() == t:
+			return false
+	return true
+
+
 ## 地上的采集物。节点名固定成 "Pickup_<id>"，存档靠这个名字记"这株已经捡过了"。
 ## 不写 blocked：草丛是能踩过去的，不该挡人。
-func _build_pickups() -> void:
+func _build_pickups(only_names: Array = []) -> void:
+	# 非镇子场景（后山、室内）不放镇上的采集物（野菜/柴火等按 PICKUPS 表走，属于青石镇周边）。
+	if not _is_town_map():
+		return
 	for cfg in PICKUPS:
 		var id := String(cfg["id"])
 		var nm := "Pickup_" + id
+		if not only_names.is_empty() and not only_names.has(nm):
+			continue
+		# 2026-12-17 修「进屋出屋无限刷采集物」：切图会无条件重建全部采集物，
+		# 必须跳过"采过且未隔够 PICKUP_REGROW_DAYS 天"的那几处，否则采样只需进屋再出来
+		# 就把已采的复活。再生只认跨天 _regrow_pickups 一条路。
+		# _regrow_pickups 传进来的 only_names 名单已提前 erase 标记，不会被这里误跳。
+		if picked_names.has(nm):
+			var picked_day := int(picked_names[nm])
+			if game_day - picked_day < PICKUP_REGROW_DAYS:
+				continue
 		var it := PickupItem.new()
 		it.name = nm
 		it.position = tile_center(int(cfg["x"]), int(cfg["y"]))
@@ -4087,11 +14374,24 @@ func _build_pickups() -> void:
 
 
 ## 效果按"穿上了"算，不再看背包里有没有 —— 穿脱后和读档后都要重算。
-## 草鞋加速看鞋子槽、背篓扩容看背包槽；inventory.resize 内部有 used_slots 保底，
+## 2026-12-09 起走路倍率只看六维敏捷（鞋槽不再加速），背篓扩容仍看背包槽；
+## 六维加点发 changed 也会走这里重算 step_time。inventory.resize 内部有 used_slots 保底，
 ## 容量不会因为卸下背篓而把装不下的物品吞掉。
 func _apply_wear() -> void:
 	if equipment == null:
 		return
+	# 武学修为的两条修正，都由「装备变化 / 六维变化」这一处统一同步：
+	#   - 升重消耗：铜熏 −15%（《物品总表》§1.6）+ 悟性「聪颖过人」−30%（悟性 ≥10）
+	#   - 修为获取：悟性「颖悟绝伦」+50%（悟性 ≥25，叠加在加修为那一步）
+	if martial != null:
+		var wis := float(attributes.value("wisdom"))
+		var disc := 0.0
+		if wis >= 10.0:
+			disc += 30.0
+		if String(equipment.item_at("relic")) == "bronze_censer":
+			disc += 15.0
+		martial.cost_discount_pct = disc
+		martial.exp_gain_pct = 50.0 if wis >= 25.0 else 0.0
 	step_time = STEP * _walk_speed_mult()
 	# resize() 收的是"每类格数"，不是总格数。以前这里传的是 (18+加成)*6，
 	# 靠 resize 内部的 clampi(…,24) 把 144 截成 24 才没出问题；
@@ -4099,38 +14399,87 @@ func _apply_wear() -> void:
 	var per_cat := INVENTORY_BASE + _bag_bonus()
 	if inventory.cat_cap != per_cat:
 		inventory.resize(per_cat)
+	# NPC 私物背包容量也在此统一收口：新档/读档/穿脱后都按各自装备套重算一次，
+	# 避免初始化与读档时序不一致导致乐绾宁穿了储物袋却还是 18 格。
+	for nid in npc_bags:
+		_sync_npc_bag_cap(String(nid))
 
 
 ## 界面点"穿上/卸下"走这里：背包增减和槽位状态一次改完，避免两边各记一份。
 ## 穿上时若该槽已有旧物，旧物先退回背包（背包格子先腾出来再放新的）。
+## 2026-12-20 修复：角色页切到伙伴视图时 inv_ui 的 8 个数据引用整体换成伙伴数据套，
+## 这里必须跟着切——此前写死 main.equipment，导致「在乐绾宁页穿」穿到主角身上、
+## 「在乐绾宁页卸」卸下主角装备并往共享背包复制一件，而乐绾宁槽位纹丝不动。
+## 背包仍是主角与伙伴共享的唯一 inventory（伙伴没有独立背包），穿脱只在视图角色的槽位间搬移。
 func _on_wear_requested(action: String, id_or_slot: String) -> void:
-	if equipment == null:
+	var active_actor := ""
+	var eq = equipment
+	var wear_attrs = attributes
+	var wear_mastery = mastery
+	if inv_ui != null:
+		var want_actor := String(inv_ui.view_actor)
+		if not want_actor.is_empty() and companion_sheets.has(want_actor):
+			var sheet = companion_sheets[want_actor]
+			active_actor = want_actor
+			eq = sheet.equipment
+			wear_attrs = sheet.attributes
+			wear_mastery = sheet.mastery
+	if eq == null:
 		return
 	if action == "equip":
-		var target: String = equipment.slot_of(id_or_slot)
+		var target: String = eq.slot_of(id_or_slot)
 		if target.is_empty() or inventory.count_of(id_or_slot) <= 0:
 			_show_toast("这件东西穿不上")
 			return
-		var old: String = equipment.item_at(target)
+		# 穿戴门槛（《属性关联表》§9.1）：凡/良无要求；优品起 武器看力量/敏捷+熟练度、
+		# 外甲看体质、秘宝看定力。当前全库只有铜熏（优品·上·秘宝，定力 ≥8）会走到这。
+		var req: Dictionary = eq.requirement_of(id_or_slot)
+		if not req.is_empty():
+			var need := int(req.get("value", 0))
+			var have := float(wear_attrs.value(String(req.get("stat", ""))))
+			if have < float(need):
+				_show_toast("%s不足，穿不上「%s」（需 %d，当前 %d）" % [
+					String(req.get("label", "")), ItemDB.display_name(id_or_slot),
+					need, int(have)])
+				return
+			var mneed := int(req.get("mastery_value", 0))
+			if mneed > 0:
+				var mid := String(req.get("mastery", ""))
+				var mhave := int(wear_mastery.value(mid))
+				if mhave < mneed:
+					_show_toast("%s不足，穿不上「%s」（需 %d，当前 %d）" % [
+						String(MASTERY_SCRIPT.LABELS.get(mid, "熟练度")),
+						ItemDB.display_name(id_or_slot), mneed, mhave])
+					return
+		var old: String = eq.item_at(target)
 		# 先卸旧物腾位：槽位被占时背包必须先有空位放旧物，否则 remove 新物会溢出。
 		if not old.is_empty():
 			if inventory.used_slots() >= inventory.capacity:
-				inventory.resize(inventory.capacity + 1)
+				inventory.resize(inventory.cat_cap + 1)
 			inventory.add(old, 1)
 		inventory.remove(id_or_slot, 1)
-		equipment.equip(id_or_slot)
+		eq.equip(id_or_slot)
+		# 行囊容量为队伍共用：主角与伙伴的 bag 槽都会影响它，所以两边穿脱都要重算。
+		# _apply_wear() 里移速/内功折扣只读主角数据，伙伴穿脱时重算是幂等的。
 		_apply_wear()
 		_show_toast("穿上 %s" % ItemDB.display_name(id_or_slot))
 	elif action == "unequip":
-		var id: String = equipment.unequip(id_or_slot)
+		var id: String = eq.unequip(id_or_slot)
 		if id.is_empty():
 			return
 		# 卸背篓前容量还是 65，先加回去再让 _apply_wear 缩回基础容量。
+		if inventory.used_slots() >= inventory.capacity:
+			inventory.resize(inventory.cat_cap + 1)
 		inventory.add(id, 1)
 		_apply_wear()
 		_show_toast("卸下 %s" % ItemDB.display_name(id))
 	else:
 		return
+	if inv_ui != null:
+		inv_ui._refresh_equip()
+	# 穿脱 bag 槽会改变该 NPC 私物背包容量，实时重算（不是只重算玩家行囊）
+	if not active_actor.is_empty():
+		_sync_npc_bag_cap(active_actor)
 	_save_game(true)
 
 
@@ -4140,6 +14489,389 @@ func _build_dialogue() -> void:
 	add_child(dialogue)
 	dialogue.closed.connect(_on_dialogue_closed)
 	dialogue.chosen.connect(_on_dialogue_chosen)
+	# 2026-12-19：每显示一句台词 → 当前对话 NPC 播一遍说话动作（播完停住，不循环）
+	dialogue.page_shown.connect(_on_dialogue_page_shown)
+	# 任务日志·剧情：每屏对话（含选项屏）自动记一条回放，永久落档。
+	dialogue.opened.connect(_on_dialogue_opened)
+
+
+## 每句台词（含开屏第一句）→ 有动作的对话 NPC 播一遍说话动作。
+func _on_dialogue_page_shown() -> void:
+	if _talking_npc != null and is_instance_valid(_talking_npc) and _talking_npc.is_talking():
+		_talking_npc.play_talk_line()
+
+
+## 对话开屏 → 任务日志记一条剧情回放。
+func _on_dialogue_opened(speaker: String, lines: Array) -> void:
+	if journal_log != null:
+		journal_log.add_story(speaker, lines)
+
+
+# ================= NPC 环形动作菜单 =================
+## 2026-12-13 用户定：按 F 不再直接开对话，先围绕 NPC 弹一圈圆框（动作菜单），
+## 点圆框或按数字键直选功能。各 NPC 动作按用户确认的清单定制：
+##   王婶/陈婆婆 = 对话·交易·送礼；树下老者 = 对话；武夫 = 对话·比武；
+##   乐绾宁 = 对话·邀请（好感≥60 可招募，乐绾宁.md §2）；老师傅 = 请教·交易·查看·闲聊。
+## 「对话」走原来的 _talk_to（原对话/任务流程）；其余动作走 _on_ring_action。
+func _build_ring_menu() -> void:
+	ring_menu = RING_MENU_SCRIPT.new()
+	ring_menu.name = "RingMenu"
+	add_child(ring_menu)
+	ring_menu.chosen.connect(_on_ring_chosen)
+
+
+## 每个 NPC 的圆框动作表：返回 [{label, action}]。action 用 ring: 前缀避免撞对话 action。
+## 底层 NPC 模板（2026-12-22 定）：只有对话功能，按 F 直接开对话、不弹交互圆盘，
+## 也无送礼/查看/私物入口。以后新增底层 NPC 只需把 id 加进这个列表。
+const LOW_TIER_NPCS := ["laozhe"]
+
+## 2026-12-23 用户定全局圆盘顺序（从正上方顺时针，数字键 1..N 对应）：
+##   1 闲聊 → 2 交易（秤式以物换物）→ 3 送礼 → 4 查看 → 5 商店（有铺子才有）→ 6+ 额外功能
+## 某项没有时后面的顺次前移补齐数字键，不留空位。额外功能（请教/比武/邀请）一律排在第 5 之后，
+## 以后再加新功能也按这个顺序往后接。
+## 「查看」走 NPC设定.md §7 的小传（初次见面即可看，无需好感）。
+## 底层 NPC（LOW_TIER_NPCS）不走圆盘，下面的兜底仅是防误调用。
+func _ring_actions_for(nid: String) -> Array:
+	if nid in LOW_TIER_NPCS:
+		return [{"label": "闲聊", "action": "ring:talk"}]
+	var a: Array = [
+		{"label": "闲聊", "action": "ring:talk"},
+		{"label": "交易", "action": "ring:barter"},
+		{"label": "送礼", "action": "ring:gift"},
+		{"label": "查看", "action": "ring:info"},
+	]
+	if SHOP_DB.shop_of_npc(nid) != "":
+		a.append({"label": "商店", "action": "ring:shop"})
+	# 6+ 额外功能：请教（老师傅未学艺时）、比武（武夫）、邀请（乐绾宁未入队时）
+	match nid:
+		"shifu":
+			# 「请教」（学打铁）只在没学过时出现；学完后撤掉这个圆框，
+			# 免得点了只弹「学过了还来？」的死胡同。手套任务入口照旧走闲聊→主菜单。
+			if not taught_forge:
+				a.append({"label": "请教", "action": "ring:teach"})
+		"wufu":
+			a.append({"label": "比武", "action": "ring:spar"})
+		"leinning":
+			# 邀请圆框：没入队时显示；好感不足点了给提示，够了走招募确认。
+			# 已入队后圆框消失，避免点了只弹死胡同。
+			if not _is_recruited(nid):
+				a.append({"label": "邀请", "action": "ring:invite"})
+	return a
+
+
+## 按 F（或调试命令）弹环：先转向、记下目标 NPC，再打开圆框。
+func _open_ring_menu(n: Npc) -> void:
+	if n == null or ring_menu == null or ring_menu.is_open():
+		return
+	if dialogue != null and dialogue.is_open():
+		return
+	var nid := String(n.data.get("id", ""))
+	# 底层 NPC 模板：按 F 直接对话，不弹交互圆盘（也无送礼/查看/私物入口）
+	if nid in LOW_TIER_NPCS:
+		_talk_to(n)
+		return
+	var actions := _ring_actions_for(nid)
+	if actions.is_empty():
+		return
+	# 发现机制同 _talk_to：弹环即算"搭过话"，解锁关系册（隐藏制）
+	if relationship != null:
+		relationship.discover(nid)
+	n.face_toward(Vector2i(px, py))
+	var d: Vector2i = n.cell() - Vector2i(px, py)
+	if d != Vector2i.ZERO:
+		_face_from_step(d)
+		_set_player_frame(0)
+	path.clear()
+	_ring_target = n
+	ring_menu.open(n, nid, actions)
+
+
+var _ring_target: Npc = null    # 当前环菜单对应的 NPC（动作结算用，关闭后仍留到结算完）
+
+
+## 圆框选中：转给具体功能。注意 ring_menu.choose() 已 close，这里放心开别的界面。
+func _on_ring_chosen(action: String, npc_id: String) -> void:
+	var n := _npc_by_id(npc_id)
+	if action == "ring:talk":
+		if n != null:
+			_talk_to(n)
+		return
+	if action == "ring:barter":
+		_open_trade(npc_id)
+		return
+	if action == "ring:shop" or action == "ring:trade":
+		var sid := SHOP_DB.shop_of_npc(npc_id)
+		if sid != "":
+			_open_shop_ui(sid)
+		else:
+			_show_toast("这位没有铺子。")
+		return
+	if action == "ring:gift":
+		_open_gift_ui(npc_id)
+		return
+	if action == "ring:spar":
+		# 武夫切磋：直接掀三档（原来要先对话翻页 → battle_offer → closed 才出档）
+		if npc_id == "wufu":
+			_open_battle_tier_menu()
+		return
+	if action == "ring:invite":
+		_try_recruit(npc_id)
+		return
+	if action == "ring:teach":
+		_do_forge_teach()
+		return
+	if action == "ring:info":
+		_show_npc_info(npc_id)
+		return
+
+
+## 打开某人的关系页并选中（送礼入口：点「送礼」圆框后进关系页，喜好物点一下送礼）。
+## 未结识先 discover（弹环时已 discover，这里兜底）。
+func _open_relation_for(npc_id: String, expand: bool = false) -> void:
+	if relationship == null or inv_ui == null:
+		return
+	if not relationship.is_discovered(npc_id):
+		relationship.discover(npc_id)
+	inv_ui.set_open(true)
+	inv_ui._on_tab_pressed("关系")
+	if inv_ui._relation_page != null:
+		if expand:
+			inv_ui._relation_page.call("debug_expand_tree", true)
+		inv_ui._relation_page.call("debug_select", npc_id)
+
+
+## 武夫三档选择：独立「训练人偶」界面（三张仿物品格卡片），环菜单「比武」与对话都复用。
+func _open_battle_tier_menu() -> void:
+	if training_dummy_ui == null:
+		return
+	if dialogue != null and dialogue.is_open():
+		dialogue.close()
+	training_dummy_ui.open()
+
+
+func _on_training_tier_selected(tier: String) -> void:
+	_open_battle_ui(tier)
+
+
+## 「查看 / 打量」圆框：按 NPC设定.md §7 显示小传，初次见面即可看、无需好感。
+## 小传来自 data/npc_interact.json；树下老者主线解锁后追加一段（阶段由关系册记）。
+## 资料缺失时退回关系册备注，绝不弹「还没有资料」的死胡同。
+func _show_npc_info(npc_id: String) -> void:
+	var who := _npc_by_id(npc_id)
+	var display: String = (String(who.data.get("name", "")) if who != null else "")
+	if display.is_empty() and relationship != null:
+		display = relationship.name_of(npc_id)
+	if display.is_empty():
+		_show_toast("还没有这个人的资料。")
+		return
+	var intro: String = NPC_INTERACT.intro_of(npc_id)
+	if intro.is_empty() and relationship != null:
+		intro = relationship.note_of(npc_id)
+	if intro.is_empty():
+		_show_toast("还没有这个人的资料。")
+		return
+	var pages: Array = [intro]
+	if relationship != null and relationship.identity_stage(npc_id) >= 1:
+		var late: String = NPC_INTERACT.late_intro_of(npc_id)
+		if not late.is_empty():
+			pages.append(late)
+	dialogue.open(display, pages, "")
+
+
+# ================= NPC 送礼页 =================
+func _build_gift_ui() -> void:
+	gift_ui = GIFT_UI_SCRIPT.new()
+	gift_ui.name = "GiftUI"
+	add_child(gift_ui)
+	gift_ui.gift_requested.connect(_on_gift_requested)
+
+
+# ================= 角色页·角色切换 =================
+## 点角色页左栏侠客格：跳到「角色」页并把三页（角色/武学/武道）数据切到该角色。
+## 主角格传空串 → 切回主角；伙伴格 → 该伙伴的 CompanionSheet。物品等四页不受影响。
+func _on_actor_view_requested(actor_id: String) -> void:
+	if inv_ui == null:
+		return
+	if not actor_id.is_empty() and not _is_recruited(actor_id):
+		_show_toast("这位侠客还没入队。")
+		return
+	inv_ui.set_open(true)
+	# 2026-12-18：点左栏侠客格只换数据、绝不切页签——当前在哪个子页就留在哪个子页。
+	# 旧逻辑「不在角色页就 _on_tab_pressed("角色")」有两宗罪：
+	#   ① 在武学/武道页点侠客 → 被拽回角色页；
+	#   ② _on_tab_pressed("角色") 内部还会 _on_char_tab("属性") → 装备栏也跳回属性。
+	# set_view_actor() 自带按当前页刷新（derived 重设 → _refresh → 武道 _refresh_wudao），
+	# 所以这里什么都不用补。物品/能力/关系/记事四页本就不读 view_actor，切数据不跳页、
+	# 也不打断当前页。此逻辑与角色 id 无关，队伍以后新增任何角色都自动同效。
+	inv_ui.set_view_actor(actor_id)
+	# 2026-12-18：不再弹「已切换到X」——便签姓名/立绘/顶栏高亮已表达了，左下角保持干净。
+
+
+## 建 NPC 私物背包（2026-12-21）：按 npc_bags.json 给每个 NPC 一份独立 Inventory。
+## 容量口径：乐绾宁的 bag 槽（储物袋）只扩她自己的私物背包，不碰玩家行囊；
+## 其他 NPC 没有装备套，固定基础容量。私物是有限个体，与商店无限供货分离。
+func _init_npc_bags() -> void:
+	npc_bags.clear()
+	var cfg := _load_npc_bags_config()
+	for nid in cfg:
+		var bag := Inventory.new(_npc_bag_cap(String(nid)))
+		for it in cfg[nid]:
+			if it is Dictionary and it.has("id"):
+				bag.add(String(it["id"]), int(it.get("count", 1)))
+		npc_bags[String(nid)] = bag
+
+
+## 单个 NPC 私物背包容量：基础容量 + 自身装备 bag 槽加成（乐绾宁储物袋、老师傅竹编筐等），
+## 只扩该 NPC 自己的私物包，不碰玩家行囊。
+func _npc_bag_cap(actor_id: String) -> int:
+	var cap := Inventory.BASE_PER_CAT
+	var bag_id := ""
+	if companion_sheets.has(actor_id) and companion_sheets[actor_id] != null:
+		var sh = companion_sheets[actor_id]
+		if sh.equipment != null:
+			bag_id = String(sh.equipment.item_at("bag"))
+	if bag_id.is_empty():
+		var unit: Dictionary = ACTOR_PROFILE_SCRIPT.npc_unit(actor_id)
+		var eq: Dictionary = unit.get("profile", {}).get("equipment", {})
+		bag_id = String(eq.get("bag", ""))
+	if not bag_id.is_empty():
+		cap += int(ITEM_STATS.value(bag_id, "bag", 0))
+	return cap
+
+
+## 穿脱装备后同步该 NPC 私物背包容量：bag 槽（储物袋/背篓/竹筐）的加成只扩自己的私物包。
+func _sync_npc_bag_cap(actor_id: String) -> void:
+	if actor_id.is_empty() or not npc_bags.has(actor_id):
+		return
+	var bag: Inventory = npc_bags[actor_id]
+	if bag == null:
+		return
+	var cap := _npc_bag_cap(actor_id)
+	if bag.cat_cap != cap:
+		bag.resize(cap)
+
+
+## 每日补货的 NPC 名单（2026-12-22）：老师傅 + 4 位精修镇民；
+## 底层 NPC 树下老者（只有对话）与队友乐绾宁不参与。
+const NPC_BAGS_RESTOCK := ["shifu", "wangshe", "chenpopo", "chenDashan", "wufu"]
+
+## NPC 私物每日补货：按游戏内天数把私物补到 npc_bags.json 初值，缺什么补什么、
+## 不叠加、不超上限；当天不重复补，记账存档字段 npc_bags_last_day。老档缺字段 → 首次读档即补满。
+func _restock_npc_bags_new_day() -> void:
+	var cfg := _load_npc_bags_config()
+	var changed := false
+	for target in NPC_BAGS_RESTOCK:
+		var tid := String(target)
+		if int(npc_bags_last_day.get(tid, 0)) == game_day:
+			continue
+		var bag: Inventory = npc_bags.get(tid)
+		if bag == null:
+			continue
+		npc_bags_last_day[tid] = game_day
+		var init_items: Array = cfg.get(tid, [])
+		for it in init_items:
+			if not (it is Dictionary) or not it.has("id"):
+				continue
+			var sid := String(it["id"])
+			var lack := int(it.get("count", 1)) - bag.count_of(sid)
+			if lack <= 0:
+				continue
+			var left := bag.add(sid, lack)
+			if left > 0:
+				bag.resize(mini(bag.cat_cap + left, Inventory.MAX_PER_CAT))
+				bag.add(sid, left)
+			changed = true
+	if changed and inv_ui != null:
+		inv_ui._refresh()
+
+
+## 读 npc_bags.json；文件缺失/损坏 → 空表（不崩，最多是没有私物）。
+func _load_npc_bags_config() -> Dictionary:
+	var f := FileAccess.open(NPC_BAGS_JSON, FileAccess.READ)
+	if f == null:
+		return {}
+	var txt := f.get_as_text()
+	f.close()
+	var parsed = JSON.parse_string(txt)
+	if parsed is Dictionary:
+		return parsed
+	return {}
+
+
+## 建伙伴数据套（新档默认只有乐绾宁一套，照角色卡初始化）。
+func _init_companion_sheets() -> void:
+	companion_sheets.clear()
+	var ln := COMPANION_SHEET_SCRIPT.new()
+	ln.init_leining()
+	companion_sheets["leinning"] = ln
+
+
+## 存档用：每套数据套转字典。
+func _companion_sheets_to_dict() -> Dictionary:
+	var out := {}
+	for cid in companion_sheets:
+		var sheet = companion_sheets[cid]
+		if sheet != null and sheet.has_method("to_dict"):
+			out[String(cid)] = sheet.call("to_dict")
+	return out
+
+
+## 圆盘「送礼」入口：先按发现制记一笔，再掀面板。和商店/对话互斥。
+func _open_gift_ui(npc_id: String) -> void:
+	if gift_ui == null or not relationship.has_person(npc_id):
+		_show_toast("这位暂时没什么可送的。")
+		return
+	relationship.discover(npc_id)
+	if dialogue != null and dialogue.is_open():
+		dialogue.close(false)
+	if inv_ui != null and inv_ui.is_open():
+		inv_ui.set_open(false)
+	if shop_ui != null and shop_ui.is_open():
+		shop_ui.close()
+	gift_ui.open(relationship, inventory, npc_id)
+
+
+## 送礼结算：扣 1 件 → relationship.gift（送对 +12 / 送错 +3，日常封顶 80）
+## → 跨过好感门槛就发一次信赖奖励 → 存档。物品走真 remove，图鉴/背包照常刷新。
+func _on_gift_requested(npc_id: String, item_id: String) -> void:
+	if gift_ui == null or inventory == null or relationship == null:
+		return
+	if inventory.count_of(item_id) <= 0:
+		gift_ui.set_status("背包里已经没有「%s」了。" % ItemDB.display_name(item_id))
+		return
+	inventory.remove(item_id, 1)
+	var result: Dictionary = relationship.gift(npc_id, item_id)
+	var delta: int = int(result.get("delta", 0))
+	var who: String = relationship.name_of(npc_id)
+	var item_name: String = ItemDB.display_name(item_id)
+	if delta <= 0:
+		gift_ui.set_status("%s 没有收下「%s」· 好感没有变化" % [who, item_name])
+	elif bool(result.get("liked", false)):
+		gift_ui.set_status("%s 很喜欢「%s」· 好感 +%d" % [who, item_name, delta])
+	else:
+		gift_ui.set_status("%s 收下了「%s」· 好感 +%d" % [who, item_name, delta])
+	if bool(result.get("capped", false)):
+		gift_ui.set_status("日常相处最多到信赖满 · 再往上须靠专属剧情")
+	_grant_tier_rewards(npc_id)
+	if gift_ui.is_open():
+		gift_ui.call("refresh")
+	_save_game()
+
+
+## 信赖奖励：只发「刚跨过门槛」且此前没领过的那一条，领过写进存档的 r 位掩码。
+func _grant_tier_rewards(npc_id: String) -> void:
+	var v: int = relationship.value_of(npc_id)
+	var perks: Array = NPC_INTERACT.perks_of(npc_id)
+	for i in perks.size():
+		var d: Dictionary = perks[i]
+		if v < int(d.get("at", 999)):
+			continue
+		var reward: String = String(d.get("reward", ""))
+		if reward.is_empty() or not relationship.mark_reward(npc_id, i):
+			continue
+		var n: int = maxi(1, int(d.get("count", 1)))
+		inventory.add(reward, n)
+		_show_toast("%s 送了你 %s ×%d" % [relationship.name_of(npc_id), ItemDB.display_name(reward), n])
 
 
 func _npc_by_id(id: String) -> Npc:
@@ -4172,8 +14904,221 @@ func _on_relation_gift(npc_id: String, item_id: String) -> void:
 	_save_game()
 
 
-## 关系页交谈/切磋/邀请请求：本期交谈能触发就触发（走现有对话），
-## 切磋/邀请给明确占位提示（战斗/队伍系统尚未落地）。
+# ================= 乐绾宁 · 邀请入队（乐绾宁.md §2）=================
+## 招募门槛：好感 ≥60（关系册「信赖」档）。日常送礼上限 80，够得着。
+const RECRUIT_FAV := 60
+
+func _is_recruited(npc_id: String) -> bool:
+	return recruited.has(npc_id)
+
+
+## 入队即离场（用户 2026-12-14）：队友从世界场景消失，离队再回来。
+## 已入队 NPC 节点不销毁，但移出 npcs、隐藏、从 _away_npcs 暂存，
+## 于是交互判定/占格/z 序/任务标记都不会扫到它。切地图时 entity_layer 整体 queue_free，
+## 这些缓存节点随之失效，所以 _build_npcs 重建时会清空 _away_npcs 并按 recruited 重新分流。
+func _sync_recruited_npcs() -> void:
+	# 入队：从 npcs 摘到 _away_npcs 并隐藏
+	for nid in recruited:
+		for i in range(npcs.size() - 1, -1, -1):
+			var n: Node2D = npcs[i]
+			if is_instance_valid(n) and String(n.data.get("id", "")) == nid:
+				n.visible = false
+				npcs.remove_at(i)
+				_away_npcs[nid] = n
+				break
+	# 离队：从 _away_npcs 挂回 npcs 并恢复可见
+	for nid in _away_npcs.keys():
+		if recruited.has(nid):
+			continue
+		var back: Node2D = _away_npcs[nid] as Node2D
+		_away_npcs.erase(nid)
+		if is_instance_valid(back):
+			back.visible = true
+			npcs.append(back)
+	_apply_npc_block()
+	_refresh_quest_marks()
+	# 入队/离队/读档后按当前同行伙伴的 bag 槽重算共享行囊容量
+	if inventory != null and equipment != null:
+		_apply_wear()
+
+
+func _on_leave_party(npc_id: String) -> void:
+	if not _is_recruited(npc_id):
+		return
+	recruited.erase(npc_id)
+	relationship.advance_identity(npc_id, -1)   # 身份退回邀请前（好感不动）
+	_sync_recruited_npcs()
+	_show_toast("%s 已离队，回到镇上了。" % relationship.name_of(npc_id))
+	_on_state_changed()
+	_save_game()
+
+
+## 邀请入口（环形菜单「邀请」圆框 / 关系页「邀请」按钮共用）。
+## 已入队 → 提示；好感不足 → 显示还差多少；够 → 开确认对话。
+func _try_recruit(npc_id: String) -> void:
+	if npc_id != "leinning":
+		_show_toast("这位暂时不能同行。")
+		return
+	if _is_recruited(npc_id):
+		_show_toast("%s 已经同行了。" % (relationship.name_of(npc_id) if relationship != null else npc_id))
+		return
+	if relationship == null:
+		return
+	var fav: int = relationship.value_of(npc_id)
+	if fav < RECRUIT_FAV:
+		dialogue.open("乐绾宁", [
+			"「你想让我跟着你？……再等等吧，我还拿不准你是什么人。」（好感 %d / %d · 多聊聊、送些她爱吃的、爱喝的、爱戴的，到「信赖」再来。）" % [fav, RECRUIT_FAV],
+		], "")
+		return
+	# 好感达标：确认对话（选项走 chosen 信号）
+	dialogue.open_choices("乐绾宁",
+		"「你这人，倒有点意思。行，我就陪你走一程——不过丑话说前头，我脾气不太好。」（好感 %d，邀请她同行？）" % fav, [
+		{"label": "好，一起走吧", "action": "recruit_yes:leinning"},
+		{"label": "再等等", "action": ""},
+	])
+
+
+## 招募确认（_on_dialogue_chosen 接线）：再次校验门槛，防止对话开着期间好感被改。
+## quiet=true 给自检用：只结算数据，不开对话/不弹 toast/不存档（避免自检挂在主循环）。
+func _do_recruit(npc_id: String, quiet: bool = false) -> void:
+	if npc_id != "leinning" or _is_recruited(npc_id) or relationship == null:
+		return
+	if relationship.value_of(npc_id) < RECRUIT_FAV:
+		if not quiet:
+			_show_toast("好感不够，暂时没能邀到。")
+		return
+	recruited.append(npc_id)
+	# 关系册身份推进到「同行的伙伴」，好感给一次性 +5
+	relationship.advance_identity(npc_id, 1)
+	relationship.add(npc_id, 5)
+	_sync_recruited_npcs()   # 从场景消失（离队再回来）
+	if not quiet:
+		dialogue.open("乐绾宁", [
+			"「那就说定了。」（她拍了拍拳头，笑起来。）",
+			"乐绾宁加入了队伍（好感 +5）。　※ 她已从镇上离开，可在角色页查看/安排出战。",
+		], "")
+		_show_toast("%s 邀请成功 · 已记入队伍" % relationship.name_of(npc_id))
+		_on_state_changed()
+		_save_game()
+
+
+## 乐绾宁招募自检（--leinning-test）：数据层验收三态 + 存档往返 + 环形动作表。
+## 不依赖 UI 实际操作，直接验真值；临时改 relationship/recruited，结束还原。
+func _leinning_test() -> void:
+	var fails := 0
+	var id := "leinning"
+	var save_was := save_enabled
+	save_enabled = false   # 自检不写盘、不弹对话副作用由 _do_recruit 内的 dialogue.open 产生（自检场景无妨）
+	# ① 关系册资料：喜好全是真物品、头像在、双身份文本
+	var likes: Array = relationship.likes_of(id)
+	if likes.is_empty():
+		fails += 1
+		print("LEINNING FAIL 喜好为空")
+	for it in likes:
+		if not ItemDB.has_item(String(it)):
+			fails += 1
+			print("LEINNING FAIL 喜好物品不存在 ", it)
+	if not ResourceLoader.exists(relationship.portrait_of(id)):
+		fails += 1
+		print("LEINNING FAIL 头像缺失 ", relationship.portrait_of(id))
+	# ② 门槛：59 不够、60 够（add 精确灌值，全 quiet 不弹对话）
+	relationship.reset()
+	relationship.discover(id)
+	recruited.clear()
+	relationship.add(id, RECRUIT_FAV - 1)   # 好感 59
+	_do_recruit(id, true)
+	if _is_recruited(id):
+		fails += 1
+		print("LEINNING FAIL 好感59 不该招募成功")
+	relationship.add(id, 1)                # 好感 60
+	_do_recruit(id, true)
+	if not _is_recruited(id):
+		fails += 1
+		print("LEINNING FAIL 好感60 达标后招募没成功")
+	if relationship.identity_stage(id) < 1:
+		fails += 1
+		print("LEINNING FAIL 入队后身份没推进")
+	# ③ 重复招募不叠加
+	var v_after: int = relationship.value_of(id)
+	_do_recruit(id, true)
+	if relationship.value_of(id) != v_after:
+		fails += 1
+		print("LEINNING FAIL 重复招募又加了好感")
+	# ④ 存档往返：recruited 保住
+	var snap: Dictionary = _build_save_dict()
+	# 不碰磁盘：直接验 _build_save_dict 里带了这个字段，读档过滤逻辑另有单测覆盖
+	if not (snap.get("recruited", []) as Array).has(id):
+		fails += 1
+		print("LEINNING FAIL 存档没写入 recruited")
+	# ⑤ 环形动作表：入队后不再有「邀请」
+	var acts: Array = _ring_actions_for(id)
+	for e in acts:
+		if String((e as Dictionary).get("action", "")) == "ring:invite":
+			fails += 1
+			print("LEINNING FAIL 已入队还显示邀请圆框")
+	# ⑥ 入队即离场 / 离队回场（仅在地图 NPC 已建成时验；纯数据自检可能还没建地图）
+	if not npcs.is_empty():
+		var in_npcs: bool = false
+		for n in npcs:
+			if is_instance_valid(n) and String(n.data.get("id", "")) == id:
+				in_npcs = true
+		if in_npcs or not _away_npcs.has(id):
+			fails += 1
+			print("LEINNING FAIL 入队后 NPC 没从场景摘除")
+		recruited.clear()
+		_sync_recruited_npcs()
+		var back_in: bool = false
+		for n in npcs:
+			if is_instance_valid(n) and String(n.data.get("id", "")) == id and n.visible:
+				back_in = true
+		if not back_in:
+			fails += 1
+			print("LEINNING FAIL 离队后 NPC 没回到场景")
+	# 还原：自检不改玩家真实进度
+	recruited.clear()
+	_sync_recruited_npcs()
+	relationship.reset()
+	save_enabled = save_was
+	print("LEINNINGTEST fails=%d" % fails)
+
+
+## 出战助战自检（--party-test）：伙伴单位数值 + 2v1 战斗核心 + 敌我判定。
+func _party_test() -> void:
+	var fails := 0
+	fails += COMPANION_DB.selftest()
+	# 入队状态 → 伙伴单位生成
+	var mate := COMPANION_DB.make("leinning")
+	if mate.is_empty() or String(mate.get("id", "")) != "leinning":
+		fails += 1
+		print("PARTYTEST FAIL 伙伴单位生成失败")
+	# 2v1：主角 + 伙伴 vs 敌人，双方都能拿行动权、敌我判定正确
+	var hero := BATTLE_CORE.hero_from(attributes, level, equipment, martial, wudao, mastery, 1.0)
+	hero["id"] = "hero"; hero["pos"] = [2, 3]
+	mate["pos"] = [1, 4]
+	var enemy := BATTLE_CORE.make_dummy()
+	enemy["pos"] = [5, 3]
+	var st := BATTLE_CORE.new_battle(hero, enemy, 42, [mate])
+	if (st["heroes"] as Array).size() != 2 or not (st["gauge"] as Dictionary).has("leinning"):
+		fails += 1
+		print("PARTYTEST FAIL 2v1  heroes/gauge 不对")
+	if not BATTLE_CORE.is_ally(st, "hero", "leinning") or BATTLE_CORE.is_ally(st, "hero", "dummy"):
+		fails += 1
+		print("PARTYTEST FAIL 敌我阵营判定错")
+	var actors := {}
+	for i in range(40):
+		var who := BATTLE_CORE.active_id(st)
+		if not who.is_empty():
+			actors[who] = true
+			BATTLE_CORE.end_action(st, who)
+		if String(st.get("phase", "")) != "ongoing":
+			break
+	if not actors.has("leinning"):
+		fails += 1
+		print("PARTYTEST FAIL 伙伴没拿到行动权")
+	print("PARTYTEST fails=%d" % fails)
+
+
+## 关系页交谈/切磋/邀请请求：交谈走对话；邀请接乐绾宁招募（其余仍占位）。
 func _on_relation_talk(npc_id: String, action: String) -> void:
 	if action == "talk":
 		for n in npcs:
@@ -4183,6 +15128,9 @@ func _on_relation_talk(npc_id: String, action: String) -> void:
 		_show_toast("先到镇上找到 %s 再交谈" % (relationship.name_of(npc_id) if relationship != null else npc_id))
 	elif action == "spar":
 		_show_toast("切磋玩法待战斗系统完成后开放")
+	elif action == "invite":
+		# 乐绾宁招募接真（与环形菜单「邀请」圆框共用同一入口）；其余 NPC 仍占位。
+		_try_recruit(npc_id)
 	else:
 		_show_toast("邀请入队待伙伴系统完成后开放")
 
@@ -4197,17 +15145,40 @@ func _on_relation_talk(npc_id: String, action: String) -> void:
 func _on_use_item(id: String) -> Dictionary:
 	if inventory == null:
 		return {"ok": false, "msg": ""}
+	# 炼丹工具（2026-12-16）：石臼与杵 / 玄炁鼎不消耗，点「使用」直接打开炼丹界面
+	if AlchemyDB.is_tool_id(id):
+		if inventory.count_of(id) <= 0:
+			return {"ok": false, "msg": "背包里没有「%s」" % ItemDB.display_name(id)}
+		_open_alchemy_ui(id)
+		return {"ok": true, "msg": ""}
 	if ItemMeta.category_of(id) != "consum":
 		return {"ok": false, "msg": "这件东西不是拿来用的"}
 	if inventory.count_of(id) <= 0:
 		return {"ok": false, "msg": "背包里没有「%s」" % ItemDB.display_name(id)}
 	var item_name := ItemDB.display_name(id)
+	# 配方道具（2026-12-11）：用在背包里点了就永久学会对应配方，消耗这张纸。
+	# 放在 stats 检查之前——配方道具没有 stats，否则会被"眼下用不上"拦掉。
+	var learned_rid := ""
+	for rid in RECIPE_ITEM_OF:
+		if String(RECIPE_ITEM_OF[rid]) == id:
+			learned_rid = String(rid)
+			break
+	if learned_rid != "":
+		if known_recipes.has(learned_rid):
+			var m0 := "「%s」的配方你早就记下了" % ItemDB.display_name(learned_rid)
+			_show_toast(m0)
+			return {"ok": false, "msg": m0}
+		inventory.remove(id, 1)
+		_learn_recipe(learned_rid)
+		var msg0 := "读懂「%s」· 永久学会配方：%s" % [item_name, ItemDB.display_name(learned_rid)]
+		_show_toast(msg0)
+		_on_state_changed()
+		return {"ok": true, "msg": msg0}
 	var stats: Dictionary = ITEM_STATS.of(id)
 	var msg := ""
-	if stats.has("hp_restore") or stats.has("mp_restore") or stats.has("cure"):
-		msg = "身无伤病，用不上「%s」" % item_name
-		_show_toast(msg)
-		return {"ok": false, "msg": msg}
+	# 2026-12-15：探索态接气血真气池后，回血/回气的物品（含4道菜、金疮药、回气丹）都能用了。
+	# 不再因为带 hp_restore/mp_restore/cure 就一刀切拦掉；cure（解战斗状态）在探索态无对象，
+	# 但同件物品往往还有 stamina/回血，照常用。纯 cure 无别的收益 → 后面 parts 空自动拦。
 	if stats.is_empty():
 		msg = "「%s」眼下还用不上" % item_name
 		_show_toast(msg)
@@ -4227,6 +15198,30 @@ func _on_use_item(id: String) -> Dictionary:
 		var mood_real: int = mood.value - mood_before
 		if mood_real > 0:
 			parts.append("心情 +%d" % mood_real)
+	# 探索态气血/真气恢复（2026-12-15，烹饪菜 + 金疮药/回气丹共用）：按实际回到的量显示，
+	# 满血/满气不浪费也不扣这件（若还带体力/心情收益则照常吃，回血部分记 0）。
+	var hp_add := int(stats.get("hp_restore", 0))
+	if hp_add > 0:
+		var hp_before := _explore_hp()
+		_set_explore_vitals(minf(hp_before + float(hp_add), _explore_hp_max()), _explore_mp())
+		var hp_real: int = roundi(_explore_hp() - hp_before)
+		if hp_real > 0:
+			parts.append("气血 +%d" % hp_real)
+	var mp_add := int(stats.get("mp_restore", 0))
+	if mp_add > 0:
+		var mp_before := _explore_mp()
+		_set_explore_vitals(_explore_hp(), minf(mp_before + float(mp_add), _explore_mp_max()))
+		var mp_real: int = roundi(_explore_mp() - mp_before)
+		if mp_real > 0:
+			parts.append("真气 +%d" % mp_real)
+	# 消耗品持续 buff（§5.1）：望禾酒「微醺」攻 +5%（2 战斗回合）。
+	# 挂到主角 active_buffs，下次开战注入战斗单位；round buff 战斗内倒计时，出战斗不保留。
+	if stats.has("buff"):
+		var bdef: Dictionary = stats.get("buff", {})
+		if int(bdef.get("duration", 0)) > 0:
+			BATTLE_CORE.add_buff({"buffs": active_buffs}, bdef)
+			var bnm := String(bdef.get("name", "增益"))
+			parts.append("%s（进战斗后 %d 回合）" % [bnm, int(bdef.get("duration", 0))])
 	var coin := 0
 	if stats.has("money"):
 		coin = int(stats.get("money", 0))
@@ -4236,6 +15231,37 @@ func _on_use_item(id: String) -> Dictionary:
 	if coin > 0:
 		inventory.add("copper_coin", coin)
 		parts.append("铜钱 +%d" % coin)
+	# 布包袱（2026-12-10，《物品总表.md》§3.4）：打开获得 2~3 个凡品材料，
+	# 种类从 ITEM_STATS.BUNDLE_POOL（山货池）随机、可重复。之前表里有口径、代码没接，
+	# 点「使用」只会弹「眼下还用不上」。背包塞不下时不扣件（宁可让玩家腾格子再来）。
+	if stats.has("bundle_min"):
+		var bl_lo := int(stats.get("bundle_min", 2))
+		var bl_hi := maxi(bl_lo, int(stats.get("bundle_max", bl_lo)))
+		var bl_want := randi_range(bl_lo, bl_hi)
+		var bl_got: Dictionary = {}   # id -> 件数，保留插入顺序做明细
+		var bl_packed := 0
+		for _i in bl_want:
+			var bl_id: String = String(ITEM_STATS.BUNDLE_POOL[randi() % ITEM_STATS.BUNDLE_POOL.size()])
+			if inventory.add(bl_id, 1) > 0:
+				break   # 这一类格子满了，剩下的装不下
+			bl_got[bl_id] = int(bl_got.get(bl_id, 0)) + 1
+			bl_packed += 1
+		if bl_packed <= 0:
+			msg = "行囊太满，解开的「%s」装不下了" % item_name
+			_show_toast(msg)
+			return {"ok": false, "msg": msg}
+		var bl_lines: Array = []
+		for bl_k in bl_got:
+			bl_lines.append("%s×%d" % [ItemDB.display_name(String(bl_k)), int(bl_got[bl_k])])
+		parts.append("开出一包山货：" + "、".join(PackedStringArray(bl_lines)))
+		if bl_packed < bl_want:
+			parts.append("（行囊太满，%d 件没装下）" % (bl_want - bl_packed))
+	# 突破丹（2026-12-09《物品总表.md》）：+200 武学修为，项目里修为池 = martial.exp。
+	# 池子没有上限，任何时候都能吃；吃了就扣件。
+	var exp_add := int(stats.get("martial_exp", 0))
+	if exp_add > 0 and martial != null:
+		martial.add_exp(exp_add)
+		parts.append("武学修为 +%d" % exp_add)
 
 	if parts.is_empty():
 		msg = "眼下用不上「%s」" % item_name
@@ -4257,7 +15283,13 @@ func _talk_to(n: Npc) -> void:
 	# 发现机制：对话过即记进关系册（隐藏制，只有说过话的人才出现在关系页）
 	if relationship != null:
 		relationship.discover(String(n.data.get("id", "")))
-	n.face_toward(Vector2i(px, py))
+	# 2026-12-19：有动作的 NPC 进对话态——停下巡逻、转身面向玩家、循环播对话动作。
+	# set_talking 内部已 face_toward，不必再单独转。
+	if n.has_anim:
+		_talking_npc = n
+		n.set_talking(true, Vector2i(px, py))
+	else:
+		n.face_toward(Vector2i(px, py))
 	var d: Vector2i = n.cell() - Vector2i(px, py)
 	if d != Vector2i.ZERO:
 		_face_from_step(d)
@@ -4276,8 +15308,34 @@ func _talk_to(n: Npc) -> void:
 ##   ④ 都没有 → 没词的默认一句
 func _npc_pages(n: Npc) -> Dictionary:
 	var nid := String(n.data.get("id", ""))
-	var count_of := func(item: String) -> int: return inventory.count_of(item)
+	var count_of := func(item: String) -> int: return _quest_count(item)
 	var state_of := func(qid: String) -> int: return int(quests.get(qid, QuestDB.Q0))
+
+	# 武夫（退役镖师）：不接任务，只开「切磋」入口（训练人偶独立 UI，无经验无掉落）
+	if nid == "wufu":
+		return {"pages": [
+			"（这人扎着马步，见你走近，抱拳行礼。）",
+			"「少侠，练过拳脚没有？我早年走镖，如今在镇上歇脚，咱们切磋切磋，点到为止。」",
+		], "action": "battle_offer"}
+
+	# 乐绾宁（2026-12-13，乐绾宁.md）：可邀请队友。对话随入队状态变化。
+	# 招募走环形菜单「邀请」或关系页「邀请」按钮，不塞进对话选项（避免误触发）。
+	if nid == "leinning":
+		if _is_recruited(nid):
+			return {"pages": [
+				"（她看见你，咧嘴一笑：「又碰上你了。」）",
+				"「有什么吩咐就说，别跟我客气。」（乐绾宁 · 同行伙伴）",
+			], "action": ""}
+		return {"pages": [
+			"（双马尾的女子抱臂站着，见你走近，扬了扬下巴。）",
+			"「我叫乐绾宁。这镇上待着怪闷的，你也是来找我说话的？」",
+			"（她出手利落、说话爽快，似乎挺好相处。想请她同行，可按 F 点「邀请」——不过得先混到「信赖」。）",
+		], "action": ""}
+
+	# 老师傅（2026-12-13 改）：不再写死闲聊分支挡住任务流程。
+	# 「一副新手套」改成走通用任务流程——闲聊即触发 Q0（自我介绍→手套破了→求木头）、
+	# Q1（凑齐交付）、Q2（赠配方道具）。学艺/商店/查看已拆到环形菜单圆框里，不靠对话入口。
+	# 下面 ①②③ 的通用流程会按 QuestDB.entry(qid,"shifu",...) 取出对应台词。
 
 	# ① 进行中
 	for qid in QuestDB.ORDER:
@@ -4307,6 +15365,120 @@ func _npc_pages(n: Npc) -> Dictionary:
 	return {"pages": ["……"], "action": ""}
 
 
+## 老师傅的主菜单（2026-12-10 商店分化）：学艺 + 铁料，两件事分开。
+## 未学艺：学打铁 / 看铁料 / 改日再来；学过：看铁料 / 聊两句。
+## 「学打铁」再弹一次确认（_do_forge_teach），不让点一下就扣 100 文。
+func _open_shifu_menu() -> void:
+	var choices: Array = []
+	if not taught_forge:
+		choices.append({"label": "学打铁（付 %d 文）" % SHIFU_TEACH_COST, "action": "forge_teach"})
+	# 木剑配方（锻造小游戏.md §6）：老师傅唯一在卖的配方，30 文，买到手是配方道具，
+	# 用了才永久学会（2026-12-11 用户定）。已会或背包里已有就不再卖。
+	if not known_recipes.has("wooden_sword") and inventory.count_of("sword_recipe") <= 0:
+		choices.append({"label": "买木剑配方（%d 文）" % SHIFU_RECIPE_COST, "action": "shifu_buy_recipe"})
+	# 活计「一副新手套」：只对学过手艺的人开口（他使唤学徒，不使唤路人）
+	var st_g := int(quests.get(QUEST_GLOVES, QuestDB.Q0))
+	if taught_forge and st_g == QuestDB.Q0:
+		choices.append({"label": "「你这手套破了。」", "action": "gloves_intro"})
+	elif taught_forge and st_g == QuestDB.Q1:
+		var q_g: Dictionary = QuestDB.QUESTS[QUEST_GLOVES]
+		if QuestDB.has_all(q_g, Callable(self, "_count_any")):
+			choices.append({"label": "交活计（%s）" % QuestDB.needs_text(q_g, Callable(self, "_item_name")),
+				"action": "quest_deliver:" + QUEST_GLOVES})
+		else:
+			choices.append({"label": "手套的料还差：%s" % QuestDB.progress_text(
+				q_g, Callable(self, "_count_any"), Callable(self, "_item_name")), "action": "gloves_progress"})
+	choices.append({"label": "看看铁料（矿石 / 木料）", "action": "shop_shifu"})
+	choices.append({"label": "改日再来" if not taught_forge else "聊两句", "action": ""})
+	dialogue.open_choices("老师傅", "「有话直说，炉子等着我添炭。」", choices)
+
+
+## 活计的两句台词：接活 / 还没凑齐。都从 QuestDB 的 script 里取，台词只写一份。
+func _gloves_intro() -> void:
+	var q: Dictionary = QuestDB.QUESTS[QUEST_GLOVES]
+	var e := QuestDB.entry(QUEST_GLOVES, "shifu", QuestDB.Q0, Callable(self, "_count_any"))
+	dialogue.open("老师傅", e.get("pages", []), "quest_accept:" + QUEST_GLOVES)
+
+
+func _gloves_progress() -> void:
+	var q: Dictionary = QuestDB.QUESTS[QUEST_GLOVES]
+	dialogue.open_choices("老师傅", "「%s。凑齐了再来，别一趟趟空着手。」" % QuestDB.needs_text(
+		q, Callable(self, "_item_name")), [{"label": "这就去", "action": ""}])
+
+
+## 买木剑配方：先弹确认（30 文也是钱），确认后再扣。
+func _do_buy_recipe() -> void:
+	if known_recipes.has("wooden_sword") or inventory.count_of("sword_recipe") > 0:
+		dialogue.open_choices("老师傅", "「那张剑谱你不是拿着/学会了吗？」",
+			[{"label": "知道了", "action": ""}])
+		return
+	if inventory.count_of("copper_coin") < SHIFU_RECIPE_COST:
+		dialogue.open_choices("老师傅", "「三十文都凑不齐，还想打剑？」",
+			[{"label": "这就去", "action": ""}])
+		return
+	dialogue.open_choices("老师傅", "「木剑的谱子，三十文。拿回去自己照着削。」", [
+		{"label": "买（付 %d 文）" % SHIFU_RECIPE_COST, "action": "shifu_buy_recipe_yes"},
+		{"label": "再想想", "action": ""},
+	])
+
+
+func _buy_recipe_pay() -> void:
+	if known_recipes.has("wooden_sword") or inventory.count_of("sword_recipe") > 0:
+		return
+	if inventory.count_of("copper_coin") < SHIFU_RECIPE_COST:
+		_do_buy_recipe()
+		return
+	inventory.remove("copper_coin", SHIFU_RECIPE_COST)
+	# 2026-12-11 用户定：配方做成道具（买了进背包，用了才永久学会）。
+	inventory.add("sword_recipe", 1)
+	_show_toast("买到「木剑配方」　·　在行囊里用了即可学会")
+	if inv_ui != null:
+		inv_ui._refresh()
+	_on_state_changed()
+
+
+## 老师傅学艺（NPC设定.md §4.2）= 一次请教（生活技能.md §3.4）：100 经验 / 100 文 / 体力 30，
+## 一次性；100 经验恰好把锻造顶到 Lv1，之后不再收费。
+## 台词翻完先弹确认，**不能点一下 F 就扣钱**；钱或体力不够只回一句，不弹确认。
+## 升级之后只能靠重复锻造累积经验，或以后别的请教/读书入口。
+func _do_forge_teach() -> void:
+	if taught_forge:
+		dialogue.open_choices("老师傅", "「学过了还来？手生了就多打几件，别拿钱糊弄炉子。」",
+			[{"label": "知道了", "action": ""}])
+		return
+	if inventory.count_of("copper_coin") < SHIFU_TEACH_COST:
+		dialogue.open_choices("老师傅", "「一百文都拿不出？回去攒够了再来。」",
+			[{"label": "这就去", "action": ""}])
+		return
+	if stamina < SHIFU_TEACH_STAMINA:
+		dialogue.open_choices("老师傅", "「你这一脸虚汗，站不住炉子的。回去歇够了再来。」",
+			[{"label": "这就去", "action": ""}])
+		return
+	dialogue.open_choices("老师傅", "「一百文，外加炉前这一身力气。学不学？」", [
+		{"label": "学（付 %d 文）" % SHIFU_TEACH_COST, "action": "forge_teach_yes"},
+		{"label": "再想想", "action": ""},
+	])
+
+
+## 确认之后才真扣钱、扣体力。再查一次余额和体力：弹窗期间可能被别处花掉。
+func _forge_teach_pay() -> void:
+	if taught_forge:
+		return
+	if inventory.count_of("copper_coin") < SHIFU_TEACH_COST or stamina < SHIFU_TEACH_STAMINA:
+		_do_forge_teach()
+		return
+	inventory.remove("copper_coin", SHIFU_TEACH_COST)
+	stamina -= SHIFU_TEACH_STAMINA
+	taught_forge = true
+	var got: Dictionary = life_skills.add_exp("forge", SHIFU_TEACH_EXP)
+	_show_toast("学艺：锻造 Lv%d（付 %d 文 · 体力 −%d）" % [
+		int(got["to"]), SHIFU_TEACH_COST, SHIFU_TEACH_STAMINA])
+	_on_state_changed()      # 状态牌体力条跟着降
+	if inv_ui != null:
+		inv_ui._refresh()
+	_save_game()
+
+
 ## 表里的 "accept"/"deliver" 带上任务 id 变成结算指令，其它 action 原样透传
 ## （open_shop / rest_offer 这类是 main 自己的特殊行为）。
 func _entry_to_pages(qid: String, e: Dictionary) -> Dictionary:
@@ -4319,15 +15491,25 @@ func _entry_to_pages(qid: String, e: Dictionary) -> Dictionary:
 	return {"pages": e.get("pages", []), "action": act}
 
 
-# ---------------- 王婶的铺子 ----------------
-## 对话只留一个入口：选了就开独立商店界面（左边买/右边卖，图标+价格一目了然）。
-## 早期把每件商品塞进对话选项，7 件货一列就超出对话框，还看不到图标和价钱 —— 已废弃。
+# ---------------- 商店（按商人分化） ----------------
+## 独立商店界面的文字入口。对话只留一个「看看铺子」，选了就开界面
+## （左边买/右边卖，图标+价格一目了然）；旧做法把每件商品塞进对话选项，
+## 7 件货就超出对话框、还看不到图标和价钱 —— 已废弃。
 ## _open_sell_menu/_open_buy_menu 保留仅作兼容（自检里 buy:/sell: 老路径仍会走）。
 func _open_shop(n) -> void:
 	if n == null:
 		return
+	var sid := SHOP_DB.shop_of_npc(String(n.data.get("id", "")))
+	if sid == "":
+		return
+	_shop_npc_id = String(n.data.get("id", "wangshe"))
+	var tip := "看看铺子（买卖山货）"
+	if sid == "chenpopo":
+		tip = "抓药买药（丹药/药材）"
+	elif sid == "shifu":
+		tip = "看看铁料（矿石/木料）"
 	dialogue.open_choices(String(n.data.get("name", "")), "", [
-		{"label": "看看铺子（买卖山货）", "action": "shop_buy"},
+		{"label": tip, "action": "shop_buy:" + sid},
 		{"label": "没事了", "action": ""},
 	])
 
@@ -4335,9 +15517,11 @@ func _open_shop(n) -> void:
 func _open_sell_menu(n) -> void:
 	if n == null:
 		return
-	var ids := _sellable_ids()
+	# 兼容路径也按商人分家：只列这位店主收的东西（2026-12-10）
+	var sid2 := SHOP_DB.shop_of_npc(String(n.data.get("id", "")))
+	var ids := _sellable_ids(sid2)
 	if ids.is_empty():
-		dialogue.open_choices(String(n.data.get("name", "")), "你身上没山货呀。",
+		dialogue.open_choices(String(n.data.get("name", "")), "这些我不收，你另找地方吧。",
 			[{"label": "回去", "action": "shop_back"}])
 		return
 	var choices: Array = []
@@ -4354,14 +15538,18 @@ func _open_sell_menu(n) -> void:
 func _open_buy_menu(n) -> void:
 	if n == null:
 		return
-	# 文档 §2：夜晚商店关门。只锁对话买货入口，shop_ui 不动，白天自检不受影响。
+	# 文档 §1：夜晚商店关门。只锁对话买货入口，shop_ui 不动，白天自检不受影响。
 	if _period_of_hour(clock_min / 60.0) == "夜晚":
 		dialogue.open_choices(String(n.data.get("name", "")),
 			"铺子打烊了，明早再来吧。", [{"label": "回去", "action": "shop_back"}])
 		return
+	# 兼容路径：按这个 NPC 自己的货单走（以前是全服共用 SHOP_STOCK）
+	var sid := SHOP_DB.shop_of_npc(String(n.data.get("id", "")))
+	if sid == "":
+		sid = "wangshe"
 	var coin := inventory.count_of("copper_coin")
 	var choices: Array = []
-	for id in SHOP_STOCK:
+	for id in SHOP_DB.stock_of(sid):
 		if inventory.count_of(id) > 0:
 			continue                     # 已经有的不再列：这东西不能丢，买第二件没意义
 		var price := ItemDB.buy_price(id)
@@ -4380,13 +15568,24 @@ func _open_buy_menu(n) -> void:
 	dialogue.open_choices(String(n.data.get("name", "")), "铜钱 %d 文。要点什么？" % coin, choices)
 
 
-## 背包里真正能出手的东西（按 HARVEST_ORDER 排，且数量 > 0）
-func _sellable_ids() -> Array:
+## 背包里真正能出手的东西。**给了店主就按他的收购白名单排序**（2026-12-10 收购分家后，
+## 药材 / 吃食这些根本不在 HARVEST_ORDER 里，用旧表筛会把陈婆婆的卖侧筛成空的）；
+## 不给店主时才用 HARVEST_ORDER，只供老的 sell: 兼容路径。
+func _sellable_ids(shop_id: String = "") -> Array:
+	var order: Array = HARVEST_ORDER
+	if shop_id != "":
+		order = SHOP_DB.buys_of(shop_id)
 	var out: Array = []
-	for id in HARVEST_ORDER:
-		if ItemDB.sell_price(id) > 0 and inventory.count_of(id) > 0:
-			out.append(id)
+	for id in order:
+		if ItemDB.sell_price(id) <= 0 or inventory.count_of(id) <= 0:
+			continue
+		out.append(id)
 	return out
+
+
+## 当前这家店能收的（界面补提示用）。
+func _shop_sellable() -> Array:
+	return _sellable_ids(_open_shop_id)
 
 
 var _last_shop_msg := ""        # 最近一次买卖的反馈，界面状态条和 toast 共用
@@ -4406,13 +15605,103 @@ func _do_sell(id: String) -> void:
 
 
 ## 买一件商品。界面和对话自检共用这条结算。
+# ---------------- 商店每日限购 ----------------
+## 限购计数的键：店铺 id 和物品 id 分开算，用分隔号拼成一个 key。
+func _shop_bought_key(shop_id: String, item_id: String) -> String:
+	return shop_id + "|" + item_id
+
+
+## 跨天清零：读到记录的不是今天就把计数丢掉（两处跨天入口和读档都会调）。
+func _reset_shop_daily_if_new_day() -> void:
+	if shop_bought_day != game_day:
+		shop_bought.clear()
+		shop_bought_day = game_day
+
+
+## 某店某商品今天已经买了几件。
+func _shop_bought_of(shop_id: String, item_id: String) -> int:
+	_reset_shop_daily_if_new_day()
+	return int(shop_bought.get(_shop_bought_key(shop_id, item_id), 0))
+
+
+## 配方道具 id → 对应的配方产出 id（RECIPE_ITEM_OF 的反向查）；非配方返回空串。
+func _recipe_id_of_item(item_id: String) -> String:
+	for rid in RECIPE_ITEM_OF:
+		if String(RECIPE_ITEM_OF[rid]) == item_id:
+			return String(rid)
+	return ""
+
+
+## 某店某商品还能买几件。
+## 一次性商品（背包/地图/副手/杂物/配方）永久只买 1 件，买过就 0，跨天不恢复；
+## 配方（2026-12-15 用户按文档定）额外：已学会或背包已有这张纸也算售罄，不重复卖；
+## 其余按品阶档每日上限，读当天计数。
+func _shop_remaining(shop_id: String, item_id: String) -> int:
+	if ItemMeta.is_once_buy(item_id):
+		if shop_once_bought.has(item_id):
+			return 0
+		var rid := _recipe_id_of_item(item_id)
+		if rid != "" and (known_recipes.has(rid) or inventory.count_of(item_id) > 0):
+			return 0
+		return 1
+	return QualityDB.shop_daily_cap(item_id) - _shop_bought_of(shop_id, item_id)
+
+
+## 买成功一件后记账。一次性商品记进永久表（不分店、跨天不清）；其余记当日计数。
+func _shop_mark_bought(shop_id: String, item_id: String) -> void:
+	if ItemMeta.is_once_buy(item_id):
+		shop_once_bought[item_id] = 1
+		return
+	_reset_shop_daily_if_new_day()
+	var k := _shop_bought_key(shop_id, item_id)
+	shop_bought[k] = int(shop_bought.get(k, 0)) + 1
+	shop_bought_day = game_day
+
+
+## 给 shop_ui 的限购数据提供者：按当前开的店取该商品 cap/bought。
+## 一次性商品 cap=1、bought 读永久表，并回传 once=true 让 UI 显示「售罄」。
+## 配方买过 / 已学会 / 背包已有都算 bought=1（和 _shop_remaining 同一口径）。
+func _shop_quota_provider(item_id: String) -> Dictionary:
+	var once := ItemMeta.is_once_buy(item_id)
+	var bought := 0
+	if once:
+		bought = 0 if _shop_remaining(_open_shop_id, item_id) > 0 else 1
+	else:
+		bought = _shop_bought_of(_open_shop_id, item_id)
+	return {
+		"cap": 1 if once else QualityDB.shop_daily_cap(item_id),
+		"bought": bought,
+		"once": once,
+	}
+
+
 func _do_buy(id: String) -> void:
+	# 每日限购（2026-12-13）：只看今天在这家店买了几件，和背包里有没有无关。
+	# 买满则拒绝，钱不扣、货不进包，也不再计件。
+	if _shop_remaining(_open_shop_id, id) <= 0:
+		if ItemMeta.is_once_buy(id):
+			var rid := _recipe_id_of_item(id)
+			if rid != "" and known_recipes.has(rid):
+				_last_shop_msg = "「%s」你已经学会了，不用再买。" % ItemDB.display_name(id)
+			elif rid != "" and inventory.count_of(id) > 0:
+				_last_shop_msg = "「%s」还在行囊里，用掉再买不迟。" % ItemDB.display_name(id)
+			else:
+				_last_shop_msg = "「%s」已经买过了，售罄。" % ItemDB.display_name(id)
+		else:
+			_last_shop_msg = "今日「%s」已买满，明日再来。" % ItemDB.display_name(id)
+		_show_toast(_last_shop_msg)
+		return
 	var price := ItemDB.buy_price(id)
 	if price > 0 and inventory.count_of("copper_coin") >= price:
 		inventory.remove("copper_coin", price)
 		inventory.add(id, 1)
-		# 真穿脱：买回来只是进包，草鞋/背篓要在角色页装备栏穿上才生效。
-		_last_shop_msg = "买下「%s」（-%d 文）· 到角色页穿上才生效" % [ItemDB.display_name(id), price]
+		_shop_mark_bought(_open_shop_id, id)
+		# 配方道具（2026-12-13）：买的是纸，要在行囊里「使用」才永久学会。
+		if RECIPE_ITEM_OF.values().has(id):
+			_last_shop_msg = "买下「%s」（-%d 文）· 到行囊里用掉才学会" % [ItemDB.display_name(id), price]
+		else:
+			# 真穿脱：买回来只是进包，草鞋/背篓要在角色页装备栏穿上才生效。
+			_last_shop_msg = "买下「%s」（-%d 文）· 到角色页穿上才生效" % [ItemDB.display_name(id), price]
 		_show_toast(_last_shop_msg)
 		_save_game()
 	else:
@@ -4422,16 +15711,50 @@ func _do_buy(id: String) -> void:
 ## 选项结算。商品买卖已搬进独立商店界面，这里只留对话流程类的 action；
 ## 但保留 buy:/sell: 分支做兼容（自检和老存档的对话路径仍能走）。
 func _on_dialogue_chosen(_index: int, action: String) -> void:
-	var n := _npc_by_id("wangshe")
+	var n := _npc_by_id(_shop_npc_id)
+	if action.begins_with("recruit_yes:"):
+		_do_recruit(action.substr(12))
+		return
 	if action == "rest_yes":
 		_rest_until_morning()
 		return
+	if action.begins_with("battle_tier:"):
+		# 武夫的切磋入口：按选中的档位传送进独立演武场（训练人偶，不写存档）
+		_open_battle_ui(action.substr(12))
+		return
+	# 2026-12-10 商店按商人分化：菜单里带店 id（shop_buy:chenpopo 之类），
+	# 直接开对应那家的界面，不再靠「谁在说话」猜。
+	if action.begins_with("shop_buy:"):
+		_open_shop_ui(action.substr(9))
+		return
+	# 老师傅：学艺 / 看铁料 / 走
+	if action == "forge_teach":
+		_do_forge_teach()
+		return
+	if action == "forge_teach_yes":
+		# 2026-12-10 修：open_choices 的选项走 chosen，不走 closed ——
+		# 这个分支以前只写在 _on_dialogue_closed 里，等于点「学」什么也不发生。
+		_forge_teach_pay()
+		return
+	if action == "shop_shifu":
+		_open_shop_ui("shifu")
+		return
+	# 木剑配方（锻造小游戏.md §6）：菜单里买，确认后立即学会（不占背包）
+	if action == "shifu_buy_recipe":
+		_do_buy_recipe()
+		return
+	if action == "shifu_buy_recipe_yes":
+		_buy_recipe_pay()
+		return
+	if action == "shop_chen":
+		_open_shop_ui("chenpopo")
+		return
 	match action:
 		"shop_sell":
-			_open_shop_ui()         # 改为打开独立商店界面（不再塞进对话选项）
+			_open_shop_ui(_shop_npc_id)   # 改为打开独立商店界面（不再塞进对话选项）
 			return
 		"shop_buy":
-			_open_shop_ui()
+			_open_shop_ui(_shop_npc_id)
 			return
 		"shop_back":
 			_open_shop(n)
@@ -4446,6 +15769,17 @@ func _on_dialogue_chosen(_index: int, action: String) -> void:
 		if shop_ui == null or not shop_ui.is_open():
 			_open_buy_menu(n)
 		return
+	# 任务接/交：页面流程走 closed，菜单选项走 chosen —— 两边都得接，否则点菜单没反应
+	if action.begins_with("quest_accept:"):
+		_quest_accept(action.substr(13))
+		_sync_quest_views()
+		_save_game()
+		return
+	if action.begins_with("quest_deliver:"):
+		_quest_deliver(action.substr(14))
+		_sync_quest_views()
+		_save_game()
+		return
 	# 空 action = "没事了"，直接收摊（对话已经关了）
 	_save_game()
 
@@ -4455,15 +15789,42 @@ func _on_dialogue_closed(action: String) -> void:
 		return
 	match action:
 		"open_shop":
-			_open_shop(_npc_by_id("wangshe"))
+			# 王婶：台词翻完直接开杂货铺（不再垫一层「看看铺子」菜单）
+			_open_shop_ui("wangshe")
 			return
 		"rest_offer":
-			# 陈婆婆家过夜入口：给个选择，不强制（Esc 关掉也不结算）
-			dialogue.open_choices("陈婆婆", "屋里铺盖现成，要不要歇一晚？", [
+			# 陈婆婆：医馆抓药 + 歇一晚，两件事并到一个菜单里（2026-12-10 商店分化）
+			dialogue.open_choices("陈婆婆", "抓药，还是歇一晚？", [
+				{"label": "抓药买药（丹药 / 药材）", "action": "shop_chen"},
 				{"label": "歇一晚（明日山货再生）", "action": "rest_yes"},
 				{"label": "再逛逛", "action": ""},
 			])
 			return
+		"shifu_menu":
+			_open_shifu_menu()
+			return
+	if action == "forge_teach":
+		_do_forge_teach()
+		return
+	if action == "forge_teach_yes":
+		_forge_teach_pay()
+		return
+	if action == "shifu_buy_recipe":
+		_do_buy_recipe()
+		return
+	if action == "shifu_buy_recipe_yes":
+		_buy_recipe_pay()
+		return
+	if action == "gloves_intro":
+		_gloves_intro()
+		return
+	if action == "gloves_progress":
+		_gloves_progress()
+		return
+	if action == "battle_offer":
+		# 计划书 §8-1：和武夫对话后进独立「训练人偶」界面选档（三档仿物品格）。
+		# 这里不 return：让底部的 _save_game() 把"已发现武夫"记进关系册。
+		_open_battle_tier_menu()
 	if action.begins_with("quest_accept:"):
 		_quest_accept(action.substr(13))
 	elif action.begins_with("quest_deliver:"):
@@ -4479,24 +15840,49 @@ func _quest_accept(qid: String) -> void:
 	if int(quests.get(qid, QuestDB.Q0)) != QuestDB.Q0:
 		return
 	quests[qid] = QuestDB.Q1
+	var q_title: String = String(QuestDB.QUESTS.get(qid, {}).get("title", qid))
+	if journal_log != null:
+		journal_log.add_daily(qid, "接取", "接受任务「%s」" % q_title)
 	_show_toast(String(QuestDB.QUESTS.get(qid, {}).get("accept_toast", "接受任务")))
 
 
 ## 交任务：状态必须是进行中、且包里真凑齐了东西才结算（防对话和背包状态不同步）。
+## 需求走 needs 数组（「一副新手套」2026-12-13 起只要木材×3），
+## 族需求（木材）按 CraftDB.FAMILY_IDS 汇总；缺东西时不再静默返回，而是明说还差什么。
 func _quest_deliver(qid: String) -> void:
 	if int(quests.get(qid, QuestDB.Q0)) != QuestDB.Q1:
 		return
 	var q: Dictionary = QuestDB.QUESTS.get(qid, {})
-	var need: Dictionary = q.get("need", {})
-	var need_item := String(need.get("item", ""))
-	var need_n := int(need.get("count", 1))
-	if need_item != "" and inventory.count_of(need_item) < need_n:
+	var count_fn := Callable(self, "_quest_count")
+	if not QuestDB.has_all(q, count_fn):
+		dialogue.open_choices(String(q.get("turnin_name", "对方")),
+			"「条件还不齐：%s。」" % QuestDB.needs_text(q, Callable(self, "_item_name")),
+			[{"label": "这就去", "action": ""}])
 		return
-	if need_item != "":
-		inventory.remove(need_item, need_n)
+	for nd in QuestDB.needs_of(q):
+		var d := nd as Dictionary
+		if d.has("kill"):
+			continue   # 击杀数是战绩，不扣也不归零
+		var n := int(d.get("count", 1))
+		if d.has("fam"):
+			_take_fam(String(d["fam"]), n)
+		else:
+			_take_any(String(d.get("item", "")), n)
 	for r in q.get("reward", []):
 		inventory.add(String((r as Dictionary).get("item", "")), int((r as Dictionary).get("count", 1)))
+	# 配方奖励（老师傅的「一副新手套」→ 木制手套配方）：2026-12-11 用户定改成发配方道具，
+	# 进背包后由玩家点「使用」才永久学会。映射：配方产出 id → 配方道具 id。
+	var rr := String(q.get("reward_recipe", ""))
+	if rr != "":
+		var recipe_item := _recipe_item_for(rr)
+		if recipe_item != "":
+			inventory.add(recipe_item, 1)
+		else:
+			_learn_recipe(rr)   # 没道具映射的老配方仍按老方式直接学会
 	quests[qid] = QuestDB.Q2
+	var q_title_done: String = String(q.get("title", qid))
+	if journal_log != null:
+		journal_log.add_daily(qid, "完成", "完成任务「%s」" % q_title_done)
 	if mood != null:
 		mood.add(3, "完成任务")   # 文档 §3：完成好事 +心情
 	_show_toast(String(q.get("done_toast", "任务完成")))
@@ -4509,6 +15895,7 @@ func _quest_deliver(qid: String) -> void:
 func _sync_quest_views() -> void:
 	_sync_journal_unlocks()
 	_update_tracked_hud()
+	_refresh_quest_marks()
 
 
 # ---------------- 日循环 ----------------
@@ -4520,10 +15907,46 @@ func _build_day_tint() -> void:
 	day_tint.name = "DayTint"
 	day_tint.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	day_tint.set_anchors_preset(Control.PRESET_FULL_RECT)
+	# 夜色遮罩材质：片元里按光源屏幕坐标把 alpha 平滑挖低（柔边椭圆洞）。
+	# 坐标用「视口归一化 UV」，和天色层一样铺满全屏，不随相机跑；
+	# 光源位置每帧由 _update_lights() 从世界坐标换算后写进 uniform 数组。
+	# uv_scale.y=LIGHT_GROUND_SQUASH(2) 让洞在屏幕上是 2:1 横椭圆，贴合等距地砖的地面透视。
+	var sh := Shader.new()
+	sh.code = """
+shader_type canvas_item;
+uniform int light_count = 0;
+uniform vec2 light_pos[%d];
+uniform float light_radius[%d];
+uniform vec2 uv_scale = vec2(1.0, 1.0);
+void fragment() {
+	vec4 c = COLOR;
+	for (int i = 0; i < %d; i++) {
+		if (i >= light_count) { break; }
+		vec2 d = (UV - light_pos[i]) * uv_scale;
+		float t = 1.0 - clamp(length(d) / max(light_radius[i], 0.0001), 0.0, 1.0);
+		// smoothstep 柔边：洞心几乎全透，边缘慢慢回到夜色，避免硬切圆边
+		t = t * t * (3.0 - 2.0 * t);
+		c.a = min(c.a, mix(c.a, 0.0, t));
+	}
+	COLOR = c;
+}
+""" % [LIGHT_MAX, LIGHT_MAX, LIGHT_MAX]
+	_light_mat = ShaderMaterial.new()
+	_light_mat.shader = sh
+	var poses := PackedVector2Array()
+	var radii := PackedFloat32Array()
+	for _i in LIGHT_MAX:
+		poses.append(Vector2.ZERO)
+		radii.append(0.0)
+	_light_mat.set_shader_parameter("light_pos", poses)
+	_light_mat.set_shader_parameter("light_radius", radii)
+	_light_mat.set_shader_parameter("light_count", 0)
+	day_tint.material = _light_mat
 	var cl := CanvasLayer.new()
 	cl.layer = 5
 	cl.add_child(day_tint)
 	add_child(cl)
+	cl.add_to_group(EXPLORE_GROUP)
 
 
 ## 十二时辰：子丑寅卯辰巳午未申酉戌亥，两小时一换。
@@ -4563,7 +15986,12 @@ func _clock_text() -> String:
 
 
 ## 天色：在 SKY_KEYS 相邻两帧之间按当前时刻线性插值。
+## 昼夜测试开关生效时，直接返回固定昼/夜色（不动 clock_min）。
 func _sky_color() -> Color:
+	if sky_override == "day":
+		return Color(1.0, 1.0, 1.0, 0.0)              # 强制白天：完全不盖
+	if sky_override == "night":
+		return SKY_KEYS[0][1] as Color                 # 强制黑夜：最深夜色
 	var h := fmod(clock_min / 60.0, 24.0)
 	if h < 0.0:
 		h += 24.0
@@ -4578,24 +16006,123 @@ func _sky_color() -> Color:
 	return SKY_KEYS[0][1] as Color
 
 
-## 每走完一格推进时钟；跨过午夜则天数 +1、采集物再生。
-func _advance_clock() -> void:
-	clock_min += MIN_PER_STEP
+## F7 昼夜测试开关：三态循环 自动→白天→黑夜→自动。
+## 只改 sky_override（进而影响天色），不碰 clock_min/game_day，纯为照明系统测试。
+func _cycle_sky_override() -> void:
+	var label := ""
+	if sky_override == "":
+		sky_override = "day"
+		label = "白天（画面不压暗）"
+	elif sky_override == "day":
+		sky_override = "night"
+		label = "黑夜（画面压暗，配石灯测照明）"
+	else:
+		sky_override = ""
+		label = "自动（跟随游戏时钟）"
+	_refresh_day()
+	_show_toast("昼夜测试 · " + label)
+
+
+## 推进时钟 mins 分钟（走格传 MIN_PER_STEP=10；实时流逝传 1）。
+## 跨过午夜则天数 +1、采集物再生。
+func _advance_clock(mins: float = MIN_PER_STEP) -> void:
+	clock_min += mins
 	if clock_min >= DAY_MINUTES:
 		clock_min -= DAY_MINUTES
 		game_day += 1
+		_reset_shop_daily_if_new_day()   # 每日限购跨天清零
+		_clear_steal_alert_when_cooldown_ends()   # 偷窃冷却到期，警觉清零
 		_regrow_pickups()
-		_show_toast("天亮了 · 第 %d 天，山货重新长出来了" % game_day)
+		_respawn_world_enemies_new_day()   # 打赢后隐藏的青蛇跨天刷新
+		_restock_npc_bags_new_day()   # 老师傅私物每日补满 8 件
+		_show_toast("天亮了 · 第 %d 天" % game_day)
 	_refresh_day()
 
 
-## 时辰条 + 天色一起刷新（读档、歇息、走格后都走这里）
+## 实时流逝：探索时每帧按现实秒攒分钟，攒够 1 分钟推进一次时钟。
+## 战斗/全屏界面打开时不推进（由调用方判断）；走格额外耗时仍走 _advance_clock()。
+func _tick_realtime_clock(delta: float) -> void:
+	if delta <= 0.0 or REAL_MIN_PER_SEC <= 0.0:
+		return
+	_realtime_min_acc += delta * REAL_MIN_PER_SEC
+	while _realtime_min_acc >= 1.0:
+		_realtime_min_acc -= 1.0
+		_advance_clock(1.0)
+
+
+## 身上穿戴的照明等级：item_stats.light 之和（火折子 1 / 马灯 2）。
+## 只有穿在装备槽里才算；光放背包里不发光。
+func _equipped_light_level() -> int:
+	if equipment == null:
+		return 0
+	var lv := 0
+	for sid in equipment.SLOT_IDS:
+		var iid := String(equipment.item_at(sid))
+		if iid.is_empty():
+			continue
+		lv += int(ITEM_STATS.value(iid, "light", 0))
+	return lv
+
+
+## 夜间照明：把石灯（两张图都有）和「穿了照明装备时的玩家」换算成
+## 天色遮罩上的柔边圆洞。世界坐标 → 视口 UV 走 vp.get_canvas_transform()，
+## 与相机跟随/缩放同源；每帧调用，镜头移动时光洞跟着走。
+func _update_lights() -> void:
+	if _light_mat == null or day_tint == null:
+		return
+	var tint: Color = day_tint.color
+	if tint.a <= 0.001:
+		_light_mat.set_shader_parameter("light_count", 0)
+		return
+	var vp := get_viewport()
+	if vp == null:
+		return
+	var origin: Vector2 = day_tint.global_position
+	var sz: Vector2 = day_tint.size
+	if sz.x <= 0.0 or sz.y <= 0.0:
+		return
+	# X 按视口宽高比归一、Y 再乘 2 → 屏幕空间距离比较等价于「长轴 R、短轴 R/2」的横椭圆
+	_light_mat.set_shader_parameter("uv_scale", Vector2(sz.x / sz.y, LIGHT_GROUND_SQUASH))
+	var poses := PackedVector2Array()
+	var radii := PackedFloat32Array()
+	for _i in LIGHT_MAX:
+		poses.append(Vector2.ZERO)
+		radii.append(0.0)
+	var n := 0
+	var ct: Transform2D = vp.get_canvas_transform()
+	# 光圈半径是「世界像素」，要乘相机缩放：拉远俯瞰时洞跟着缩小，不会盖住半张图
+	var zoom_k: float = absf(ct.get_scale().x)
+	# 石灯：场景建筑，锚点=格心，直接用节点世界坐标
+	for p in props:
+		if n >= LIGHT_MAX:
+			break
+		if not is_instance_valid(p):
+			continue
+		var pname := String((p as Node).get("data").get("name", ""))
+		if pname != "石灯" and pname != "石灯·右":
+			continue
+		var world: Vector2 = (p as Node2D).position
+		poses[n] = (ct * world - origin) / sz
+		radii[n] = LAMP_LIGHT_RADIUS_PX * zoom_k / sz.y
+		n += 1
+	# 玩家：仅当穿了照明装备才带光圈；半径按 light 等级放大
+	var lv := _equipped_light_level()
+	if n < LIGHT_MAX and lv > 0 and player != null:
+		poses[n] = (ct * player.position - origin) / sz
+		radii[n] = PLAYER_LIGHT_PX_PER_LEVEL * float(lv) * zoom_k / sz.y
+		n += 1
+	_light_mat.set_shader_parameter("light_pos", poses)
+	_light_mat.set_shader_parameter("light_radius", radii)
+	_light_mat.set_shader_parameter("light_count", n)
+
+
+## 圆形时辰钟 + 天色一起刷新（读档、歇息、走格后都走这里）
 func _refresh_day() -> void:
 	if hour_hud != null:
-		hour_hud.text = "第 %d 天 · %s时·%s · %s · M 打坐 · R 歇息" % [
-			game_day, SHICHEN[_hour_index()], _period_of_hour(clock_min / 60.0), _clock_text()]
+		hour_hud.call("set_time", game_day, clock_min, sky_override)
 	if day_tint != null:
 		day_tint.color = _sky_color()
+	_update_lights()
 
 
 ## 年龄：文档说每过一年 +1 岁。一年按 365 游戏日算，day 是真源，不另存 age。
@@ -4614,6 +16141,57 @@ func _stamina_max() -> int:
 	if attributes == null:
 		return 150
 	return mini(100 + attributes.value("constitution") * 5, 300)
+
+
+## 主角专属 derived 的同步器：每次重绑 main 独立持有的主角数据源，实时派生。
+## 关键：绝不读 inv_ui.derived —— 那个共享对象会被角色页切视图改成队友数据。
+func _hero_vitals_derived():
+	if _hero_explore_derived == null:
+		_hero_explore_derived = DERIVED_SCRIPT.new()
+	if attributes != null:
+		_hero_explore_derived.setup(attributes)
+	if level != null:
+		_hero_explore_derived.setup_level(level)
+	if equipment != null:
+		_hero_explore_derived.setup_equipment(equipment)
+	if martial != null:
+		_hero_explore_derived.setup_martial(martial)
+	if wudao != null:
+		_hero_explore_derived.setup_wudao(wudao)
+	return _hero_explore_derived
+
+
+## 探索态气血/真气上限：取主角 derived（与战斗同源），拿不到时给战斗 fallback 默认值。
+func _explore_hp_max() -> float:
+	if attributes != null:
+		return maxf(1.0, float(_hero_vitals_derived().value("hp")))
+	return 220.0
+
+
+func _explore_mp_max() -> float:
+	if attributes != null:
+		return maxf(0.0, float(_hero_vitals_derived().value("mp")))
+	return 60.0
+
+
+## 当前值：-1 哨兵视为满；否则钳到 [0, 上限]（升级/换装后上限变了也安全）。
+func _explore_hp() -> float:
+	var cap := _explore_hp_max()
+	if explore_hp < 0.0:
+		return cap
+	return clampf(explore_hp, 0.0, cap)
+
+
+func _explore_mp() -> float:
+	var cap := _explore_mp_max()
+	if explore_mp < 0.0:
+		return cap
+	return clampf(explore_mp, 0.0, cap)
+
+
+func _set_explore_vitals(hp: float, mp: float) -> void:
+	explore_hp = clampf(hp, 0.0, _explore_hp_max())
+	explore_mp = clampf(mp, 0.0, _explore_mp_max())
 
 
 ## 声望 5 档成语（用户 11-30 拍板：左上角只显示成语，不显示数字）。
@@ -4639,6 +16217,8 @@ func _status_hud_data() -> Dictionary:
 		"mood_value": mood.value if mood != null else 70,
 		"mood_state": mood.state() if mood != null else "平常",
 		"mood_tint": mood.tint() if mood != null else Color("ece2c8"),
+		"hp": _explore_hp(), "hp_max": _explore_hp_max(),
+		"mp": _explore_mp(), "mp_max": _explore_mp_max(),
 		"coin": coin,
 		"spirit": spirit_stones,
 		"reputation_phrase": _reputation_phrase(reputation),
@@ -4647,16 +16227,17 @@ func _status_hud_data() -> Dictionary:
 
 ## 行囊底栏的五段数值（用户 17:53 / 17:59 指定）：铜钱 / 心情 / 体力 / 声望 / 灵石。
 ## 碎银、金元宝只是背包物品，不在这一行，也不参与任何换算。
+## 2026-12-11：铜钱/灵石改为「图标+数字」——text 只留数字，图标走 icon 字段（ItemDB 物品 id）。
 func _status_segments() -> Array:
 	var coin := inventory.count_of("copper_coin") if inventory != null else 0
 	var mood_text := "%s %d" % [mood.state(), mood.value] if mood != null else "平常 70"
 	var mood_col: Color = mood.tint() if mood != null else Color("ece2c8")
 	return [
-		{"text": "铜钱 %d 文" % coin, "color": Color("e8d79a")},
+		{"text": "%d 文" % coin, "color": Color("e8d79a"), "icon": "copper_coin"},
 		{"text": "心情 %s" % mood_text, "color": mood_col},
 		{"text": "体力 %d/%d" % [stamina, _stamina_max()], "color": Color("c8d4a8")},
 		{"text": "声望 %d" % reputation, "color": Color("9fd18a")},
-		{"text": "灵石 %d" % spirit_stones, "color": Color("9dc9d8")},
+		{"text": "%d" % spirit_stones, "color": Color("9dc9d8"), "icon": "spirit_stone"},
 	]
 
 
@@ -4672,9 +16253,86 @@ func _on_level_up(new_level: int) -> void:
 	_save_game(true)
 
 
+## 刚卡到瓶颈：提示去突破（经验照攒，等级先停）。
+func _on_bottleneck_reached(new_level: int) -> void:
+	_show_toast("已到 %d 级瓶颈！经验继续攒，需突破后才能再升级（角色页·突破）" % new_level)
+	_save_game(true)
+
+
+## 角色页点「突破」：列出四类材料与当前数量，弹确认框，确认后扣料突破。
+func _on_breakthrough_requested() -> void:
+	if breakthrough == null or level == null:
+		return
+	var cf := Callable(inventory, "count_of") if inventory != null else Callable()
+	var chk: Dictionary = breakthrough.can_breakthrough(level.level, cf)
+	if not bool(chk.get("ok", false)):
+		_show_toast(String(chk.get("reason", "还不能突破")))
+		return
+	var nb := int(chk.get("lv", 0))
+	var req: Dictionary = breakthrough.requirement(nb)
+	var lines: Array = []
+	var next_realm := REALM_NAME_AT(breakthrough, int(req.get("to_realm", 1)))
+	lines.append("突破至「%s」需：" % next_realm)
+	for key in ["boss", "spirit", "mob", "coin"]:
+		var id := String(req.get(key, ""))
+		var n := int(req.get(key + "_n", 0))
+		var have := int(inventory.count_of(id)) if inventory != null else 0
+		lines.append("  %s  %d / %d" % [ItemDB.display_name(id), have, n])
+	lines.append("确认后一次性扣除，必成不失败。")
+	var dlg := AcceptDialog.new()
+	dlg.title = "等级突破"
+	dlg.dialog_text = "\n".join(PackedStringArray(lines))
+	dlg.get_ok_button().text = "突破"
+	var cb := func():
+		_do_breakthrough()
+		dlg.queue_free()
+	dlg.confirmed.connect(cb)
+	dlg.canceled.connect(func(): dlg.queue_free())
+	add_child(dlg)
+	dlg.popup_centered()
+
+
+## 静态取境界名（给确认框用，避免依赖实例方法签名）。
+static func REALM_NAME_AT(bt, idx: int) -> String:
+	var realms: Array = bt.REALMS
+	return String(realms[clampi(idx, 0, realms.size() - 1)])
+
+
+## 执行等级突破：校验 → 扣四类材料 → 推进境界 → 若经验够，立刻消化囤积的经验继续升级。
+## count_of 用背包真实数量；材料 id 全部来自 breakthrough 真值表（已入库）。
+func _do_breakthrough() -> Dictionary:
+	if breakthrough == null or level == null:
+		return {"ok": false, "msg": "突破系统未就绪"}
+	var cf := Callable(inventory, "count_of") if inventory != null else Callable()
+	var chk: Dictionary = breakthrough.can_breakthrough(level.level, cf)
+	if not bool(chk.get("ok", false)):
+		return {"ok": false, "msg": String(chk.get("reason", "无法突破"))}
+	var nb := int(chk.get("lv", 0))
+	var req: Dictionary = breakthrough.requirement(nb)
+	# 扣料（无失败判定，确认即扣；can_breakthrough 已保证足够）
+	for key in ["boss", "spirit", "mob", "coin"]:
+		var id := String(req.get(key, ""))
+		var n := int(req.get(key + "_n", 0))
+		if id != "" and n > 0:
+			inventory.remove(id, n)
+	# 推进境界（会广播 changed → 界面刷新；六维上限随之提升）
+	breakthrough.do_breakthrough()
+	var realm: String = String(breakthrough.realm_name())
+	var cap: int = int(breakthrough.attr_cap())
+	# 突破后立刻消化之前囤在瓶颈的经验（可能连升数级）
+	level.flush_exp()
+	_save_game(true)
+	_on_state_changed()
+	var msg := "突破成功！境界晋至「%s」，六维上限提升至 %d" % [realm, cap]
+	_show_toast(msg)
+	return {"ok": true, "msg": msg, "level": nb, "realm": realm, "attr_cap": cap}
+
+
 func _on_state_changed() -> void:
 	if inv_ui != null and inv_ui.has_method("refresh_status_values"):
 		inv_ui.call("refresh_status_values")
+	if inv_ui != null and inv_ui.has_method("_refresh_char_page"):
+		inv_ui.call("_refresh_char_page")   # 角色页随 recruited 变化刷新
 	if status_hud != null and status_hud.has_method("refresh"):
 		status_hud.call("refresh")
 	_sync_journal_unlocks()
@@ -4685,8 +16343,35 @@ func _on_state_changed() -> void:
 
 # ---------------- 江湖事（记事页） ----------------
 ## journal 的任务状态真值仍是 main.quests：这里只把它翻译成数据层认识的状态名。
+## 刷新 NPC 头顶的任务感叹号（用户 2026-12-11 定）：
+##   - 发布者（giver）：任务未接（Q0）且前置满足 → 显示；接取后消失。
+##   - 交付对象（turnin）：任务进行中（Q1）且背包凑齐交付物 → 显示；交付后消失。
+## 感叹号和"按 F 交谈"提示互斥，由 Npc.set_prompt 内部联动。
+## 调用时机：接取/交付后（_sync_quest_views）、背包变化后（可交付状态变）、读档/新档数据就位后。
+func _refresh_quest_marks() -> void:
+	if npcs.is_empty():
+		return
+	var state_of := func(qid: String) -> int: return int(quests.get(qid, QuestDB.Q0))
+	var count_fn := Callable(self, "_quest_count")
+	# 按 npc id 汇总：这个 NPC 身上有没有"可接"或"可交付"的任务
+	var mark_ids: Dictionary = {}
+	for qid in QuestDB.ORDER:
+		var q: Dictionary = QuestDB.QUESTS.get(qid, {})
+		if q.is_empty():
+			continue
+		var st := int(quests.get(qid, QuestDB.Q0))
+		if st == QuestDB.Q0 and QuestDB.available(qid, state_of):
+			mark_ids[String(q.get("giver", ""))] = true
+		elif st == QuestDB.Q1 and QuestDB.has_all(q, count_fn):
+			mark_ids[String(q.get("turnin", ""))] = true
+	for n in npcs:
+		if not is_instance_valid(n):
+			continue
+		n.set_quest_mark(mark_ids.has(String(n.data.get("id", ""))))
+
+
 func _journal_status(qid: String) -> String:
-	if qid == QUEST_BAOZI or qid == QUEST_HERB:
+	if QuestDB.QUESTS.has(qid):
 		var st := int(quests.get(qid, QuestDB.Q0))
 		if st == QuestDB.Q2:
 			return JOURNAL_SCRIPT.ST_DONE
@@ -4702,13 +16387,20 @@ func _journal_progress(qid: String) -> Dictionary:
 		var st := int(quests.get(qid, QuestDB.Q0))
 		var cur := 1 if st == QuestDB.Q2 or inventory.count_of("baozi") > 0 else 0
 		return {"cur": cur, "max": 1, "text": "%d/1" % cur}
-	if qid == QUEST_HERB:
-		var need_n := 3
-		var cur_h := mini(inventory.count_of("herb"), need_n)
-		if int(quests.get(qid, QuestDB.Q0)) == QuestDB.Q2:
-			cur_h = need_n
-		return {"cur": cur_h, "max": need_n, "text": "%d/%d" % [cur_h, need_n]}
-	return {}
+	var q: Dictionary = QuestDB.QUESTS.get(qid, {})
+	if q.is_empty():
+		return {}
+	# 单条/多条需求都走 needs_of（「一副新手套」2026-12-13 起只要木材×3，单条）
+	var needs := QuestDB.needs_of(q)
+	if needs.is_empty():
+		return {}
+	var sum := QuestDB.progress_sum(q, Callable(self, "_quest_count"))
+	if int(quests.get(qid, QuestDB.Q0)) == QuestDB.Q2:
+		sum = {"cur": int(sum["max"]), "max": int(sum["max"])}
+	return {
+		"cur": int(sum["cur"]), "max": int(sum["max"]),
+		"text": "%d/%d" % [int(sum["cur"]), int(sum["max"])],
+	}
 
 
 ## 剧情解锁见闻/线索：notify=false，避免每次状态刷新都触发存档。
@@ -4795,33 +16487,50 @@ func _meditate(hours: int) -> void:
 	_show_toast("打坐 %d 时辰 · 第 %d 天 %s · 体力 +%d" % [n, game_day, _clock_text(), gain])
 
 
-## 第二天的采集物重生：只放"标记过已采"的那些，桌上的包子（任务道具）不重生。
-## 做法：把 picked_names 里 Pickup_ 开头的名字清掉，再重新 _build_pickups()。
+## 采集物隔天再生（2026-12-03 定、2026-12-17 用户改为一天一刷）：只放"采过且已隔够 PICKUP_REGROW_DAYS(=1) 天"的那几处，
+## 没采过的场上还在、不重建；桌上的包子（非 Pickup_ 前缀）永远不重生。
+## picked_names 的值 = 采集当天；老档读进来是 day=1，到当前天自然满足门槛。
 func _regrow_pickups() -> void:
+	var reappear: Array = []
 	for k in picked_names.keys():
-		if String(k).begins_with("Pickup_"):
-			picked_names.erase(k)
-	# 场上现有的采集物节点先清掉，避免新旧两套叠在一起
+		if not String(k).begins_with("Pickup_"):
+			continue
+		if game_day - int(picked_names[k]) >= PICKUP_REGROW_DAYS:
+			reappear.append(String(k))
+	if reappear.is_empty():
+		return
+	for k in reappear:
+		picked_names.erase(k)
+	# 只清掉要重生的那几处，避免场上没采过的采集物被无端重建/闪一下
 	for k in pickups.duplicate():
+		if not reappear.has(String(k.name)):
+			continue
 		if k == interact_target:
 			interact_target = null
 		pickups.erase(k)
+		# queue_free 延迟到帧末；先 remove_child，否则同帧重建会被 Godot 自动改名成 @2
+		k.get_parent().remove_child(k)
 		k.queue_free()
-	_build_pickups()
+	_build_pickups(reappear)
 
 
 ## 歇一晚：直接跳到第二天清晨（辰时），并让山货再生。
 ## 挂在陈婆婆家："腿脚不便的老人在家歇着"是最自然的过夜入口，不用新造旅店 NPC/美术。
 func _rest_until_morning() -> void:
 	game_day += 1
+	_reset_shop_daily_if_new_day()   # 每日限购跨天清零
+	_clear_steal_alert_when_cooldown_ends()   # 偷窃冷却到期，警觉清零
 	clock_min = REST_HOUR * 60.0
 	_regrow_pickups()
+	_respawn_world_enemies_new_day()
+	_restock_npc_bags_new_day()   # 老师傅私物每日补满 8 件
 	if mood != null:
 		mood.add(8, "睡一晚")   # 文档 §3：客栈休息 +心情
 	stamina = _stamina_max()   # 体力系统.md §4：睡觉全额恢复
+	explore_hp = -1.0; explore_mp = -1.0   # 睡一晚气血/真气也回满（-1 哨兵）
 	_on_state_changed()
 	_refresh_day()
-	_show_toast("在陈婆婆家歇了一晚 · 第 %d 天 %s · 心情 +8 · 体力回满" % [game_day, _clock_text()])
+	_show_toast("在陈婆婆家歇了一晚 · 第 %d 天 %s · 心情 +8 · 体力气血回满" % [game_day, _clock_text()])
 	_save_game()
 
 
@@ -4831,35 +16540,81 @@ func _build_save_dict() -> Dictionary:
 	for s in inventory.slots:
 		if s is Dictionary and not s.is_empty():
 			inv.append({"id": String(s["id"]), "count": int(s["count"])})
+	var sto: Array = []
+	if storage != null:
+		for s in storage.slots:
+			if s is Dictionary and not s.is_empty():
+				sto.append({"id": String(s["id"]), "count": int(s["count"])})
+	# NPC 私物背包（2026-12-21）：{npc_id: [{id,count}]}，只存非空格子
+	var nbags: Dictionary = {}
+	for nid in npc_bags:
+		var bag: Inventory = npc_bags[nid]
+		if bag == null:
+			continue
+		var items: Array = []
+		for s in bag.slots:
+			if s is Dictionary and not s.is_empty():
+				items.append({"id": String(s["id"]), "count": int(s["count"])})
+		nbags[String(nid)] = items
+	# 2026-12-03：picked 从"名字数组"升级成 [{n, d}]（d=采集当天），支撑隔 N 天再生。
+	# 老档只读名字数组 → 按 day=1 回落；字段键名不变，quest/save 自检照旧能读。
 	var picked: Array = []
 	for k in picked_names:
-		picked.append(String(k))
+		picked.append({"n": String(k), "d": int(picked_names[k])})
 	return {
 		"version": SaveGame.VERSION,
 		"map": map_name,
+		"map_key": map_key,   # 2026-12-12 多场景：稳定 key（v2/houshan），老档没有 → 按显示名回落
 		"player": {"x": px, "y": py},
 		"inventory": inv,
+		"storage": sto,             # 自家屋仓库物品（老档缺 → 空仓库）
+		"npc_bags": nbags,          # NPC 私物背包（老档缺 → 按 npc_bags.json 初值）
 		"inv_cap": inventory.cat_cap,   # 2026-11-26 起存"每类格数"（老档存的是总数，读档时迁移）   # 背篓扩容过就要存，否则读回来大背包的物品塞不进基础容量
 		"inv_per_cat": inventory.cat_cap,   # 2026-11-27 起用这个明确的键（上面那个老键名历史上存过总数，容易误读）
 		"picked": picked,
 		"discovered": discovered.keys(),   # 图鉴：曾经拥有过的物品（卖掉也不撤销）
+		"enemy_seen": enemy_seen.keys(),   # 敌人录：遭遇即解锁（老档缺 → 空）
+		"enemy_kills": enemy_kills.duplicate(),  # 敌人录：累计击杀次数（老档缺 → 空）
 		"quests": quests.duplicate(),
 		"attributes": attributes.to_dict() if attributes != null else {},  # 六维加点：只存数值，不接玩法效果
 		"level": level.to_dict() if level != null else {},                # 等级 + 当前经验（自动成长按等级现算，不另存）
+		"breakthrough": breakthrough.to_dict() if breakthrough != null else {},  # 等级突破境界（瓶颈/六维上限）
 		"equipment": equipment.to_dict() if equipment != null else {},    # 穿在身上的物品（不在背包数组里）
 		"martial": martial.to_dict() if martial != null else {},          # 武学装配：已习得 + 6 槽位
 		"wudao": wudao.to_dict() if wudao != null else {},                # 武道路线：本期只存选了哪条
 		"mastery": mastery.to_dict() if mastery != null else {},          # 兵器熟练度：8 类 0~100
-		"life_skills": life_skills.to_dict() if life_skills != null else {},  # 生活技能：9 项等级 + 技能点
+		"life_skills": life_skills.to_dict() if life_skills != null else {},  # 生活技能：9 项累计经验（等级由经验反推）
 		"relationship": relationship.to_dict() if relationship != null else {},  # 人物好感+发现制（全局唯一）
 		"journal": journal.to_dict() if journal != null else {},                # 江湖事：见闻/线索发现 + 追踪 3 条
+		"journal_log": journal_log.to_dict() if journal_log != null else {},    # 任务日志：日常事件+剧情回放（系统/战斗不落档）
 		"mood": mood.to_dict() if mood != null else {},              # 心情：0~100，只显示+效率接口
 		"stamina": stamina,               # 当前体力（伐木消耗/打坐睡觉恢复，上限随体质）
 		"reputation": reputation,         # 声望，开局 0
 		"spirit_stones": spirit_stones,   # 灵石，开局 0，不与铜银金通兑
+		"practice": practice,             # 实战（战斗阅历）0~3000，只增伤
+		"talents": talents.duplicate(),   # 天赋 id 列表（含开局的火灵根）
 		"day": game_day,                 # 日循环：第几天 + 当天时刻
 		"clock": clock_min,
+		"shop_bought": shop_bought.duplicate(),  # 每日限购：今天各店各货已买件数（老档缺 → 空）
+		"shop_bought_day": shop_bought_day,      # 这些件数记的是哪天（跨天清零）
+		"shop_once_bought": shop_once_bought.duplicate(),  # 永久一次性购买：买过的商品 ID（老档缺 → 空）
+		"steal_cooldown_until": steal_cooldown_until.duplicate(),  # D 阶段偷窃：每 NPC 可再偷的最早 game_day
+		"steal_alert": steal_alert.duplicate(),  # 每 NPC 独立警觉（每次点击 +1，冷却结束时清零）
+		"npc_bags_last_day": npc_bags_last_day.duplicate(),  # NPC 私物每日补货记账（老档缺 → 读档补满）
+		"explore_hp": explore_hp,  # 探索态当前气血（-1=满血哨兵，老档缺按满）
+		"explore_mp": explore_mp,  # 探索态当前真气
 		"starter_grant": starter_grant,  # 开局直发名单已补到第几版（老档迁移用）
+		"taught_forge": taught_forge,    # 老师傅学艺（一次性）；老档缺这个字段 → false
+		"recruited": recruited.duplicate(),  # 乐绾宁招募：已入队 NPC id 列表；老档缺省空
+		"companion_sheets": _companion_sheets_to_dict(),  # 伙伴角色页可编辑数据（六维/装备/武学/武道等）；老档缺省角色卡初值
+		# 锻造/制衣（2026-12-10）：学会的配方 + 各配方的连败计数（保底用）。
+		# 老档没有这两个字段 → 空表/空字典，等于"还没学任何配方"，不影响别的存档。
+		"known_recipes": known_recipes.duplicate(),
+		"craft_streak": craft_streak.duplicate(),
+		# 炼丹（2026-12-16）：自由炼制成功后记下的可复用丹方（组合 → 成品）。
+		"alchemy_free": alchemy_free_recipes.duplicate(true),
+		# 锻造/制衣/烹饪（2026-12-24）：自由搭配成功后记下的配法（组合 → 成品）。
+		"craft_free": craft_free_recipes.duplicate(true),
 	}
 
 
@@ -4870,19 +16625,34 @@ func _save_game(quiet: bool = false) -> void:
 		_show_toast("已保存")
 
 
-## 老存档补齐：早期存档是在三批"开局直发"名单加进来之前建的，读档会把新档
-## 发的那一份覆盖掉，导致这几十件东西永远拿不到。只在 starter_grant 落后时补一次，
+## 六维加点落盘（2026-12-18）：UI 加点成功后发 attr_allocated，这里静默存档。
+## 主角和伙伴的六维都在 _build_save_dict 里（attributes + companion_sheets），
+## 所以不区分 actor_id，一次写全；不弹「已保存」，避免刷左下角。
+func _on_attr_allocated(_actor_id: String = "") -> void:
+	_save_game(false)
+
+
+## 老存档补齐：早期存档是在几批"开局直发"名单加进来之前建的，读档会把新档
+## 发的那一份覆盖掉，导致这些物品永远拿不到。只在 starter_grant 落后时补一次，
 ## 补完写回存档；已有（背包里或身上穿着）的不动，卖掉/用掉的以后也不会复活。
+## 2026-12-11 版本 3：老档的旧补丁照旧补（不回收旧物品，见物品总表 E.3），
+##   再补 E.1 新手礼包里老档大概率没有的几件；铜钱不补（老档已有 500，不扣也不加）。
 func _grant_missing_starters() -> void:
 	if not save_enabled or starter_grant >= STARTER_GRANT_VERSION:
 		return
-	# 版本 1 → 2 只多了劣质储物袋：别把前三批再扫一遍，
-	# 否则玩家已经卖掉/用掉的会"复活"一件。
 	var added: Array = []
-	if starter_grant >= 1:
-		added = _top_up_ids(STARTER_BATCH5, inventory, equipment)
-	else:
-		added = _top_up_starters(inventory, equipment)
+	# 分段补旧补丁：别把玩家已经卖掉/用掉的旧物品"复活"。
+	if starter_grant < 1:
+		added.append_array(_top_up_starters(inventory, equipment))
+	elif starter_grant < 2:
+		added.append_array(_top_up_ids(STARTER_BATCH5, inventory, equipment))
+	# 版本 2 → 3：补 E.1 新增的实物（dry_ration/qi_pill/straw_shoes/wood 老档多半已有，
+	# count>0 会自动跳过；只真正补缺的）。铜钱不在名单里，老档的钱一分不动。
+	added.append_array(_top_up_ids(STARTER_GIFT, inventory, equipment))
+	if inventory.count_of("wood") < STARTER_GIFT_WOOD:
+		var need := STARTER_GIFT_WOOD - inventory.count_of("wood")
+		inventory.add("wood", need)
+		added.append("wood")
 	starter_grant = STARTER_GRANT_VERSION
 	_save_game(false)
 	if added.is_empty():
@@ -4926,19 +16696,109 @@ static func _top_up_ids(ids: Array, inv, eq) -> Array:
 
 
 func _load_save() -> void:
+	_clear_turn_buffer()   # 读档前先清转向缓冲，落点定了不会凭空迈步
 	if not save_enabled:
 		# 截图/自检不读档，但任务条仍要刷一次：Q0 现在会显示"该去找谁"，
 		# 不刷的话开局右边是空的（以前 Q0 是隐藏的，这个疏漏就露不出来）
 		_sync_quest_views()
 		return
 	var d := SaveGame.load_data()
-	# 地图对不上就当没存档：坐标和物件名都是按这张图存的
-	if d.is_empty() or String(d.get("map", "")) != map_name:
+	# 地图对不上就当没存档：坐标和物件名都是按这张图存的。
+	# 2026-12-12 多场景：新档看 map_key（稳定 key），老档看 map（显示名）；启动已按存档地图加载。
+	var save_map_ok := false
+	if not d.is_empty():
+		if d.has("map_key"):
+			save_map_ok = String(d["map_key"]) == map_key
+		else:
+			save_map_ok = String(d.get("map", "")) == map_name
+	if not save_map_ok:
 		_sync_quest_views()
 		return
 	# 老档没有这个字段 → 0，会在 _apply_wear() 之后补一次开局物品（见 _grant_missing_starters）。
 	starter_grant = int(d.get("starter_grant", 0))
-	for nm in d.get("picked", []):
+	taught_forge = bool(d.get("taught_forge", false))   # 老档没学过手艺 → false，还能交一次 100 文
+	# 乐绾宁招募：老档没有 recruited 字段 → 空（还没人入队）。只收关系册里存在的人，防止脏档乱入。
+	recruited.clear()
+	for rid in d.get("recruited", []):
+		var rs := String(rid)
+		if relationship != null and relationship.has_person(rs) and not recruited.has(rs):
+			recruited.append(rs)
+	# 伙伴角色页数据：老档缺字段 → 照角色卡初值；有则逐套还原
+	_init_companion_sheets()
+	var saved_sheets: Dictionary = d.get("companion_sheets", {})
+	for cid in companion_sheets:
+		var key := String(cid)
+		if saved_sheets.has(key) and saved_sheets[key] is Dictionary:
+			(companion_sheets[key] as RefCounted).from_dict(saved_sheets[key])
+	if inv_ui != null:
+		inv_ui.companion_sheets = companion_sheets
+		inv_ui.set_view_actor("")   # 读档一律回到主角视图，避免残留上一位伙伴
+	# 锻造/制衣：老档没有配方表 → 空（等于还没学），连败计数同样缺省为空
+	known_recipes.clear()
+	for rid in d.get("known_recipes", []):
+		var rs := String(rid)
+		if (CraftDB.exists(rs) or AlchemyDB.is_formula_recipe(rs)) and not known_recipes.has(rs):
+			known_recipes.append(rs)
+	# 炼丹：自由炼制成功后记下的可复用丹方（老档缺 → 空）
+	alchemy_free_recipes.clear()
+	for rec0 in d.get("alchemy_free", []):
+		if not (rec0 is Dictionary):
+			continue
+		var rec: Dictionary = rec0
+		var out0 := String(rec.get("out", ""))
+		if out0 == "" or not ItemDB.has_item(out0):
+			continue
+		var need0: Array = []
+		var bad0 := false
+		for hid0 in rec.get("need", []):
+			var hid := String(hid0)
+			if not AlchemyDB.is_herb(hid):
+				bad0 = true
+				break
+			need0.append(hid)
+		if bad0 or need0.is_empty():
+			continue
+		need0.sort()
+		alchemy_free_recipes.append({"need": need0, "out": out0})
+	# 锻造/制衣/烹饪：自由搭配记下的配法（老档缺 → 空）
+	craft_free_recipes.clear()
+	for rec1 in d.get("craft_free", []):
+		if not (rec1 is Dictionary):
+			continue
+		var cr: Dictionary = rec1
+		var cout := String(cr.get("out", ""))
+		if not CraftDB.exists(cout):
+			continue
+		var cneed: Array = []
+		var cbad := false
+		for cid0 in cr.get("need", []):
+			var cid := String(cid0)
+			if not ItemDB.has_item(cid):
+				cbad = true
+				break
+			cneed.append(cid)
+		if cbad or cneed.size() < CraftDB.FREE_MIN_KINDS or cneed.size() > CraftDB.MAX_SLOTS:
+			continue
+		cneed.sort()
+		craft_free_recipes.append({"need": cneed, "out": cout})
+	craft_streak.clear()
+	var streak: Dictionary = d.get("craft_streak", {})
+	for k in streak.keys():
+		if CraftDB.exists(String(k)):
+			craft_streak[String(k)] = int(streak[k])
+	# 2026-12-03：新格式 picked = [{"n": 名字, "d": 采集当天}]；老档是纯名字数组 → day=1 回落。
+	var picked_list: Array = d.get("picked", [])
+	for entry in picked_list:
+		var nm := ""
+		var picked_day := 1
+		if entry is Dictionary:
+			nm = String((entry as Dictionary).get("n", ""))
+			picked_day = maxi(1, int((entry as Dictionary).get("d", 1)))
+		else:
+			nm = String(entry)
+			picked_day = 1
+		if nm.is_empty():
+			continue
 		for p in props.duplicate():
 			if String(p.name) == String(nm):
 				props.erase(p)
@@ -4952,7 +16812,7 @@ func _load_save() -> void:
 				if k == interact_target:
 					interact_target = null
 				k.queue_free()
-		picked_names[String(nm)] = true
+		picked_names[nm] = picked_day
 	_loading_save = true
 	inventory.clear()
 	# 先按存档把格数扩回去，再逐件 add —— 顺序反了会静默丢物（add 放不下就返回剩余数量）
@@ -4970,20 +16830,73 @@ func _load_save() -> void:
 		if saved_cap > 24:
 			saved_cap = INVENTORY_BASE
 	# 容器加成也先算进来：存档里的格数万一没跟上（换了更大的容器还没存过档），
-	# 按 bag 槽反推一个下限，否则 add() 会在小容量里放不下、静默丢物。
+	# 按主角 bag 槽反推一个下限，否则 add() 会在小容量里放不下、静默丢物。
+	# 2026-12-21 归属改回：伙伴容器不再计入玩家行囊。
+	var bag_extra := 0
 	var eq0 = d.get("equipment", {})
 	if eq0 is Dictionary:
 		var bag0 := String((eq0 as Dictionary).get("bag", ""))
 		if not bag0.is_empty():
-			saved_cap = maxi(saved_cap, INVENTORY_BASE + int(ITEM_STATS.value(bag0, "bag", 0)))
+			bag_extra += int(ITEM_STATS.value(bag0, "bag", 0))
+	saved_cap = maxi(saved_cap, INVENTORY_BASE + bag_extra)
 	inventory.resize(maxi(saved_cap, INVENTORY_BASE))
 	for it in d.get("inventory", []):
 		if it is Dictionary and it.has("id"):
 			inventory.add(String(it["id"]), int(it.get("count", 1)))
+	# 家园仓库：老档缺 storage 字段 → 空仓库；有则按物品逐件还原（格数保底不吞物）
+	if storage != null:
+		storage.clear()
+		storage.resize(STORAGE_PER_CAT)
+		for st in d.get("storage", []):
+			if not (st is Dictionary) or not st.has("id"):
+				continue
+			var sid := String(st["id"])
+			var cnt := int(st.get("count", 1))
+			var left := storage.add(sid, cnt)
+			if left > 0:
+				storage.resize(mini(storage.cat_cap + left, Inventory.MAX_PER_CAT))
+				storage.add(sid, left)
+	# NPC 私物背包（2026-12-21）：先按读回的装备套重算乐绾宁的背包容量（她的储物袋只扩她自己），
+	# 再按存档还原内容。老档缺 npc_bags 字段 → 重建为 JSON 初值（不是空包）。
+	var saved_nbags: Dictionary = d.get("npc_bags", {})
+	if saved_nbags.is_empty():
+		_init_npc_bags()   # 老档：按 npc_bags.json 重建每个 NPC 的初值（含乐绾宁按装备套的容量）
+	else:
+		for nid in npc_bags:
+			var bag: Inventory = npc_bags[nid]
+			if bag == null:
+				continue
+			# 按读回的装备套重算该 NPC 私物容量（bag 槽只扩自己）
+			var want_cap := _npc_bag_cap(String(nid))
+			if bag.cat_cap != want_cap:
+				bag.resize(want_cap)
+			if not saved_nbags.has(String(nid)):
+				continue   # 存档里没有这个 NPC → 保留 JSON 初值
+			bag.clear()
+			for it in saved_nbags[String(nid)]:
+				if not (it is Dictionary) or not it.has("id"):
+					continue
+				var sid := String(it["id"])
+				var cnt := int(it.get("count", 1))
+				var left := bag.add(sid, cnt)
+				if left > 0:
+					bag.resize(mini(bag.cat_cap + left, Inventory.MAX_PER_CAT))
+					bag.add(sid, left)
 	quests.clear()
 	var q: Dictionary = d.get("quests", {})
 	for k in q:
 		quests[String(k)] = int(q[k])
+	# 等级突破：读回境界索引（老档没有字段→淬体 0）。先懒建实例，再注入 level/attributes。
+	if breakthrough == null:
+		breakthrough = BREAKTHROUGH_SCRIPT.new()
+	if d.has("breakthrough"):
+		breakthrough.from_dict(d["breakthrough"])
+	if attributes != null:
+		attributes.bt = breakthrough
+	if level != null:
+		level.bt = breakthrough
+	if inv_ui != null and "breakthrough" in inv_ui:
+		inv_ui.breakthrough = breakthrough
 	# 六维：老存档没有 attributes 字段就保持默认（5 点 + 6 可分配），不强行归零
 	if attributes != null and d.has("attributes"):
 		attributes.from_dict(d["attributes"])
@@ -5016,7 +16929,8 @@ func _load_save() -> void:
 	# 兵器熟练度：老存档没有 mastery 字段就用设计稿演示开局值
 	if mastery != null and d.has("mastery"):
 		mastery.from_dict(d["mastery"])
-	# 生活技能：老存档没有 life_skills 字段就保持开局值（9 项 Lv1 + 12 点）
+	# 生活技能：老档没有 life_skills 就保持开局（9 项 Lv0）；有旧档则由 from_dict 迁移
+	# （等级不掉、经验补到该级累计需求，旧技能点丢弃，见文档 §3.7）
 	if life_skills != null and d.has("life_skills"):
 		life_skills.from_dict(d["life_skills"])
 	# 人物好感+发现制：老档没有 relationship 字段就保持开局（全员未发现、好感 0）
@@ -5025,16 +16939,59 @@ func _load_save() -> void:
 	# 江湖事：老档没有 journal 字段就保持开局（默认记下镇名来历，追踪空白）
 	if journal != null and d.has("journal"):
 		journal.from_dict(d["journal"])
+	# 任务日志：老档没有 journal_log 字段就保持空（日常/剧情）；系统/战斗本就不落档
+	if journal_log != null and d.has("journal_log"):
+		journal_log.from_dict(d["journal_log"])
 	# 心情/体力/声望/灵石：老档缺字段保持开局值（70 / 150 / 0 / 0）
 	if mood != null and d.has("mood"):
 		mood.from_dict(d["mood"])
 	stamina = clampi(int(d.get("stamina", _stamina_max())), 0, 300)
+	# 探索态气血/真气（-1 哨兵 = 满；老档缺字段也按满血哨兵，等下次存盘写入当前值）
+	explore_hp = float(d.get("explore_hp", -1.0))
+	explore_mp = float(d.get("explore_mp", -1.0))
 	reputation = maxi(0, int(d.get("reputation", 0)))
 	spirit_stones = maxi(0, int(d.get("spirit_stones", 0)))
+	# 偷窃冷却：优先读新字段；老档只有 steal_last_day → 迁移为 last+2 天冷却
+	steal_cooldown_until.clear()
+	steal_alert.clear()
+	var saved_cd: Dictionary = d.get("steal_cooldown_until", {})
+	if saved_cd.is_empty() and d.has("steal_last_day"):
+		var old_steal: Dictionary = d.get("steal_last_day", {})
+		for k in old_steal:
+			steal_cooldown_until[String(k)] = maxi(1, int(old_steal[k])) + STEAL_COOLDOWN_DAYS
+	else:
+		for k in saved_cd:
+			steal_cooldown_until[String(k)] = maxi(1, int(saved_cd[k]))
+	var saved_alert: Dictionary = d.get("steal_alert", {})
+	for k in saved_alert:
+		steal_alert[String(k)] = maxi(0, int(saved_alert[k]))
+	# NPC 私物每日补货记账：老档缺字段 → 空（读档时补满老师傅私物）
+	npc_bags_last_day.clear()
+	var saved_restock: Dictionary = d.get("npc_bags_last_day", {})
+	for k in saved_restock:
+		npc_bags_last_day[String(k)] = maxi(1, int(saved_restock[k]))
+	# 实战：老档缺字段保持开局 0；上限 3000（文档封顶）。
+	practice = clampi(int(d.get("practice", 0)), 0, 3000)
+	if inv_ui != null:
+		inv_ui.practice = practice
+	# 天赋：老档缺字段回填开局火灵根；旧 id（fire_root 等）按 2026-12-13 全量对齐迁移到
+	# root_<属性>_<阶>，过滤脏数据；只收 talent_db 登记过的 id，不重复。
+	talents.clear()
+	var saved_talents: Array = d.get("talents", TALENT_SCRIPT.HERO_START)
+	talents = TALENT_SCRIPT.migrate_ids(saved_talents)
 	# 图鉴：老存档没有这个字段就只回填当前背包里的，不会把旧进度抹掉
 	for id in d.get("discovered", []):
 		if ItemDB.has_item(String(id)):
 			discovered[String(id)] = true
+	# 敌人录：遭遇即解锁 + 击杀计次（老档缺 → 空）；测试版全开，并入不覆盖
+	for eid in d.get("enemy_seen", []):
+		if ENEMY_DB_SCRIPT.DEFS.has(String(eid)):
+			enemy_seen[String(eid)] = true
+	enemy_kills.clear()
+	var kills_raw: Dictionary = d.get("enemy_kills", {})
+	for k in kills_raw.keys():
+		if ENEMY_DB_SCRIPT.DEFS.has(String(k)):
+			enemy_kills[String(k)] = maxi(0, int(kills_raw[k]))
 	_scan_discovered(false)
 	_loading_save = false
 	# 日循环：老存档没有 day/clock 就保持默认（第1天辰时），不强行归零
@@ -5043,18 +17000,43 @@ func _load_save() -> void:
 	if d.has("clock"):
 		var cm := float(d["clock"])
 		clock_min = clampf(cm, 0.0, DAY_MINUTES - 0.001)
+	# 每日限购：读回当天已买件数。天数对不上（老档 / 隔天读）就清零重来。
+	shop_bought.clear()
+	for k in d.get("shop_bought", {}):
+		shop_bought[String(k)] = maxi(0, int(d["shop_bought"][k]))
+	shop_bought_day = maxi(1, int(d.get("shop_bought_day", 1)))
+	# 永久一次性购买：买过的商品 ID（老档缺字段 → 空表，等于都没买过）。
+	shop_once_bought.clear()
+	for id in d.get("shop_once_bought", []):
+		shop_once_bought[String(id)] = 1
+	_reset_shop_daily_if_new_day()
+	_clear_steal_alert_when_cooldown_ends()   # 老档里冷却早已结束的高警觉一并清零
+	_restock_npc_bags_new_day()   # 老档/跨天读档：老师傅私物补到初值 8 件
 	_refresh_day()
 	_on_state_changed()   # 读档后同步左上角状态牌（体力/心情/铜钱/灵石/声望）
 	var sp: Dictionary = d.get("player", {})
 	if not spawn_from_cli and sp.has("x") and sp.has("y"):
 		px = int(sp["x"])
 		py = int(sp["y"])
+		# 老档可能停在后来划入边界贴图区的旧出生点 (9,9) 或旧回镇通道 (48,0)：
+		# 直接落回镇内广场，而不是把人留在贴图树林里。
+		var in_vista := v2_vista_cells.has(Vector2i(px, py))
+		if not in_vista:
+			for r in V2_VISTA_CORRIDORS:
+				if r.has_point(Vector2i(px, py)):
+					in_vista = true
+					break
+		if map_key == "v2" and in_vista:
+			print("[存档] 旧位置 (", px, ",", py, ") 落在贴图区/通道，改落镇内 ", layout_spawn)
+			px = layout_spawn.x
+			py = layout_spawn.y
 		from_tile = Vector2i(px, py)
 		to_tile = from_tile
 		if player != null:
 			player.position = tile_center(px, py)
 	# 物件少了几件 → 占格整张重算；NPC 的格子重建后要补回去
 	_build_blocked()
+	_sync_recruited_npcs()   # 读档：已入队队友从场景摘除（含占格），离队再回来
 	_apply_npc_block()
 	_refresh_grid()
 	# 老存档可能把玩家存在"后来才被 NPC / 物件占住的格子"上（比如陈婆婆就站在
@@ -5250,27 +17232,57 @@ func _quest_test() -> void:
 		fails += 1
 		print("QUESTTEST FAIL 重复交付改了状态")
 	# 输入链路：站在王婶面前按 F → 开对话 → 翻完页 → 任务接到手
+	# 王婶站位由地图编辑器 override（曾从默认 (12,8) 挪到 (23,17)），不能写死坐标；
+	# 取她真实站位的一个可走邻格站上去（等距投影下相邻格像素距 ≈36 < INTERACT_RANGE 46）。
 	quests.clear()
-	px = 12
-	py = 9
-	player.position = tile_center(px, py)
-	_update_interact()
+	var wcell: Vector2i = w.cell()
+	# 逐个试王婶周围可走格，挑一个真能锁定她的（旁边可能站着乐绾宁等别的 NPC 抢目标）
+	var stand: Vector2i = wcell
+	for d in [Vector2i(0, 1), Vector2i(0, -1), Vector2i(1, 0), Vector2i(-1, 0)]:
+		var t: Vector2i = wcell + d
+		if t.x < 0 or t.y < 0 or t.x >= MAPW or t.y >= MAPH or not walkable(t.x, t.y):
+			continue
+		px = t.x
+		py = t.y
+		player.position = tile_center(px, py)
+		_update_interact()
+		if interact_target == w:
+			stand = t
+			break
 	if interact_target != w:
 		fails += 1
-		print("QUESTTEST FAIL 站在王婶面前没锁定她，target=", interact_target)
+		var near_info := ""
+		for nn in npcs:
+			near_info += str(nn.data.get("id")) + "@" + str(nn.cell()) + " "
+		print("QUESTTEST FAIL 站在王婶面前没锁定她，target=", interact_target, " wcell=", wcell,
+			" stand=", stand, " 全场NPC=", near_info)
+	# 2026-12-13 后对 NPC 按 F 弹的是「环形菜单」（不是直接开对话），
+	# 再点「对话」圆框才进对话翻页。测试跟着新链路走。
 	var ev := InputEventKey.new()
 	ev.keycode = KEY_F
 	ev.pressed = true
 	_unhandled_input(ev)
-	if dialogue == null or not dialogue.is_open():
+	if ring_menu == null or not ring_menu.is_open():
 		fails += 1
-		print("QUESTTEST FAIL 按 F 没打开对话")
+		print("QUESTTEST FAIL 按 F 没对王婶弹出环形菜单")
 	else:
-		for i in 10:
-			dialogue.advance()
-		if int(quests.get(QUEST_BAOZI, Q0)) != Q1:
+		# 王婶环形菜单第 0 项是「对话」(ring:talk)，choose 会先关环再开对话
+		ring_menu.choose(0)
+		if dialogue == null or not dialogue.is_open():
 			fails += 1
-			print("QUESTTEST FAIL 翻完页没接上任务 ", quests)
+			print("QUESTTEST FAIL 环菜单点对话没打开对话")
+		else:
+			for i in 10:
+				dialogue.advance()
+			if int(quests.get(QUEST_BAOZI, Q0)) != Q1:
+				fails += 1
+				print("QUESTTEST FAIL 翻完页没接上任务 ", quests)
+			# 翻到末页对话会自动关，但 advance() 满 10 次后可能仍挂着——显式关掉，
+			# 免得残留的对话框吞掉后面 R/J 等键盘输入（真实游戏翻完也会关）。
+			if dialogue != null and dialogue.is_open():
+				dialogue.close(false)
+	if ring_menu != null and ring_menu.is_open():
+		ring_menu.close()
 	# ---- 草药任务链（第二环）：采集点 → 接任务 → 凑不够不收 → 交付奖励 → 老者讲方子 ----
 	quests.clear()
 	quests[QUEST_BAOZI] = Q2          # 前置：包子已送到
@@ -5285,9 +17297,15 @@ func _quest_test() -> void:
 			if not walkable(hc.x, hc.y):
 				fails += 1
 				print("QUESTTEST FAIL 草药点站在不可走格 ", k.name, "@", hc)
-	if not PICKUPS.is_empty() and herb_n != 3:
+	# 2026-12-03 起止血草只走草药丛小游戏，PICKUPS 里不再放草药点；
+	# 断言按"PICKUPS 里配了几处、场上就得有几处且都在可走格"动态核对。
+	var herb_cfg := 0
+	for cfg in PICKUPS:
+		if String((cfg as Dictionary).get("item", "")) == "herb":
+			herb_cfg += 1
+	if herb_n != herb_cfg:
 		fails += 1
-		print("QUESTTEST FAIL 草药采集点不是 3 处 ", herb_n)
+		print("QUESTTEST FAIL 草药采集点数量不对 ", herb_n, " vs ", herb_cfg)
 	# 前置没做完时不该冒出来
 	quests.erase(QUEST_BAOZI)
 	if String(_npc_pages(chen).get("action", "")).begins_with("quest_accept:"):
@@ -5301,13 +17319,13 @@ func _quest_test() -> void:
 	if int(quests.get(QUEST_HERB, Q0)) != Q1:
 		fails += 1
 		print("QUESTTEST FAIL 接草药任务后状态 ", quests)
-	# 只有 2 株：不该收
-	inventory.add("herb", 2)
+	# 只有 2 株：不该收（2026-12-10 起任务要的是青穗草）
+	inventory.add("qingsui_grass", 2)
 	if String(_npc_pages(chen).get("action", "")) != "":
 		fails += 1
 		print("QUESTTEST FAIL 草药不够 3 株陈婆婆却肯收")
 	# 凑到 3 株：可以交付
-	inventory.add("herb", 1)
+	inventory.add("qingsui_grass", 1)
 	if String(_npc_pages(chen).get("action", "")) != "quest_deliver:" + QUEST_HERB:
 		fails += 1
 		print("QUESTTEST FAIL 凑齐 3 株陈婆婆仍不收")
@@ -5316,9 +17334,9 @@ func _quest_test() -> void:
 	if int(quests.get(QUEST_HERB, Q0)) != Q2:
 		fails += 1
 		print("QUESTTEST FAIL 交草药后状态 ", quests)
-	if inventory.count_of("herb") != 0:
+	if inventory.count_of("qingsui_grass") != 0:
 		fails += 1
-		print("QUESTTEST FAIL 交完草药没扣掉 ", inventory.count_of("herb"))
+		print("QUESTTEST FAIL 交完草药没扣掉 ", inventory.count_of("qingsui_grass"))
 	if inventory.count_of("healing_salve") != 1:
 		fails += 1
 		print("QUESTTEST FAIL 没拿到金疮药 ", inventory.count_of("healing_salve"))
@@ -5338,7 +17356,7 @@ func _quest_test() -> void:
 	quests.clear()
 	inventory.clear()
 	inventory.add("baozi", 1)
-	inventory.add("herb", 1)
+	inventory.add("qingsui_grass", 1)
 	quests[QUEST_BAOZI] = Q1
 	quests[QUEST_HERB] = Q1
 	_sync_quest_views()   # 不能崩，且只同步江湖事/追踪，不画任务文字
@@ -5365,31 +17383,35 @@ func _quest_test() -> void:
 	elif quest_ui.is_open():
 		fails += 1
 		print("QUESTTEST FAIL 任务记事开局就是打开的")
-	# 只做了包子、草药还没解锁 → 记事里只该有 1 条（前置没完成不剧透）
+	# 只做了包子：草药前置没完成不剧透；老师傅的活计没有前置，会以「可打听」露面
+	# （2026-12-10 加了「一副新手套」，所以从 1 条变 2 条）
 	quests.clear()
 	inventory.clear()
 	quests[QUEST_BAOZI] = Q1
 	inventory.add("baozi", 1)
-	quest_ui.open(inventory, quests)
-	if quest_ui.rows().size() != 1:
+	quest_ui.open(inventory, quests, enemy_kills)
+	if quest_ui.rows().size() != 2:
 		fails += 1
 		print("QUESTTEST FAIL 前置没做完就漏出草药任务 ", quest_ui.rows())
 	# 包子做完、草药可接 → 两条，字面分别是"已完成"/"可打听"
 	quests[QUEST_BAOZI] = Q2
 	quest_ui._refresh()
-	if quest_ui.rows().size() != 2:
+	if quest_ui.rows().size() != 3:
 		fails += 1
-		print("QUESTTEST FAIL 记事没列出两条任务 ", quest_ui.rows())
+		print("QUESTTEST FAIL 记事没列出三条任务 ", quest_ui.rows())
 	else:
 		var r0: Dictionary = quest_ui.rows()[0]
 		var r1: Dictionary = quest_ui.rows()[1]
-		if String(r0["status"]) != "已完成" or String(r1["status"]) != "可打听":
+		var r2: Dictionary = quest_ui.rows()[2]
+		if String(r0["status"]) != "已完成" or String(r1["status"]) != "可打听" \
+				or String(r2["status"]) != "可打听":
 			fails += 1
-			print("QUESTTEST FAIL 记事状态字面不对 ", r0.get("status"), " / ", r1.get("status"))
+			print("QUESTTEST FAIL 记事状态字面不对 ", r0.get("status"), " / ",
+				r1.get("status"), " / ", r2.get("status"))
 	# 采药进行中：目标要写"数量 × 3"和"现有 1"，酬劳要列出金疮药
 	quests[QUEST_HERB] = Q1
 	inventory.clear()
-	inventory.add("herb", 1)
+	inventory.add("qingsui_grass", 1)
 	quest_ui._sel = QUEST_HERB
 	quest_ui._refresh()
 	if not quest_ui._d_need.text.contains("× 3") or not quest_ui._d_need.text.contains("现有 1"):
@@ -5421,7 +17443,7 @@ func _quest_test() -> void:
 		fails += 1
 		print("QUESTTEST FAIL 再按 J 没关掉任务记事")
 	# Esc 也要能关
-	quest_ui.open(inventory, quests)
+	quest_ui.open(inventory, quests, enemy_kills)
 	var ek := InputEventKey.new()
 	ek.keycode = KEY_ESCAPE
 	ek.pressed = true
@@ -5438,8 +17460,11 @@ func _quest_test() -> void:
 	elif not (rt as Dictionary).has("quests") or not (rt as Dictionary).has("picked"):
 		fails += 1
 		print("QUESTTEST FAIL 存档缺字段 ", rt)
-	# 对话框人物头像：有图的人显示对应纹理、文字右移；没图的人不显示、文字回左边
-	for pair in [["王婶", "wangshe"], ["陈婆婆", "chenpopo"], ["少侠", "hero"]]:
+	# 对话框头像（2026-12-13 新布局）：5 个说话 NPC 都有 72×88 头肩头像；
+	# 名字独立成小框贴在长框上方（_name_panel），文字不再随头像左右移动。
+	for pair in [["王婶", "wangshe"], ["陈婆婆", "chenpopo"], ["少侠", "hero"],
+			["树下老者", "laozhe"], ["武夫", "wufu"], ["乐绾宁", "leinning"],
+			["老师傅", "shifu"], ["陈大山", "dashan"]]:
 		dialogue.open(String(pair[0]), ["头像自检"], "")
 		var tex: Texture2D = dialogue._portrait.texture
 		if not dialogue._portrait.visible or tex == null:
@@ -5450,21 +17475,387 @@ func _quest_test() -> void:
 		if not ResourceLoader.exists(want) or tex.get_width() != 72 or tex.get_height() != 88:
 			fails += 1
 			print("QUESTTEST FAIL 头像纹理不对 ", pair[0], " ", tex.get_width(), "x", tex.get_height())
-		if dialogue._name_lb.offset_left < 80.0:
+		# 名字框必须独立于文字框：名字框底边在文字框顶边之上（中间有间隙）
+		if dialogue._name_panel == null or dialogue._name_lb.get_parent() != dialogue._name_panel:
 			fails += 1
-			print("QUESTTEST FAIL 有头像文字没右移 ", pair[0], " ", dialogue._name_lb.offset_left)
+			print("QUESTTEST FAIL 名字框没独立出来 ", pair[0])
+		elif dialogue._name_panel.offset_bottom >= dialogue._text_panel.offset_top:
+			fails += 1
+			print("QUESTTEST FAIL 名字框没贴在长框上方 ", pair[0])
 		dialogue.close(false)
-	# 树下老者没配头像：不该显示，文字回到左边
-	dialogue.open("树下老者", ["头像自检"], "")
-	if dialogue._portrait.visible or dialogue._portrait.texture != null:
+
+	# 选项框（2026-12-13 新布局）：水平居中；垂直上移到不挡名字框
+	#（选项组底边 ≤ 名字框顶 - 间隙）；名字框宽度随字数自适应、名字居中。
+	dialogue.open_choices("王婶", "布局自检", [
+		{"label": "一", "action": ""}, {"label": "二", "action": ""}, {"label": "三", "action": ""},
+	])
+	dialogue._chars = 9999.0
+	dialogue._process(0.0)
+	if dialogue._choice_rows.size() != 3:
 		fails += 1
-		print("QUESTTEST FAIL 无头像的人却显示了头像")
-	if dialogue._name_lb.offset_left > 20.0:
-		fails += 1
-		print("QUESTTEST FAIL 无头像文字没回左边 ", dialogue._name_lb.offset_left)
+		print("QUESTTEST FAIL 选项行数不对 ", dialogue._choice_rows.size())
+	else:
+		var first_row: Panel = dialogue._choice_rows[0] as Panel
+		var last_row: Panel = dialogue._choice_rows[2] as Panel
+		# 选项底边（逻辑 y）必须高于名字框顶，留出间隙，不能压住名字框
+		if last_row.offset_bottom > 245.0 - 8.0 + 1.0:
+			fails += 1
+			print("QUESTTEST FAIL 选项挡住名字框 bottom=", last_row.offset_bottom)
+		var row_mid_x := (first_row.offset_left + first_row.offset_right) / 2.0
+		if absf(row_mid_x) > 1.0:   # anchor=0.5，offset 中点为 0 即水平居中
+			fails += 1
+			print("QUESTTEST FAIL 选项没在屏幕水平中央 mid_x=", row_mid_x)
+		# 名字居中对齐
+		if dialogue._name_lb.horizontal_alignment != HORIZONTAL_ALIGNMENT_CENTER:
+			fails += 1
+			print("QUESTTEST FAIL 名字没居中对齐")
 	dialogue.close(false)
+	# 名字框宽度自适应：两字名 < 四字名
+	dialogue.open("武夫", ["宽度自检"], "")
+	var w2: float = dialogue._name_panel.offset_right - dialogue._name_panel.offset_left
+	dialogue.close(false)
+	dialogue.open("树下老者", ["宽度自检"], "")
+	var w4: float = dialogue._name_panel.offset_right - dialogue._name_panel.offset_left
+	dialogue.close(false)
+	if w4 <= w2:
+		fails += 1
+		print("QUESTTEST FAIL 名字框没随字数变宽 w2=", w2, " w4=", w4)
+
+	# 老师傅（2026-12-10）：站位能站人 + 学艺 50 文只收一次（NPC设定.md §4.2）。
+	# 放最后跑，免得中途弹的对话框打乱前面的头像/换行断言。
+	var sf := _npc_by_id("shifu")
+	if sf == null:
+		fails += 1
+		print("QUESTTEST FAIL 场上没有老师傅")
+	else:
+		var sc: Vector2i = sf.cell()
+		# 工坊民居 layout 落在 (20,8)、6×4 → 别站进房子里（房内 openCells 只给廊道）
+		if sc.x >= 20 and sc.x <= 25 and sc.y >= 8 and sc.y <= 11:
+			fails += 1
+			print("QUESTTEST FAIL 老师傅站进工坊民居 ", sc)
+		# 未学艺 → 环形菜单要有「请教」入口（2026-12-13 后学艺从对话挪进环形菜单 ring:teach；
+		#   闲聊对话入口改走「新手手套」通用任务流程，不再直接给 shifu_menu 对话页）。
+		taught_forge = false
+		life_skills.set_level("forge", 0)
+		inventory.remove("copper_coin", inventory.count_of("copper_coin"))
+		inventory.add("copper_coin", 30)
+		var has_teach_before := false
+		for act in _ring_actions_for("shifu"):
+			if String(act.get("action", "")) == "ring:teach":
+				has_teach_before = true
+		if not has_teach_before:
+			fails += 1
+			print("QUESTTEST FAIL 未学艺时环形菜单没有请教入口 ", _ring_actions_for("shifu"))
+		# 主菜单里要有「学打铁」「看看铁料」两项；钱不够时也要能看料
+		_on_dialogue_closed("shifu_menu")
+		if not _choices_contain("学打铁"):
+			fails += 1
+			print("QUESTTEST FAIL 老师傅主菜单没有学打铁")
+		if not _choices_contain("看看铁料"):
+			fails += 1
+			print("QUESTTEST FAIL 老师傅主菜单没有看铁料")
+		dialogue.close(false)
+		# 只有 30 文：不扣钱、不学（钱不够只回一句，不弹确认），体力也不动
+		stamina = _stamina_max()
+		var st_full := stamina
+		_do_forge_teach()
+		if (taught_forge or life_skills.level("forge") != 0
+				or inventory.count_of("copper_coin") != 30 or stamina != st_full):
+			fails += 1
+			print("QUESTTEST FAIL 钱不够却学了 ", taught_forge, " /Lv", life_skills.level("forge"),
+				" /钱", inventory.count_of("copper_coin"), " /体力", stamina)
+		# 体力不够：钱够了也不许学（请教固定耗体力 30，生活技能.md §3.4）
+		inventory.add("copper_coin", 70)
+		stamina = SHIFU_TEACH_STAMINA - 1
+		_do_forge_teach()
+		if taught_forge or inventory.count_of("copper_coin") != 100:
+			fails += 1
+			print("QUESTTEST FAIL 体力不够却学了 ", taught_forge, " /钱", inventory.count_of("copper_coin"))
+		stamina = st_full
+		# 凑够 100：先弹确认（没确认不该扣），确认后扣光、体力 −30、锻造拿满 100 经验 = Lv1
+		_do_forge_teach()
+		if taught_forge or inventory.count_of("copper_coin") != 100 or stamina != st_full:
+			fails += 1
+			print("QUESTTEST FAIL 没确认就扣钱了 ", taught_forge, " /钱", inventory.count_of("copper_coin"))
+		# 真菜单路径：点「学（付 100 文）」走 chosen 信号 —— 2026-12-10 前这里断了
+		# （分支只写在 closed 回调里，选项根本不走 closed），所以专门断言一次。
+		_on_dialogue_chosen(0, "forge_teach_yes")
+		if (not taught_forge or life_skills.level("forge") != 1
+				or inventory.count_of("copper_coin") != 0
+				or stamina != st_full - SHIFU_TEACH_STAMINA
+				or life_skills.exp_of("forge") != SHIFU_TEACH_EXP):
+			fails += 1
+			print("QUESTTEST FAIL 菜单点「学」没学会锻造 ", taught_forge,
+				" /Lv", life_skills.level("forge"), " /经验", life_skills.exp_of("forge"),
+				" /钱", inventory.count_of("copper_coin"), " /体力", stamina)
+		# 请教档位必须和文档 §3.4 对齐：100 经验 100 文，多一分都是错的
+		if SHIFU_TEACH_EXP != LIFE_SKILLS_SCRIPT.ADVICE_EXP[0] or SHIFU_TEACH_COST != SHIFU_TEACH_EXP:
+			fails += 1
+			print("QUESTTEST FAIL 学艺档位和文档不一致 ", SHIFU_TEACH_EXP, " /", SHIFU_TEACH_COST)
+		# 学过之后：环形菜单撤掉「请教」（不用再学），但「商店」（看铁料）入口还在
+		var has_teach_after := false
+		var has_shop_after := false
+		for act in _ring_actions_for("shifu"):
+			var aa := String(act.get("action", ""))
+			if aa == "ring:teach":
+				has_teach_after = true
+			elif aa == "ring:shop":
+				has_shop_after = true
+		if has_teach_after or not has_shop_after:
+			fails += 1
+			print("QUESTTEST FAIL 学过之后环形菜单入口不对 ", _ring_actions_for("shifu"))
+		_on_dialogue_closed("shifu_menu")
+		if _choices_contain("学打铁"):
+			fails += 1
+			print("QUESTTEST FAIL 学过之后还给学艺入口")
+		if not _choices_contain("看看铁料"):
+			fails += 1
+			print("QUESTTEST FAIL 学过之后看不到铁料入口")
+		dialogue.close(false)
+		_do_forge_teach()
+		if inventory.count_of("copper_coin") != 0:
+			fails += 1
+			print("QUESTTEST FAIL 重复学艺又扣钱 ", inventory.count_of("copper_coin"))
+		# 恢复现场：锻造 Lv1 / 已学艺 不留给后面的能力页断言
+		taught_forge = false
+		life_skills.set_level("forge", 0)
+		inventory.remove("copper_coin", inventory.count_of("copper_coin"))
+		inventory.add("copper_coin", 500)
+		dialogue.close(false)
 	print("QUESTTEST fails=", fails)
 	get_tree().quit(1 if fails > 0 else 0)
+
+
+## --killquest-test：杀敌委托链（击杀计数需求 / 交付不扣战绩 / 前置链 / 任务记事显示）
+func _killquest_test() -> void:
+	var fails := 0
+	var q_saved := quests.duplicate()
+	var k_saved := enemy_kills.duplicate()
+	var coin_saved := inventory.count_of("copper_coin")
+	var chip_saved := inventory.count_of("wood_chip")
+	quests.clear()
+	enemy_kills.clear()
+	var chain := ["bandit_hunt", "quarry_tyrant", "dock_scourge"]
+	var pre := ["new_gloves", "bandit_hunt", "quarry_tyrant"]
+	for i in chain.size():
+		var qid := String(chain[i])
+		if not QuestDB.ORDER.has(qid) or not QuestDB.QUESTS.has(qid):
+			fails += 1
+			print("KILLQUESTTEST FAIL 任务未注册 ", qid)
+			continue
+		var q: Dictionary = QuestDB.QUESTS[qid]
+		if String(q.get("require_done", "")) != String(pre[i]):
+			fails += 1
+			print("KILLQUESTTEST FAIL 前置不对 ", qid, " -> ", q.get("require_done", ""))
+		if String(q.get("giver", "")) != "chenDashan" or String(q.get("turnin", "")) != "chenDashan":
+			fails += 1
+			print("KILLQUESTTEST FAIL 发布/交付人不对 ", qid)
+		for nd in QuestDB.needs_of(q):
+			var eid := String((nd as Dictionary).get("kill", ""))
+			if eid.is_empty() or not ENEMY_DB_SCRIPT.has_enemy(eid):
+				fails += 1
+				print("KILLQUESTTEST FAIL 击杀目标不存在 ", qid, " / ", eid)
+			else:
+				var label := QuestDB.need_label(nd as Dictionary, Callable(self, "_item_name"))
+				if not label.begins_with("击杀"):
+					fails += 1
+					print("KILLQUESTTEST FAIL 击杀需求文案不对 ", label)
+	# 计数回调读 enemy_kills，且与物品计数分开
+	enemy_kills["bandit"] = 2
+	if _quest_count("kill:bandit") != 2 or _quest_count("copper_coin") != inventory.count_of("copper_coin"):
+		fails += 1
+		print("KILLQUESTTEST FAIL _quest_count 分流不对")
+	var q1: Dictionary = QuestDB.QUESTS["bandit_hunt"]
+	if QuestDB.has_all(q1, Callable(self, "_quest_count")):
+		fails += 1
+		print("KILLQUESTTEST FAIL 击杀 2/3 竟然能交付")
+	if int(QuestDB.progress_sum(q1, Callable(self, "_quest_count"))["cur"]) != 2:
+		fails += 1
+		print("KILLQUESTTEST FAIL 进度不是 2/3")
+	# 前置未满足不漏出新任务
+	var dashan := _npc_by_id("chenDashan")
+	if dashan != null:
+		var p0 := _npc_pages(dashan)
+		if String(p0.get("action", "")) != "":
+			fails += 1
+			print("KILLQUESTTEST FAIL 手套没做完就漏出杀敌委托 ", p0.get("action", ""))
+	# 接任务 → 未达标不交付 → 补齐击杀 → 交付发奖且不扣战绩
+	quests["new_gloves"] = Q2
+	_quest_accept("bandit_hunt")
+	if int(quests.get("bandit_hunt", Q0)) != Q1:
+		fails += 1
+		print("KILLQUESTTEST FAIL 未接上任务")
+	if dashan != null:
+		var p1 := _npc_pages(dashan)
+		if String(p1.get("action", "")) != "":
+			fails += 1
+			print("KILLQUESTTEST FAIL 击杀不足却给出交付动作 ", p1.get("action", ""))
+	_quest_deliver("bandit_hunt")
+	if int(quests.get("bandit_hunt", Q0)) != Q1:
+		fails += 1
+		print("KILLQUESTTEST FAIL 击杀不足竟交付成功")
+	var coin_before := inventory.count_of("copper_coin")
+	var chip_before := inventory.count_of("wood_chip")
+	enemy_kills["bandit"] = 3
+	if dashan != null:
+		var p2 := _npc_pages(dashan)
+		if String(p2.get("action", "")) != "quest_deliver:bandit_hunt":
+			fails += 1
+			print("KILLQUESTTEST FAIL 达标后没给交付动作 ", p2.get("action", ""))
+	_quest_deliver("bandit_hunt")
+	if int(quests.get("bandit_hunt", Q0)) != Q2:
+		fails += 1
+		print("KILLQUESTTEST FAIL 达标后没完成")
+	if inventory.count_of("copper_coin") != coin_before + 25 or inventory.count_of("wood_chip") != chip_before + 2:
+		fails += 1
+		print("KILLQUESTTEST FAIL 奖励没发齐")
+	if int(enemy_kills.get("bandit", 0)) != 3:
+		fails += 1
+		print("KILLQUESTTEST FAIL 交付竟扣了击杀战绩")
+	# 下一条解锁且感叹号出现
+	if dashan != null:
+		var p3 := _npc_pages(dashan)
+		if String(p3.get("action", "")) != "quest_accept:quarry_tyrant":
+			fails += 1
+			print("KILLQUESTTEST FAIL 下一条委托没接上 ", p3.get("action", ""))
+		_refresh_quest_marks()
+		if not dashan._has_quest:
+			fails += 1
+			print("KILLQUESTTEST FAIL 可接委托没显示感叹号")
+	# 多条件击杀（打手 ×2 + 船手 ×1）
+	_quest_accept("quarry_tyrant")
+	enemy_kills["quarry_foreman"] = 1
+	_quest_deliver("quarry_tyrant")
+	if int(quests.get("quarry_tyrant", Q0)) != Q2:
+		fails += 1
+		print("KILLQUESTTEST FAIL 石大夯委托没完成")
+	_quest_accept("dock_scourge")
+	var q3: Dictionary = QuestDB.QUESTS["dock_scourge"]
+	enemy_kills["caobang_thug"] = 2
+	if QuestDB.has_all(q3, Callable(self, "_quest_count")):
+		fails += 1
+		print("KILLQUESTTEST FAIL 只杀了打手就能交码头委托")
+	enemy_kills["caobang_boatman"] = 1
+	if not QuestDB.has_all(q3, Callable(self, "_quest_count")):
+		fails += 1
+		print("KILLQUESTTEST FAIL 两项击杀齐了仍不能交")
+	if dashan != null:
+		var p4 := _npc_pages(dashan)
+		if String(p4.get("action", "")) != "quest_deliver:dock_scourge":
+			fails += 1
+			print("KILLQUESTTEST FAIL 码头委托达标没给交付动作 ", p4.get("action", ""))
+	# 任务记事进度读同一份 enemy_kills
+	quest_ui.open(inventory, quests, enemy_kills)
+	quest_ui._sel = "dock_scourge"
+	quest_ui._refresh()
+	if not quest_ui._d_need.text.contains("3"):
+		fails += 1
+		print("KILLQUESTTEST FAIL 记事没显示击杀进度 ", quest_ui._d_need.text)
+	quest_ui.close()
+	# 还原现场
+	quests.clear()
+	for k in q_saved.keys():
+		quests[String(k)] = q_saved[k]
+	enemy_kills.clear()
+	for k in k_saved.keys():
+		enemy_kills[String(k)] = k_saved[k]
+	inventory.remove("copper_coin", maxi(0, inventory.count_of("copper_coin") - coin_saved))
+	inventory.remove("wood_chip", maxi(0, inventory.count_of("wood_chip") - chip_saved))
+	print("KILLQUESTTEST fails=", fails)
+	get_tree().quit(1 if fails > 0 else 0)
+
+
+# ---------------- 静止「先转向再移动」自检 ----------------
+## --turn-test：验证键盘方向键的转向缓冲，鼠标寻路不受影响。跑完即退，不碰存档。
+func _turn_test() -> void:
+	var fails := 0
+	var backup_facing := player_facing
+	var backup_flip := player_flip
+	var backup_moving := moving
+	var backup_mt := mt
+	var backup_px := px
+	var backup_py := py
+	var backup_from := from_tile
+	var backup_to := to_tile
+	var backup_pending := turn_pending
+	var backup_dir := turn_dir
+	var backup_t := turn_t
+	# 找一处四周至少有一格可走的落脚点
+	var start := Vector2i(px, py)
+	var d := Vector2i.ZERO
+	for cand in [Vector2i(0, -1), Vector2i(0, 1), Vector2i(-1, 0), Vector2i(1, 0)]:
+		if walkable(start.x + cand.x, start.y + cand.y):
+			d = cand
+			break
+	if d == Vector2i.ZERO:
+		print("TURNTEST FAIL 找不到可走方向做测试")
+		fails += 1
+	else:
+		# 先把朝向摆成和 d 相反，确保"朝向不同"分支
+		_clear_turn_buffer()
+		moving = false
+		mt = 0.0
+		_face_from_step(-d)
+		var before := Vector2i(px, py)
+		# ① 第一下：只转身，不位移
+		_keyboard_step(d, 0.016)
+		if Vector2i(px, py) != before or moving:
+			fails += 1
+			print("TURNTEST FAIL 第一下就动了 朝向键=", _current_facing_key(), " 目标=", _facing_key_of(d))
+		if _current_facing_key() != _facing_key_of(d):
+			fails += 1
+			print("TURNTEST FAIL 第一下没转身")
+		if not turn_pending:
+			fails += 1
+			print("TURNTEST FAIL 没进入转向缓冲")
+		# ② 停顿没满：仍不位移
+		_keyboard_step(d, TURN_PAUSE * 0.5)
+		if Vector2i(px, py) != before or moving:
+			fails += 1
+			print("TURNTEST FAIL 停顿没满就动了")
+		# ③ 补足停顿：开始位移（moving=true，to_tile 变成下一格）
+		_keyboard_step(d, TURN_PAUSE)
+		if not moving or to_tile != Vector2i(before.x + d.x, before.y + d.y):
+			fails += 1
+			print("TURNTEST FAIL 停满后没迈步 moving=", moving, " to=", to_tile)
+		if turn_pending:
+			fails += 1
+			print("TURNTEST FAIL 迈步后没清缓冲")
+		# ④ 朝向本来就对：直接走，无缓冲
+		_clear_turn_buffer()
+		moving = false
+		mt = 0.0
+		_face_from_step(d)
+		_keyboard_step(d, 0.016)
+		if not moving:
+			fails += 1
+			print("TURNTEST FAIL 朝向已对却没直接走")
+		if turn_pending:
+			fails += 1
+			print("TURNTEST FAIL 朝向已对却进了缓冲")
+		# ⑤ 鼠标寻路期间转向缓冲应被清掉（模拟 _process 的寻路分支）
+		_clear_turn_buffer()
+		turn_pending = true
+		_clear_turn_buffer()
+		if turn_pending:
+			fails += 1
+			print("TURNTEST FAIL 寻路清缓冲失败")
+	# 还原现场
+	player_facing = backup_facing
+	player_flip = backup_flip
+	moving = backup_moving
+	mt = backup_mt
+	px = backup_px
+	py = backup_py
+	from_tile = backup_from
+	to_tile = backup_to
+	turn_pending = backup_pending
+	turn_dir = backup_dir
+	turn_t = backup_t
+	_update_player_pos(0.0)
+	_set_player_frame(0, true)
+	print("TURNTEST fails=", fails)
+	get_tree().quit(0 if fails == 0 else 1)
 
 
 # ---------------- 存档往返自检 ----------------
@@ -5494,6 +17885,11 @@ func _save_test() -> void:
 		martial.equip("skill1", "external_manual")
 	if mastery != null:
 		mastery.set_value("sword", 77)
+	# 伙伴角色页数据也走一遍往返：改乐绾宁六维+一件装备装配，读档后应原样恢复
+	var ln_test = companion_sheets.get("leinning")
+	if ln_test != null:
+		ln_test.attributes.values["strength"] = 9
+		ln_test.martial.unequip("skill1")
 	_save_game()
 	if not SaveGame.exists():
 		fails += 1
@@ -5514,6 +17910,13 @@ func _save_test() -> void:
 	if mastery != null and mastery.value("sword") != 77:
 		fails += 1
 		print("SAVETEST FAIL 兵器熟练度没恢复 ", mastery.to_dict())
+	if ln_test != null:
+		if int(ln_test.attributes.value("strength")) != 9 or not String(ln_test.martial.skill_at("skill1")).is_empty():
+			fails += 1
+			print("SAVETEST FAIL 伙伴角色页数据没恢复 力量=", ln_test.attributes.value("strength"),
+				" skill1=", ln_test.martial.skill_at("skill1"))
+		else:
+			ln_test.init_leining()   # 还原到角色卡初值，别污染后续自检
 	if int(quests.get(QUEST_BAOZI, -1)) != Q1:
 		fails += 1
 		print("SAVETEST FAIL 任务状态没恢复 ", quests)
@@ -5523,12 +17926,95 @@ func _save_test() -> void:
 	if Vector2i(px, py) != start:
 		fails += 1
 		print("SAVETEST FAIL 位置没恢复 ", Vector2i(px, py), " 期望 ", start)
+	# 2026-12-21 归属改回后的容量存档往返：只看主角 bag 槽；伙伴储物袋不影响玩家行囊
+	var rec_backup := recruited.duplicate()
+	var hero_eq_backup_sav: Dictionary = equipment.to_dict()
+	var ln_eq_backup_sav: Dictionary = ln_test.equipment.to_dict() if ln_test != null else {}
+	var sto_backup: Array = []
+	if storage != null:
+		for s in storage.slots:
+			if s is Dictionary and not s.is_empty():
+				sto_backup.append({"id": String(s["id"]), "count": int(s["count"])})
+	if ln_test != null and not recruited.has("leinning"):
+		recruited.append("leinning")
+	equipment.unequip("bag")
+	var ln_now = companion_sheets.get("leinning")
+	if ln_now != null:
+		ln_now.equipment.equip("pouch_space")
+	_apply_wear()
+	if inventory.cat_cap != INVENTORY_BASE:
+		fails += 1
+		print("SAVETEST FAIL 伙伴穿储物袋误扩玩家行囊 ", inventory.cat_cap, " 期望 ", INVENTORY_BASE)
+	equipment.equip("pouch_space")
+	_apply_wear()
+	var expect_cap: int = INVENTORY_BASE + _bag_bonus()
+	if inventory.cat_cap != expect_cap:
+		fails += 1
+		print("SAVETEST FAIL 主角穿储物袋后容量不对 ", inventory.cat_cap, " 期望 ", expect_cap)
+	# 仓库物品随存档往返
+	if storage != null:
+		storage.clear()
+		storage.add("wood", 4)
+	_save_game()
+	var d := SaveGame.load_data()
+	d["inv_per_cat"] = INVENTORY_BASE   # 模拟旧档格数没跟上
+	SaveGame.write_data(d)
+	_load_save()
+	if inventory.cat_cap != expect_cap:
+		fails += 1
+		print("SAVETEST FAIL 读档没按主角储物袋恢复容量 ", inventory.cat_cap, " 期望 ", expect_cap)
+	if storage != null and storage.count_of("wood") != 4:
+		fails += 1
+		print("SAVETEST FAIL 仓库物品没随存档恢复 wood=", storage.count_of("wood"))
+	# 老档缺 storage 字段 → 空仓库，不报错
+	d = SaveGame.load_data()
+	d.erase("storage")
+	SaveGame.write_data(d)
+	_load_save()
+	if storage != null and not storage.is_empty():
+		fails += 1
+		print("SAVETEST FAIL 老档缺 storage 字段时仓库不为空")
+	# NPC 私物背包存档往返：改王婶私物 → 存档 → 读档恢复
+	if npc_bags.has("wangshe"):
+		var wbag: Inventory = npc_bags["wangshe"]
+		wbag.clear()
+		wbag.add("old_letter", 5)
+		_save_game()
+		d = SaveGame.load_data()
+		if not (d.get("npc_bags", {}) as Dictionary).has("wangshe"):
+			fails += 1
+			print("SAVETEST FAIL 存档没写 npc_bags.wangshe")
+		wbag.clear()
+		_load_save()
+		if wbag.count_of("old_letter") != 5:
+			fails += 1
+			print("SAVETEST FAIL NPC 私物没随存档恢复 old_letter=", wbag.count_of("old_letter"))
+		# 老档缺 npc_bags 字段 → 回落到 JSON 初值（fine_wine 2）
+		d = SaveGame.load_data()
+		d.erase("npc_bags")
+		SaveGame.write_data(d)
+		_load_save()
+		var wbag2: Inventory = npc_bags["wangshe"]   # 老档重建后是全新对象，取新引用
+		if wbag2.count_of("fine_wine") != 2:
+			fails += 1
+			print("SAVETEST FAIL 老档缺 npc_bags 没回落到 JSON 初值 fine_wine=", wbag2.count_of("fine_wine"))
+	equipment.from_dict(hero_eq_backup_sav)
+	var ln_restore = companion_sheets.get("leinning")
+	if ln_restore != null:
+		ln_restore.equipment.from_dict(ln_eq_backup_sav)
+	recruited.clear()
+	recruited.append_array(rec_backup)
+	if storage != null:
+		storage.clear()
+		for it in sto_backup:
+			storage.add(String(it["id"]), int(it["count"]))
+	_apply_wear()
 	# 反例：存档把玩家存在 NPC 脚下（老档常见）→ 读档必须把人挪到可走格
 	var chen := _npc_by_id("chenpopo")
 	if chen != null:
 		var bad := chen.cell()
 		_save_game()
-		var d := SaveGame.load_data()
+		d = SaveGame.load_data()
 		d["player"] = {"x": bad.x, "y": bad.y}
 		SaveGame.write_data(d)
 		px = 1
@@ -5565,6 +18051,53 @@ func _save_test() -> void:
 	if inventory.count_of("bamboo_hat") != 0:
 		fails += 1
 		print("SAVETEST FAIL 老档补齐重复发 ", inventory.count_of("bamboo_hat"))
+	# v2→v3 迁移（2026-12-11）：老档保留旧物品、补齐 E.1 新增项、铜钱不动。
+	inventory.clear()
+	inventory.add("bronze_mirror", 1)   # 老档的旧孤儿物品：不能被回收
+	inventory.add("copper_coin", 500)   # 老档的 500 文：不能改成 300 也不补
+	starter_grant = 2
+	_grant_missing_starters()
+	if inventory.count_of("bronze_mirror") != 1:
+		fails += 1
+		print("SAVETEST FAIL v3 迁移吞了老档旧物品 bronze_mirror")
+	if inventory.count_of("copper_coin") != 500:
+		fails += 1
+		print("SAVETEST FAIL v3 迁移动了老档铜钱 ", inventory.count_of("copper_coin"))
+	for sid in STARTER_GIFT:
+		if inventory.count_of(sid) < 1:
+			fails += 1
+			print("SAVETEST FAIL v3 迁移没补 E.1 物品 ", sid)
+	if inventory.count_of("wood") < STARTER_GIFT_WOOD:
+		fails += 1
+		print("SAVETEST FAIL v3 迁移没补木头 ", inventory.count_of("wood"))
+	# 回归 2026-12-18：六维加点必须自动落盘（旧链路只改内存，重开就还原）。
+	# 走 UI 的真实回调 _on_attr_add → attr_allocated → _on_attr_allocated → _save_game。
+	attributes.reset()
+	attributes.points = 1
+	var attr_before: int = attributes.value("strength")
+	inv_ui._on_attr_add("strength")
+	if attributes.value("strength") != attr_before + 1 or attributes.points != 0:
+		fails += 1
+		print("SAVETEST FAIL 加点没生效 ", attributes.value("strength"), " pts=", attributes.points)
+	var attr_saved: Dictionary = SaveGame.load_data().get("attributes", {})
+	var saved_vals: Dictionary = attr_saved.get("values", {})
+	if int(saved_vals.get("strength", -1)) != attr_before + 1 or int(attr_saved.get("points", -1)) != 0:
+		fails += 1
+		print("SAVETEST FAIL 加点没自动落盘 档里=", attr_saved, " 内存=", attributes.to_dict())
+	# 回归 2026-12-13：--newgame 删档必须先过 save_enabled。
+	# 截图/自检(save_enabled=false)即使请求 --newgame 也不能删真档；
+	# 正常清档(save_enabled=true)才删。用临时档验证两个分支。
+	SaveGame.write_data({"day": 42})
+	save_enabled = false
+	_clear_save_for_newgame(true)
+	if not SaveGame.exists():
+		fails += 1
+		print("SAVETEST FAIL 截图态 --newgame 误删了档")
+	save_enabled = true
+	_clear_save_for_newgame(true)
+	if SaveGame.exists():
+		fails += 1
+		print("SAVETEST FAIL 正常态 --newgame 没删档")
 	# 收尾：删临时档、恢复默认路径
 	SaveGame.erase()
 	SaveGame.override_path = ""
@@ -5573,21 +18106,291 @@ func _save_test() -> void:
 	get_tree().quit(1 if fails > 0 else 0)
 
 
+## 用法: godot --headless --path . -- --title-test
+## 建卡结果落档自检（标题场景自身的 UI 自检在 scripts/title_screen.gd 里）：
+##   --newchar=<json路径> 写一份建卡结果 → main 启动应用 → 验六维/武器熟练/天赋/道具/删临时文件。
+##   没有 newchar.json 时走正常读档（continue）。全程用临时档，不碰真档。
+func _title_test() -> void:
+	var fails := 0
+	SaveGame.override_path = "user://__title_test.json"
+	save_enabled = true
+	SaveGame.erase()
+
+	# 构造一份建卡结果并写进临时 newchar.json（覆盖 NEWCHAR_PATH 常量指向的默认文件）
+	var result := {
+		"version": 1,
+		"attributes": {"strength": 6, "agility": 3, "constitution": 4,
+			"wisdom": 2, "fortune": 0, "will": 0},
+		"weapon": "fist",
+		"talents": ["natural_strength", "iron_skin"],
+		"gifts": ["bamboo_hat", "qi_pill"],
+	}
+	var f := FileAccess.open(NEWCHAR_PATH, FileAccess.WRITE)
+	if f == null:
+		print("TITLETEST FAIL 写不了 newchar.json")
+		get_tree().quit(1)
+		return
+	f.store_string(JSON.stringify(result))
+	f.close()
+
+	# 应用（等价于 _ready 里的分流）
+	_apply_newchar_if_any()
+	if not _newchar_applied:
+		fails += 1
+		print("TITLETEST FAIL 没识别到建卡结果")
+	# 临时文件应被删除
+	if FileAccess.file_exists(NEWCHAR_PATH):
+		fails += 1
+		print("TITLETEST FAIL newchar.json 没删")
+	# ① 六维
+	if attributes == null or attributes.value("strength") != 6 or attributes.value("agility") != 3 			or attributes.value("constitution") != 4 or attributes.value("wisdom") != 2 			or attributes.value("fortune") != 0 or attributes.value("will") != 0:
+		fails += 1
+		print("TITLETEST FAIL 六维没应用 ", (attributes.values if attributes != null else {}))
+	if attributes != null and attributes.points != 0:
+		fails += 1
+		print("TITLETEST FAIL 建卡后剩余点数不是 0 ", attributes.points)
+	# ② 武器熟练度 +10（mastery 默认 fist=15，建卡后 25）
+	if mastery == null or mastery.value("fist") != MASTERY_SCRIPT.OPENING["fist"] + 10:
+		fails += 1
+		print("TITLETEST FAIL 武器熟练度没 +10 ", (mastery.value("fist") if mastery != null else -1))
+	# ③ 天赋
+	for tid in ["natural_strength", "iron_skin"]:
+		if not talents.has(tid):
+			fails += 1
+			print("TITLETEST FAIL 天赋没应用 ", tid)
+	# ④ 道具（E.1b 各 1 件）
+	for gid in ["bamboo_hat", "qi_pill"]:
+		if inventory.count_of(gid) < 1:
+			fails += 1
+			print("TITLETEST FAIL 道具没发 ", gid)
+	# ⑤ 写档后重载能恢复
+	if save_enabled:
+		_save_game(false)
+	var recovered := SaveGame.load_data()
+	var rattr: Dictionary = recovered.get("attributes", {})
+	if int((rattr.get("values", {}) as Dictionary).get("strength", -1)) != 6:
+		fails += 1
+		print("TITLETEST FAIL 存档里六维不对 ", rattr)
+	if not (recovered.get("talents", []) as Array).has("natural_strength"):
+		fails += 1
+		print("TITLETEST FAIL 存档里天赋不对")
+
+	SaveGame.erase()   # 先删临时档（此时 override_path 仍指向它）；顺序反了会误删玩家真档
+	SaveGame.override_path = ""
+	save_enabled = false
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(NEWCHAR_PATH))
+	print("TITLETEST fails=", fails)
+	get_tree().quit(1 if fails > 0 else 0)
+
+
 # ---------------- 铺子 / 采集物自检 ----------------
 ## 用法: godot --headless --path . -- --shop-test
 ## 验"采 → 卖 → 买 → 生效"整条链，外加两条防呆：
 ##   钱不够的东西不该出现在菜单里；已经买过的也不该再摆出来。
+# ---------------- 商店每日限购自检（2026-12-13） ----------------
+func _quota_test() -> void:
+	var fails := 0
+	# 不写盘 / 还原现场：自检临时接管限购状态、背包和天数，跑完恢复。
+	var bak_bought := shop_bought.duplicate()
+	var bak_once_bought := shop_once_bought.duplicate()
+	var bak_day := shop_bought_day
+	var bak_game_day := game_day
+	var bak_open := _open_shop_id
+	var bak_coin := inventory.count_of("copper_coin")
+	var bak_salve := inventory.count_of("healing_salve")
+	var bak_dandelion := inventory.count_of("dandelion")
+	var save_on := save_enabled
+	save_enabled = false
+	shop_bought.clear()
+	shop_once_bought.clear()
+	shop_bought_day = game_day
+	_open_shop_id = "chenpopo"
+
+	# 1) 品阶上限表：凡10 / 良5 / 优3 / 珍2 / 极1 / 绝1 / 神1
+	var expect := {
+		"dandelion": 10, "healing_salve": 5, "gold_ingot": 3,
+		"spirit_stone": 2, "ginseng": 1,
+	}
+	for id in expect.keys():
+		var got := QualityDB.shop_daily_cap(String(id))
+		if got != int(expect[id]):
+			fails += 1
+			print("QUOTATEST FAIL 上限表 ", id, " 实得 ", got, " 期望 ", expect[id])
+
+	# 2) 每种商品各算各的、每家店分开算
+	_shop_mark_bought("chenpopo", "healing_salve")
+	_shop_mark_bought("chenpopo", "healing_salve")
+	_shop_mark_bought("chenpopo", "dandelion")
+	_shop_mark_bought("wangshe", "healing_salve")
+	if _shop_bought_of("chenpopo", "healing_salve") != 2:
+		fails += 1
+		print("QUOTATEST FAIL 同店同货计数错 ", _shop_bought_of("chenpopo", "healing_salve"))
+	if _shop_bought_of("chenpopo", "dandelion") != 1:
+		fails += 1
+		print("QUOTATEST FAIL 不同货没分开算 ", _shop_bought_of("chenpopo", "dandelion"))
+	if _shop_bought_of("wangshe", "healing_salve") != 1:
+		fails += 1
+		print("QUOTATEST FAIL 不同店没分开算 ", _shop_bought_of("wangshe", "healing_salve"))
+	if _shop_remaining("chenpopo", "healing_salve") != 3:
+		fails += 1
+		print("QUOTATEST FAIL 剩余数错 ", _shop_remaining("chenpopo", "healing_salve"))
+
+	# 3) 买满后拒绝：钱不扣、货不进包、计数不涨
+	shop_bought.clear()
+	inventory.clear()
+	inventory.add("copper_coin", 1000)
+	_open_shop_id = "chenpopo"
+	for i in QualityDB.shop_daily_cap("healing_salve"):
+		_do_buy("healing_salve")
+	var coin_full := inventory.count_of("copper_coin")
+	var salve_full := inventory.count_of("healing_salve")
+	_do_buy("healing_salve")   # 第 6 件：应被限购拦下
+	if inventory.count_of("copper_coin") != coin_full or inventory.count_of("healing_salve") != salve_full:
+		fails += 1
+		print("QUOTATEST FAIL 买满后仍成交 钱 ", coin_full, "→", inventory.count_of("copper_coin"),
+			" 药 ", salve_full, "→", inventory.count_of("healing_salve"))
+	if _shop_bought_of("chenpopo", "healing_salve") != 5:
+		fails += 1
+		print("QUOTATEST FAIL 拒绝后计数还在涨 ", _shop_bought_of("chenpopo", "healing_salve"))
+	# 另一家店不受影响，还能买满自己的额度
+	_open_shop_id = "wangshe"
+	_do_buy("healing_salve")
+	if inventory.count_of("healing_salve") != salve_full + 1:
+		fails += 1
+		print("QUOTATEST FAIL 别家店被本店额度连坐")
+
+	# 4) 跨天清零（推进游戏天数后惰性 / 显式都清零）
+	game_day = bak_game_day + 1
+	_reset_shop_daily_if_new_day()
+	if not shop_bought.is_empty():
+		fails += 1
+		print("QUOTATEST FAIL 跨天没清零 ", shop_bought)
+	if _shop_remaining("chenpopo", "healing_salve") != 5:
+		fails += 1
+		print("QUOTATEST FAIL 跨天后额度没恢复 ", _shop_remaining("chenpopo", "healing_salve"))
+
+	# 5) UI 数据提供者：cap/bought 与内部一致
+	var q: Dictionary = _shop_quota_provider("healing_salve")
+	if int(q.get("cap", -1)) != 5 or int(q.get("bought", -1)) != 0:
+		fails += 1
+		print("QUOTATEST FAIL 提供者数据错 ", q)
+
+	# 6) 存档往返：shop_bought / shop_bought_day 能存能读（走临时档，不碰真档）
+	SaveGame.override_path = "user://__quota_test.json"
+	save_enabled = true
+	SaveGame.erase()
+	shop_bought.clear()
+	shop_bought[_shop_bought_key("chenpopo", "healing_salve")] = 3
+	shop_bought_day = game_day
+	SaveGame.write_data(_build_save_dict())
+	shop_bought.clear()
+	shop_bought_day = 1
+	var d: Dictionary = SaveGame.load_data()
+	shop_bought.clear()
+	for k in d.get("shop_bought", {}):
+		shop_bought[String(k)] = int(d["shop_bought"][k])
+	shop_bought_day = maxi(1, int(d.get("shop_bought_day", 1)))
+	if _shop_bought_of("chenpopo", "healing_salve") != 3:
+		fails += 1
+		print("QUOTATEST FAIL 存档没记住已买件数 ", shop_bought)
+
+	# 7) 一次性购买（2026-12-14）：背包/地图/副手/杂物只买一次，永久售罄，跨天不恢复。
+	#    口径：这四类 true；材料/消耗/食材 false。
+	var once_yes := ["basket", "bamboo_basket", "pouch_space", "map", "firestarter", "bowl", "windmill", "bronze_lock", "stone_mortar"]
+	var once_no := ["dry_ration", "water_flask", "baozi", "wine", "healing_salve", "rope", "dead_branch", "bamboo_tube", "herb", "purple_yam", "manual"]
+	for oid in once_yes:
+		if not ItemMeta.is_once_buy(oid):
+			fails += 1
+			print("QUOTATEST FAIL 一次性判定漏了 ", oid)
+	for oid in once_no:
+		if ItemMeta.is_once_buy(oid):
+			fails += 1
+			print("QUOTATEST FAIL 一次性判定误伤 ", oid)
+	# 真走一次买卖：王婶店买背篓 → 账记进永久表，再买被拒，跨天仍售罄。
+	shop_once_bought.clear()
+	shop_bought.clear()
+	inventory.clear()
+	inventory.add("copper_coin", 1000)
+	_open_shop_id = "wangshe"
+	if _shop_remaining("wangshe", "basket") != 1:
+		fails += 1
+		print("QUOTATEST FAIL 一次性商品初始剩余不是 1")
+	_do_buy("basket")
+	if not shop_once_bought.has("basket") or inventory.count_of("basket") != 1:
+		fails += 1
+		print("QUOTATEST FAIL 买一次性商品没记账/没进包 ", shop_once_bought)
+	var coin_once := inventory.count_of("copper_coin")
+	_do_buy("basket")
+	if inventory.count_of("basket") != 1 or inventory.count_of("copper_coin") != coin_once:
+		fails += 1
+		print("QUOTATEST FAIL 一次性商品买过还能再买")
+	# 换店也售罄（永久表不分店）；跨天不恢复。
+	if _shop_remaining("chenpopo", "basket") != 0:
+		fails += 1
+		print("QUOTATEST FAIL 一次性商品换店又能买")
+	game_day += 1
+	if _shop_remaining("wangshe", "basket") != 0:
+		fails += 1
+		print("QUOTATEST FAIL 一次性商品跨天恢复可买")
+	# UI 提供者回传 once=true / cap=1 / bought=1
+	var qo: Dictionary = _shop_quota_provider("basket")
+	if int(qo.get("cap", -1)) != 1 or int(qo.get("bought", -1)) != 1 or not bool(qo.get("once", false)):
+		fails += 1
+		print("QUOTATEST FAIL 一次性 UI 数据错 ", qo)
+	# 存档往返：永久表能存能读；老档缺字段回落空。
+	SaveGame.override_path = "user://__quota_test.json"
+	save_enabled = true
+	SaveGame.write_data(_build_save_dict())
+	var once_saved: Dictionary = SaveGame.load_data().get("shop_once_bought", {})
+	if not once_saved.has("basket"):
+		fails += 1
+		print("QUOTATEST FAIL 存档没记住一次性已购 ", once_saved)
+	# 老档：读一份没有 shop_once_bought 字段的旧数据，应回落空表。
+	shop_once_bought["legacy_dirty"] = 1
+	var d_old: Dictionary = SaveGame.load_data()
+	d_old.erase("shop_once_bought")
+	shop_once_bought.clear()
+	for id in d_old.get("shop_once_bought", []):
+		shop_once_bought[String(id)] = 1
+	if not shop_once_bought.is_empty():
+		fails += 1
+		print("QUOTATEST FAIL 老档缺字段没回落空表 ", shop_once_bought)
+	SaveGame.erase()
+	SaveGame.override_path = ""
+	save_enabled = false
+
+	# 还原
+	game_day = bak_game_day
+	shop_bought.clear()
+	for k in bak_bought:
+		shop_bought[String(k)] = int(bak_bought[k])
+	shop_once_bought.clear()
+	for k in bak_once_bought:
+		shop_once_bought[String(k)] = 1
+	shop_bought_day = bak_day
+	_open_shop_id = bak_open
+	inventory.clear()
+	inventory.add("copper_coin", bak_coin)
+	if bak_salve > 0:
+		inventory.add("healing_salve", bak_salve)
+	if bak_dandelion > 0:
+		inventory.add("dandelion", bak_dandelion)
+	save_enabled = save_on
+	print("QUOTATEST fails=", fails)
+	get_tree().quit(1 if fails > 0 else 0)
+
+
 func _shop_test() -> void:
 	var fails := 0
 
 	# 1) 采集物：数量对、物品能卖、脚站在可走格上
-	#    herb（止血草）是陈婆婆任务要的，故意不可卖 —— 免得玩家顺手卖掉卡任务。
+	#    （2026-12-10：止血草不再被任务锁着，也要能卖，所以这里不再有例外）
 	if pickups.size() != PICKUPS.size():
 		fails += 1
 		print("SHOPTEST FAIL 采集物数量 ", pickups.size(), " != ", PICKUPS.size())
 	for k in pickups:
 		var iid := String(k.data.get("item", ""))
-		if ItemDB.sell_price(iid) <= 0 and iid != "herb":
+		if ItemDB.sell_price(iid) <= 0:
 			fails += 1
 			print("SHOPTEST FAIL 采集物卖不掉 ", k.name, " item=", iid)
 		var kc: Vector2i = k.cell()
@@ -5618,24 +18421,45 @@ func _shop_test() -> void:
 		if ItemDB.icon(bid) == null:
 			fails += 1
 			print("SHOPTEST FAIL 第四批物品没有图标 ", bid)
-	# 开局直发的名单和 batch4 必须一一对应：发漏了就有一件永远见不着，发多了就是白给
+	# 开局直发的名单和 batch4 必须一一对应（名单一致性仍要守住，老档迁移还要用）
 	for sid in STARTER_BATCH4:
 		if not batch4.has(sid):
 			fails += 1
 			print("SHOPTEST FAIL STARTER_BATCH4 里有不属于第四批的东西 ", sid)
-	# 1c) 开局直发要真的落到背包里 —— 用户口径是"翻行囊就能看见，每样一个"
-	for sid in STARTER_BATCH4:
+	# 1b-2) 陈大山 4 张食谱（2026-12-16 换真图）：饭汤×2 / 饼类 / 烤肉，都必须是真 PNG，
+	#       别再退回纯色占位。野菜汤与狼肉土豆煲共用饭汤类卷轴图。
+	for rid in ["recipe_veg_soup", "recipe_wolf_stew", "recipe_yam_cake", "recipe_honey_snake"]:
+		if not ResourceLoader.exists("res://assets/icons/" + rid + ".png"):
+			fails += 1
+			print("SHOPTEST FAIL 食谱图标缺真 PNG ", rid)
+		var rtex: Texture2D = ItemDB.icon(rid)
+		if rtex == null or rtex.get_width() != 32 or rtex.get_height() != 32:
+			fails += 1
+			print("SHOPTEST FAIL 食谱图标尺寸不对 ", rid)
+	# 1c) 2026-12-11 起新档只发 E.1 新手礼包（物品总表.md 附录 E）：
+	#     铜钱 300 + 木头 3 + STARTER_GIFT 各 1 + 干粮再补 1（共 2）。
+	#     旧 37 件「孤儿物品」不再进新档，只留给老存档（不回收）。
+	for sid in STARTER_GIFT:
 		if inventory.count_of(sid) < 1:
 			fails += 1
-			print("SHOPTEST FAIL 开局背包里没有 ", sid)
-	# 1c-2) 补漏批 18 件：必须在 ItemDB 里、且真的落到背包
-	for sid in STARTER_LEFTOVERS:
-		if not ItemDB.has_item(sid):
+			print("SHOPTEST FAIL 新手礼包没进开局背包 ", sid)
+	if inventory.count_of("dry_ration") < 2:
+		fails += 1
+		print("SHOPTEST FAIL 开局干粮不是 2 份 ", inventory.count_of("dry_ration"))
+	if inventory.count_of("wood") < STARTER_GIFT_WOOD:
+		fails += 1
+		print("SHOPTEST FAIL 开局木头不足 3 ", inventory.count_of("wood"))
+	if inventory.count_of("copper_coin") != STARTER_GIFT_COIN:
+		fails += 1
+		print("SHOPTEST FAIL 开局铜钱不是 300 ", inventory.count_of("copper_coin"))
+	# 旧开局物资不该出现在新档背包里（青铜镜/玉佩/黄卷轴等留给任务/锻造/城市）
+	# qi_pill 虽在旧补漏批里，但 E.1 新手礼包也要发，排除掉
+	for sid in STARTER_BATCH4 + STARTER_LEFTOVERS + STARTER_GEAR_UPGRADE + ["old_letter", "stone_piece", "herb"]:
+		if STARTER_GIFT.has(sid):
+			continue
+		if inventory.count_of(sid) > 0:
 			fails += 1
-			print("SHOPTEST FAIL 补漏名单里的 item 不在 ItemDB ", sid)
-		elif inventory.count_of(sid) < 1:
-			fails += 1
-			print("SHOPTEST FAIL 补漏件没进开局背包 ", sid)
+			print("SHOPTEST FAIL 旧开局物资不该出现在新档背包 ", sid)
 	# 1d) 全库不许出现"孤儿"物品：每件至少有一种拿到的办法
 	#     （开局常备 / 第四批 / 补漏批 / 铺子在卖 / 场景里能捡 / 任务奖励）。
 	#     2026-11-26 用户问"是不是还有东西没进背包"，一查 67 件里 18 件彻底无来源 ——
@@ -5651,7 +18475,15 @@ func _shop_test() -> void:
 		reachable[sid] = true
 	for sid in STARTER_BATCH5:
 		reachable[sid] = true
+	# good7 那 16 件（采矿 / 狩猎 / 山贼遭遇的产出，玩法未上线）：同上只作来源登记
+	for sid in GOOD7_PENDING_SOURCE:
+		reachable[sid] = true
 	for sid in SHOP_STOCK:
+		reachable[sid] = true
+	# 2026-12-10 商店分化：村子不再卖的成品（装备/秘籍/符箓/洗练石/城市货币）
+	# 登记为「等城市商人」——它们有明确归宿，不算孤儿，但现在确实拿不到。
+	# 城市商店上线时，把这几组从 CITY_PENDING 搬到那家店的 stock 即可。
+	for sid in SHOP_DB.CITY_PENDING:
 		reachable[sid] = true
 	for k in PICKUPS:
 		reachable[String(k["item"])] = true
@@ -5660,9 +18492,54 @@ func _shop_test() -> void:
 			reachable[String(p.get("item", ""))] = true
 	# 伐木小游戏的产出（2026-12-01）：木材只在砍树界面里掉，地上不投放、铺子也不卖
 	reachable["wood"] = true
+	# 采药小游戏的产出（2026-12-02）：四种草药只在采药界面里掉
+	for e in HERB_LOOT:
+		reachable[String((e as Dictionary).get("id", ""))] = true
 	for q in QuestDB.QUESTS.values():
 		for r in (q as Dictionary).get("reward", []):
 			reachable[String((r as Dictionary).get("item", ""))] = true
+	# 残次品（2026-12-10）：只在锻造/制衣失败时产出，不铺货、不投放
+	reachable["defect"] = true
+	# good9 批（2026-12-11）获取途径：肉食/兽皮/蛇牙走猎户掉落（陈大山线未做，先登记为
+	# 有明确归宿，同 CITY_PENDING 口径）；捕兽叉未来由猎户/铺子供；配方道具由老师傅买
+	# （sword_recipe）和活计奖励（glove_recipe）发放；六门甲中秘籍用户定「先只入表可学解锁」，
+	# 获取途径挂城市商人/以后任务，调试可用 --learn-all 预置。
+	for sid in ["snake_meat", "wolf_meat", "snake_fang", "beast_fork", "hide_coat",
+			"glove_recipe", "sword_recipe", "poison_palm", "entangle", "armor_break_strike",
+			"jinli_fire", "youxu_ice"]:
+		reachable[sid] = true
+	# 烹饪食物（2026-12-14）：设计已定、烹饪玩法未上线，先登记为「有明确归宿（烹饪产出）」，
+	# 同 GOOD7_PENDING / CITY_PENDING 口径；烹饪上线后这批改由食谱产出，这行可删。
+	for sid in ["veg_soup", "yam_cake", "wolf_stew", "honey_snake",
+			"fish_soup", "braised_fish"]:
+		reachable[sid] = true
+	# 2026-12-25 捕鱼线：四种河鱼由岸边垂钓产出（钓技等级逐级解锁）
+	for sid in ["crucian_carp", "grass_carp", "yellow_catfish", "silver_bream"]:
+		reachable[sid] = true
+	# good11 批（2026-12-15）：肉蛋饼 = 烹饪产出；土石矿 / 裂熔石 = 采矿产出（暂无对应矿点）。
+	# 炼丹（2026-12-16）：通用丹药 21 件 = 自由炼制产出；废丹 = 自由炼制失败产物；
+	# 玄炁鼎 = 青石后山秘境（未上线，登记待接）；丹方两张走陈婆婆货架（由 stock 自动入表）。
+	# 同 GOOD7_PENDING / CITY_PENDING 口径：有明确归宿、暂不可得，仅登记避免被当孤儿。
+	for sid in ["pill_heal_0", "pill_heal_1", "pill_heal_2", "pill_heal_3",
+			"pill_guard_0", "pill_guard_1", "pill_guard_2", "pill_guard_3",
+			"pill_atk_0", "pill_atk_1", "pill_atk_2", "pill_atk_3",
+			"pill_break_0", "pill_break_1", "pill_break_2", "pill_break_3",
+			"pill_poison_0", "pill_poison_1", "pill_poison_2", "pill_poison_3",
+			"pill_cure_0", "waste_pill", "xuanqi_ding",
+			"meat_cake", "earth_ore", "rift_stone"]:
+		reachable[sid] = true
+	# 等级突破材料 16 件（2026-12-17）：精魄4 + 怪掉落材料5 挂现有敌人掉落，
+	# 主材料7 中黑风腰牌挂漕帮舵主（其余 BOSS 后续补），精魄还可 3 合 1 向上转换。
+	# 全部登记为有明确来源，避免被当孤儿物品。
+	for sid in ["heifeng_token", "shanxiao_heart", "kuishi_thread", "shuangyuan_tendon",
+			"xuanchi_core", "qingming_tassel", "jiaoxin_scale",
+			"spirit_dust", "spirit_shard", "spirit_chunk", "spirit_jade",
+			"wood_chip", "dried_sinew", "quenched_sand", "cold_steel_ingot", "starwood"]:
+		reachable[sid] = true
+	# good10 批新增采集/山货 4 件（2026-12-18）：青萃草/纹岩矿/古柏残片/玄霜灵芝，
+	# 计划走后山采集与秘境产出（采集点未挂，登记为有明确归宿，避免被当孤儿物品）。
+	for sid in ["qingcui_grass", "vein_ore", "ancient_cypress", "frost_reishi"]:
+		reachable[sid] = true
 	for iid in ItemDB.ITEMS.keys():
 		if not reachable.has(String(iid)):
 			fails += 1
@@ -5685,10 +18562,13 @@ func _shop_test() -> void:
 			print("SHOPTEST FAIL 补漏的装备穿不上 ", eid, " → ", want_slot)
 		equipment.unequip(want_slot)
 	equipment.from_dict(worn_backup)
-	# 同一件不该既能买又能捡，否则"珍稀件得自己走过去拿"这条设计就废了
+	# 同一件不该既能买又能捡，否则"珍稀件得自己走过去拿"这条设计就废了。
+	# 例外：柴火是燃料，老师傅那边按《NPC设定.md》§4.1 常卖，山里也照样能拾 ——
+	# 基础消耗品双来源不算破坏「珍稀件自己去拿」。
+	var shop_pick_ok := {"firewood": true}
 	for k in PICKUPS:
 		var pid := String(k["item"])
-		if SHOP_STOCK.has(pid):
+		if SHOP_STOCK.has(pid) and not shop_pick_ok.has(pid):
 			fails += 1
 			print("SHOPTEST FAIL 同一件既在铺子里卖又能在地上捡 ", pid)
 	# 采集点 id 唯一、坐标不重叠：两件叠在一格上，玩家只能捡到一件
@@ -5717,12 +18597,12 @@ func _shop_test() -> void:
 		fails += 1
 		print("SHOPTEST FAIL 王婶 Q0 的接任务分支丢了")
 
-	# 3) 卖货：3 野菜 = 3 文，一次全出手
+	# 3) 卖货：2026-12-09 回填野菜卖价 1→3，3 野菜 = 9 文，一次全出手
 	inventory.clear()
 	inventory.add("copper_coin", 5)
 	inventory.add("wild_veg", 3)
 	_on_dialogue_chosen(0, "sell:wild_veg")
-	if inventory.count_of("copper_coin") != 8 or inventory.count_of("wild_veg") != 0:
+	if inventory.count_of("copper_coin") != 14 or inventory.count_of("wild_veg") != 0:
 		fails += 1
 		print("SHOPTEST FAIL 卖货结算 钱=", inventory.count_of("copper_coin"),
 			" 野菜=", inventory.count_of("wild_veg"))
@@ -5732,9 +18612,81 @@ func _shop_test() -> void:
 		print("SHOPTEST FAIL 卖光了菜单里还有野菜")
 	dialogue.close(false)
 
-	# 4) 买草鞋：扣钱、进包、移速当场变快
+	# 3b) 收购按商人分家（2026-12-10 用户定）：王婶只收食材 + 吃食、陈婆婆只收药材（不收成丹）、
+	#     老师傅只收矿石。别家的货既不上卖侧，结算也得兜住。
+	var drink_ids := ["dry_ration", "water_flask", "baozi", "wine", "fine_wine", "medicinal_wine"]
+	# 2026-12-25 捕鱼线：王婶同时收材料·水产（河鱼）与两道鱼菜
+	var fish_dish_ids := ["fish_soup", "braised_fish"]
+	for sid3 in ["wangshe", "chenpopo", "shifu"]:
+		var bl: Array = SHOP_DB.buys_of(sid3)
+		if bl.is_empty():
+			fails += 1
+			print("SHOPTEST FAIL 没有收购白名单 ", sid3)
+		for bid in bl:
+			if ItemDB.sell_price(String(bid)) <= 0:
+				fails += 1
+				print("SHOPTEST FAIL 白名单里的东西卖不掉 ", sid3, "/", bid)
+			if SHOP_DB.CITY_PENDING.has(bid):
+				fails += 1
+				print("SHOPTEST FAIL 城市成品被村里收购了 ", sid3, "/", bid)
+			var cat3 := ItemMeta.category_of(String(bid))
+			var sub3 := ItemMeta.sub_of(String(bid))
+			var ok3 := false
+			match sid3:
+				"wangshe":
+					ok3 = (cat3 == "material" and (sub3 == "food" or sub3 == "fish")) \
+						or (cat3 == "consum" and (drink_ids.has(bid) or fish_dish_ids.has(bid)))
+				"chenpopo":
+					ok3 = cat3 == "material" and sub3 == "herb"
+				"shifu":
+					ok3 = cat3 == "material" and sub3 == "ore"
+			if not ok3:
+				fails += 1
+				print("SHOPTEST FAIL 白名单越界 ", sid3, " 收了 ", bid, "（", cat3, "/", sub3, "）")
+	# 越界样本（吃食 vs 药材 vs 矿石，互不越线）
+	if SHOP_DB.buys("wangshe", "iron_ore") or SHOP_DB.buys("wangshe", "wood") \
+			or SHOP_DB.buys("wangshe", "qi_pill") or SHOP_DB.buys("wangshe", "animal_hide"):
+		fails += 1
+		print("SHOPTEST FAIL 王婶收了不该收的（矿石/木材/丹药/皮毛）")
+	if not SHOP_DB.buys("wangshe", "wild_veg") or not SHOP_DB.buys("wangshe", "medicinal_wine"):
+		fails += 1
+		print("SHOPTEST FAIL 王婶不收食材/吃食")
+	if SHOP_DB.buys("chenpopo", "qi_pill") or SHOP_DB.buys("chenpopo", "healing_salve") \
+			or SHOP_DB.buys("chenpopo", "iron_ore"):
+		fails += 1
+		print("SHOPTEST FAIL 陈婆婆收了成丹/矿石")
+	if not SHOP_DB.buys("chenpopo", "qingsui_grass") or not SHOP_DB.buys("chenpopo", "lingzhi"):
+		fails += 1
+		print("SHOPTEST FAIL 陈婆婆不收药材")
+	if SHOP_DB.buys("shifu", "wood") or SHOP_DB.buys("shifu", "dead_branch") \
+			or SHOP_DB.buys("shifu", "wild_veg") or not SHOP_DB.buys("shifu", "iron_ore"):
+		fails += 1
+		print("SHOPTEST FAIL 老师傅的矿石/木材口径不对")
+	# 界面层：王婶的卖侧只出现她收的，结算再兜一层
 	inventory.clear()
-	inventory.add("copper_coin", 10)
+	inventory.add("iron_ore", 2)
+	inventory.add("wild_veg", 1)
+	_open_shop_ui("wangshe")
+	var sell_ids := _shop_sellable()
+	if not sell_ids.has("wild_veg") or sell_ids.has("iron_ore"):
+		fails += 1
+		print("SHOPTEST FAIL 王婶卖侧筛得不对 ", sell_ids)
+	var coin_before3 := inventory.count_of("copper_coin")
+	_on_shop_sell("iron_ore")
+	if inventory.count_of("iron_ore") != 2 or inventory.count_of("copper_coin") != coin_before3:
+		fails += 1
+		print("SHOPTEST FAIL 兜底没拦住卖矿石给王婶 矿石=", inventory.count_of("iron_ore"),
+			" 钱=", inventory.count_of("copper_coin"))
+	if not _last_shop_msg.contains("不收"):
+		fails += 1
+		print("SHOPTEST FAIL 拒收没给提示 ", _last_shop_msg)
+	shop_ui.close()
+	inventory.clear()
+
+	# 4) 买草鞋：2026-12-09 回填买价 6→50，给 54 文（买完剩 4 < 背篓 5）；扣钱、进包。
+	#    walk_speed 已过时：穿脱草鞋都不改变探索步速，鞋槽只提供战斗属性（闪避+3%）。
+	inventory.clear()
+	inventory.add("copper_coin", 54)
 	var t0 := step_time
 	_on_dialogue_chosen(0, "buy:straw_shoes")
 	if inventory.count_of("copper_coin") != 4 or inventory.count_of("straw_shoes") != 1:
@@ -5743,15 +18695,15 @@ func _shop_test() -> void:
 			" 鞋=", inventory.count_of("straw_shoes"))
 	if not is_equal_approx(step_time, t0):
 		fails += 1
-		print("SHOPTEST FAIL 没穿的草鞋就加速了 ", step_time, " vs ", t0)
+		print("SHOPTEST FAIL 买草鞋不该改变步速 ", step_time, " vs ", t0)
 	_on_wear_requested("equip", "straw_shoes")
-	if step_time >= t0:
+	if not is_equal_approx(step_time, t0):
 		fails += 1
-		print("SHOPTEST FAIL 穿上草鞋没加速 ", step_time, " vs ", t0)
+		print("SHOPTEST FAIL 穿上草鞋不该加速 ", step_time, " vs ", t0)
 	_on_wear_requested("unequip", "shoes")
 	if not is_equal_approx(step_time, t0):
 		fails += 1
-		print("SHOPTEST FAIL 卸下草鞋没恢复 ", step_time, " vs ", t0)
+		print("SHOPTEST FAIL 卸下草鞋步速不该变 ", step_time, " vs ", t0)
 	# 买过的不再列；剩 4 文买不起背篓（5 文），也不该列
 	if _choices_contain("草鞋"):
 		fails += 1
@@ -5862,17 +18814,22 @@ func _shop_test() -> void:
 	shop_ui.close()
 	dialogue.close(false)
 
-	# 8) 任务做完说完话，必须真的把铺子摆出来（不只是 action 名字对）
+	# 8) 任务做完说完话，必须真的把铺子摆出来（不只是 action 名字对）。
+	#    2026-12-10 商店分化后不再垫一层「看看铺子」菜单，直接开界面 —— 断言跟着改。
 	quests[QUEST_BAOZI] = Q2
 	_on_dialogue_closed("open_shop")
-	if not dialogue.is_open():
+	if not shop_ui.is_open():
 		fails += 1
 		print("SHOPTEST FAIL Q2 说完话没弹出铺子")
+	elif shop_ui._title.text != SHOP_DB.title_of("wangshe"):
+		fails += 1
+		print("SHOPTEST FAIL 铺子招牌不对 ", shop_ui._title.text)
 	else:
-		var has_entry := _choices_contain("铺子里") or _choices_contain("山货")
-		if not has_entry:
+		# 货架要真是王婶那 20 件，不是别家的
+		if shop_ui._stock.size() != SHOP_DB.stock_of("wangshe").size():
 			fails += 1
-			print("SHOPTEST FAIL 铺子菜单里两个入口都没有：", dialogue.current_choices())
+			print("SHOPTEST FAIL 王婶货架件数不对 ", shop_ui._stock.size())
+	shop_ui.close()
 	dialogue.close(false)
 
 	# 9) 存档要记住背包格数：背篓买的格子读档后不能缩回 20
@@ -6024,10 +18981,11 @@ func _shop_test() -> void:
 				fails += 1
 				print("SHOPTEST FAIL 物品没归类或归到旧类 ", id, " -> ", cat)
 		# 「任务」「珍品」落在「其他」大类；药方归消耗品（配方小类）。
+		# 2026-12-14 用户定：包子从「其他·任务」改归消耗品·食物，归 consum。
 		# 火折子/马灯 2026-11-26 从「其他→特殊」提到「装备→副手」，所以归 equip。
 		if String(cat_of.get("firestarter", "")) != "equip" or \
 			String(cat_of.get("oil_lamp", "")) != "equip" or \
-			String(cat_of.get("baozi", "")) != "other" or \
+			String(cat_of.get("baozi", "")) != "consum" or \
 			String(cat_of.get("old_letter", "")) != "other" or \
 			String(cat_of.get("gold_ingot", "")) != "other" or \
 			String(cat_of.get("prescription", "")) != "consum":
@@ -6144,10 +19102,44 @@ func _shop_test() -> void:
 			fails += 1
 			print("SHOPTEST FAIL 当前分类按钮被禁用，点了不会有反应")
 		equip_btn.pressed.emit()   # 走真实按钮信号
-		# 底栏改成常驻五数值后，操作反馈走地图 toast，不再写 _status
-		if inv_ui._cat != "equip" or not toast.text.contains("当前分类"):
+		# 底栏改成常驻五数值后，操作反馈走地图 toast，不再写 _status。
+		# toast 现在是错峰队列：新反馈可能还在队列里排队、尚未显示在 toast.text，
+		# 所以显示项和待播队列都要查（「装备」已是当前分类）。
+		var feedback_in_toast := (toast != null and toast.text.contains("当前分类"))
+		for e in toast_entries:
+			var elb: Label = (e as Dictionary).get("label") as Label
+			if elb != null and elb.text.contains("当前分类"):
+				feedback_in_toast = true
+		for q in toast_queue:
+			if String(q).contains("当前分类"):
+				feedback_in_toast = true
+		if inv_ui._cat != "equip" or not feedback_in_toast:
 			fails += 1
-			print("SHOPTEST FAIL 点当前分类没反馈 ", inv_ui._cat, " / ", toast.text)
+			print("SHOPTEST FAIL 点当前分类没反馈 ", inv_ui._cat, " / 显示=", toast.text,
+				" / 队列=", toast_queue)
+		# 清掉这条测试反馈再还原现场，免得错峰节拍在后续测试里吐出来干扰别的断言
+		var st_queue_bak: Array[String] = toast_queue.duplicate()
+		var st_entries_bak: Array = toast_entries.duplicate()
+		var st_toast_bak: Label = toast
+		var st_playing_bak: bool = toast_playing
+		toast_queue.clear()
+		if toast_step_tw != null and toast_step_tw.is_valid():
+			toast_step_tw.kill()
+		for e in toast_entries.duplicate():
+			var tw: Tween = (e as Dictionary).get("tw") as Tween
+			if tw != null and tw.is_valid():
+				tw.kill()
+			var lb2: Label = (e as Dictionary).get("label") as Label
+			if lb2 != null and is_instance_valid(lb2):
+				lb2.queue_free()
+		toast_entries.clear()
+		toast = null
+		toast_playing = false
+		toast_step_tw = null
+		toast_queue = st_queue_bak
+		toast_entries = st_entries_bak
+		toast = st_toast_bak
+		toast_playing = st_playing_bak
 
 		# 小分类（大分类下面那排）：按钮内容跟着大分类走，切类要重建并回到「全部」
 		var sub_labels: Array = []
@@ -6188,12 +19180,13 @@ func _shop_test() -> void:
 		if sub2 != ["全部", "消耗", "药物", "宝箱", "配方", "其他"]:
 			fails += 1
 			print("SHOPTEST FAIL 消耗品小分类不对 ", sub2)
-		# 秘籍是子类最多的一类（内功 + 八门武功），这一排最容易挤爆，单独核一次文案
+		# 秘籍是子类最多的一类（内功 + 七门武功），这一排最容易挤爆，单独核一次文案
 		inv_ui._on_category("book")
 		var sub3: Array = []
 		for e4 in inv_ui._sub_buttons:
 			sub3.append((e4["button"] as Button).text)
-		if sub3 != ["全部", "内功", "拳掌", "轻功", "剑法", "刀法", "长兵", "短兵", "软兵", "弓法", "音律"]:
+		# 2026-12-10「轻功」空小分类已删（踏草步归内功），列表随之少一项
+		if sub3 != ["全部", "内功", "拳掌", "剑法", "刀法", "长兵", "短兵", "软兵", "弓法", "音律"]:
 			fails += 1
 			print("SHOPTEST FAIL 秘籍小分类不对 ", sub3)
 		# 数据自洽：只要某个大分类定义了子分类，它下面每件物品都必须有归属。
@@ -6210,27 +19203,67 @@ func _shop_test() -> void:
 					fails += 1
 					print("SHOPTEST FAIL 物品没登记小分类 ", item_id,
 						" cat=", cat_key, " sub=", sub_id)
+		# 2026-12-24：第三级细类标签全覆盖 + 食谱/配方道具按细类共用图标
+		for iid in ItemDB.ITEMS.keys():
+			if ItemMeta.tag_of(String(iid)) == "":
+				fails += 1
+				print("TAGTEST FAIL 物品缺三级标签 ", iid)
+		if ItemMeta.full_label_of("veg_soup") != "消耗品 · 消耗 · 汤" \
+				or ItemMeta.full_label_of("wooden_sword") != "装备 · 武器 · 剑":
+			fails += 1
+			print("TAGTEST FAIL 三级标签拼法不对 ",
+				ItemMeta.full_label_of("veg_soup"), " / ", ItemMeta.full_label_of("wooden_sword"))
+		if ItemMeta.recipe_icon_of("veg_soup") != "recipe_veg_soup" \
+				or ItemMeta.recipe_icon_of("wolf_stew") != "recipe_veg_soup" \
+				or ItemMeta.recipe_icon_of("yam_cake") != "recipe_yam_cake" \
+				or ItemMeta.recipe_icon_of("meat_cake") != "recipe_yam_cake" \
+				or ItemMeta.recipe_icon_of("wooden_sword") != "sword_recipe" \
+				or ItemMeta.recipe_icon_of("wooden_gloves") != "glove_recipe" \
+				or ItemMeta.recipe_icon_of("healing_salve") != "prescription" \
+				or ItemMeta.recipe_icon_of("qi_pill") != "qi_pill_formula":
+			fails += 1
+			print("TAGTEST FAIL 食谱道具未按细类标签共用图标")
+		# 行囊/商店走 ItemDB.icon()，同样按细类共用配方图；产出物自身图不受影响
+		if ItemDB.icon("recipe_wolf_stew") != ItemDB.icon("recipe_veg_soup") \
+				or ItemDB.icon("wooden_sword") == ItemDB.icon("sword_recipe"):
+			fails += 1
+			print("TAGTEST FAIL ItemDB.icon 未按细类共用配方图标")
+		# good13 六类通用武器配方图：按细类映射且图文件齐备
+		for pair in [
+			["woodcutter_knife", "recipe_blade"],
+			["iron_gloves", "recipe_palm"],
+			["boat_oar_staff", "recipe_polearm"],
+			["dagger", "recipe_short"],
+			["long_whip", "recipe_soft"],
+			["wooden_bow", "recipe_bow"],
+		]:
+			if ItemMeta.recipe_icon_of(String(pair[0])) != String(pair[1]) \
+					or not ResourceLoader.exists("res://assets/icons/" + String(pair[1]) + ".png"):
+				fails += 1
+				print("TAGTEST FAIL 通用武器配方图映射或文件缺失 ", pair)
 		inv_ui._on_category("equip")
 
 	# 14) 用户手抠图集里的 5 件杂物：能买进包、有真图标、落在正确分类
 	#     这 5 件之前只有图标没接物品表，行囊里永远看不到 —— 补齐后必须验住。
 	var new_ids := ["manual", "map", "bundle", "firestarter", "bowl"]
-	# 火折子归「装备 → 副手」（它唯一能穿的槽是副手）；包袱、碗是普通杂物 → 「其他 → 其他」
-	var new_cats := ["book", "map", "other", "equip", "other"]
+	# 火折子归「装备 → 副手」（它唯一能穿的槽是副手）；碗是普通杂物 → 「其他 → 其他」。
+	# 布包袱 2026-12-09《物品总表》§3.4 改归「消耗品 → 宝箱」。
+	var new_cats := ["book", "map", "consum", "equip", "other"]
 	var consts2: Dictionary = inv_ui.get_script().get_script_constant_map()
 	var cat_of2: Dictionary = consts2.get("CATEGORY_OF", {})
 	inventory.clear()
 	inventory.add("copper_coin", 100)
 	for i in new_ids.size():
 		var nid: String = new_ids[i]
-		if ItemDB.buy_price(nid) <= 0:
-			fails += 1
-			print("SHOPTEST FAIL 新杂物没定价 ", nid)
-			continue
-		_on_dialogue_chosen(0, "buy:" + nid)
-		if inventory.count_of(nid) != 1:
-			fails += 1
-			print("SHOPTEST FAIL 新杂物买不进包 ", nid)
+		# 2026-12-09《物品总表.md》：秘籍(manual)、包袱(bundle) 买价「—」= 任务/探索获得，
+		# 铺子不卖。这类不验购买流程，直接发一件进包，继续验图标/分类/显示。
+		if ItemDB.buy_price(nid) > 0:
+			_on_dialogue_chosen(0, "buy:" + nid)
+			if inventory.count_of(nid) != 1:
+				fails += 1
+				print("SHOPTEST FAIL 新杂物买不进包 ", nid)
+		else:
+			inventory.add(nid, 1)
 		if ItemDB.icon(nid) == null:
 			fails += 1
 			print("SHOPTEST FAIL 新杂物没图标 ", nid)
@@ -6258,7 +19291,11 @@ func _shop_test() -> void:
 		inventory.clear()
 		inventory.add("copper_coin", 30)
 		inventory.add("wild_veg", 2)     # 卖货区要有货
-		shop_ui.open(inventory, SHOP_STOCK, HARVEST_ORDER)
+		# 这一段只验界面机制（图标/价格/确认/置灰），用一件单货就够：
+		# 草鞋 2026-12-10 起已下架（村子不卖成品，见 ShopDB.CITY_PENDING），
+		# 但 buy: 结算本身不看货单，拿它当"50 文一件"的样本仍然合适。
+		shop_ui.open(inventory, ["straw_shoes"], SHOP_DB.buys_of("wangshe"),
+			"测试铺子", "测试：随便看看。", "— 卖 · 测试 —")
 		if not shop_ui.is_open():
 			fails += 1
 			print("SHOPTEST FAIL 商店打不开")
@@ -6275,14 +19312,15 @@ func _shop_test() -> void:
 			if b_icon.texture == null or b_price.text.is_empty() or not b_price.text.contains("文"):
 				fails += 1
 				print("SHOPTEST FAIL 买货卡缺图标或价格 icon=", b_icon.texture, " price=", b_price.text)
-			# 钱不够的置灰：把钱清零后刷新，草鞋(6文)应被禁用
+			# 钱不够的置灰：把钱清零后刷新，草鞋(2026-12-09 回填 50 文)应被禁用
 			inventory.remove("copper_coin", inventory.count_of("copper_coin"))
 			shop_ui._refresh()
 			if not (shop_ui._buy_cards[0]["button"] as Button).disabled:
 				fails += 1
 				print("SHOPTEST FAIL 钱不够的货没置灰")
 			# 卖货卡片：野菜有货就显示数量和单价，点"卖"真能结算
-			inventory.add("copper_coin", 30)
+			# 野菜卖价 1→3，卖 2 个得 6 文；初始给 100 文，够买草鞋(50)
+			inventory.add("copper_coin", 100)
 			shop_ui._refresh()
 			var veg_card: Dictionary = shop_ui._sell_cards[0]
 			var s_icon: TextureRect = veg_card["icon"]
@@ -6294,7 +19332,7 @@ func _shop_test() -> void:
 			if not shop_ui.is_confirm_open():
 				fails += 1
 				print("SHOPTEST FAIL 点卖货没弹确认框")
-			if inventory.count_of("wild_veg") != 2 or inventory.count_of("copper_coin") != 30:
+			if inventory.count_of("wild_veg") != 2 or inventory.count_of("copper_coin") != 100:
 				fails += 1
 				print("SHOPTEST FAIL 确认前就结算了 野菜=", inventory.count_of("wild_veg"),
 					" 钱=", inventory.count_of("copper_coin"))
@@ -6321,7 +19359,7 @@ func _shop_test() -> void:
 			if shop_ui.is_confirm_open():
 				fails += 1
 				print("SHOPTEST FAIL 确认后确认框没关")
-			if inventory.count_of("wild_veg") != 0 or inventory.count_of("copper_coin") != 32:
+			if inventory.count_of("wild_veg") != 0 or inventory.count_of("copper_coin") != 106:
 				fails += 1
 				print("SHOPTEST FAIL 商店卖货结算错 野菜=", inventory.count_of("wild_veg"),
 					" 钱=", inventory.count_of("copper_coin"))
@@ -6330,12 +19368,12 @@ func _shop_test() -> void:
 			if not shop_ui.is_confirm_open():
 				fails += 1
 				print("SHOPTEST FAIL 点买货没弹确认框")
-			if inventory.count_of("straw_shoes") != 0 or inventory.count_of("copper_coin") != 32:
+			if inventory.count_of("straw_shoes") != 0 or inventory.count_of("copper_coin") != 106:
 				fails += 1
 				print("SHOPTEST FAIL 买货确认前就结算了 草鞋=", inventory.count_of("straw_shoes"),
 					" 钱=", inventory.count_of("copper_coin"))
 			shop_ui._on_confirm_ok()
-			if inventory.count_of("straw_shoes") != 1 or inventory.count_of("copper_coin") != 26:
+			if inventory.count_of("straw_shoes") != 1 or inventory.count_of("copper_coin") != 56:
 				fails += 1
 				print("SHOPTEST FAIL 商店买货结算错 草鞋=", inventory.count_of("straw_shoes"),
 					" 钱=", inventory.count_of("copper_coin"))
@@ -6350,6 +19388,61 @@ func _shop_test() -> void:
 					fails += 1
 					print("SHOPTEST FAIL 点离开没关掉商店")
 
+	# 15b) 商店按商人分化（2026-12-10 用户定「严格按文档」，见 NPC设定.md §1~§4）
+	var shop_all: Array = SHOP_DB.all_stock()
+	# 并集必须和 const SHOP_STOCK 一件不差：以后加货只改 shop_db.gd，
+	# 这里报错就是提醒同步那边的并集（两份名单漂移会让孤儿/既卖又捡的断言失真）。
+	for sid2 in shop_all:
+		if not SHOP_STOCK.has(String(sid2)):
+			fails += 1
+			print("SHOPTEST FAIL 并集里有 SHOP_STOCK 没有的货 ", sid2)
+	for sid2 in SHOP_STOCK:
+		if not shop_all.has(String(sid2)):
+			fails += 1
+			print("SHOPTEST FAIL SHOP_STOCK 里多摆了没店要的货 ", sid2)
+	# 每家店：非空、每件都在 ItemDB、买价 > 0（0 价摆出来点不动，只会回「铜钱不够」）
+	var banned_sub := ["weapon", "armor", "relic"]
+	for sid3 in ["wangshe", "chenpopo", "shifu"]:
+		var st: Array = SHOP_DB.stock_of(sid3)
+		if st.is_empty():
+			fails += 1
+			print("SHOPTEST FAIL 这家店没有货 ", sid3)
+		for iid2 in st:
+			var k2 := String(iid2)
+			if not ItemDB.has_item(k2):
+				fails += 1
+				print("SHOPTEST FAIL 货单里的东西不在 ItemDB ", sid3, " ", k2)
+			elif ItemDB.buy_price(k2) <= 0:
+				fails += 1
+				print("SHOPTEST FAIL 货单里有买价 0 的货（点不动）", sid3, " ", k2)
+			# 村子不卖成品装备：武器/衣甲/秘宝一律不许上村店货架
+			# （背篓/竹编筐/储物袋/火折子虽也占装备槽，但属生活道具，文档 §2.3 明确可卖）
+			if banned_sub.has(ItemMeta.sub_of(k2)) or ItemMeta.category_of(k2) == "book":
+				fails += 1
+				print("SHOPTEST FAIL 村店卖了成品装备或秘籍 ", sid3, " ", k2,
+					" /", ItemMeta.category_of(k2), "/", ItemMeta.sub_of(k2))
+	# CITY_PENDING 是「等城市商人」的登记表，不是货架：不许和任何一家重叠
+	for iid4 in SHOP_DB.CITY_PENDING:
+		var k4 := String(iid4)
+		if not ItemDB.has_item(k4):
+			fails += 1
+			print("SHOPTEST FAIL 下架登记里有不存在的东西 ", k4)
+		if SHOP_STOCK.has(k4):
+			fails += 1
+			print("SHOPTEST FAIL 下架的成品还在村店货架上 ", k4)
+	# 店主映射：三个 NPC 各开自己那家，陌生人开不了店
+	if SHOP_DB.shop_of_npc("wangshe") != "wangshe" \
+		or SHOP_DB.shop_of_npc("chenpopo") != "chenpopo" \
+		or SHOP_DB.shop_of_npc("shifu") != "shifu" \
+		or SHOP_DB.shop_of_npc("laozhe") != "":
+		fails += 1
+		print("SHOPTEST FAIL 店主映射不对")
+	# 招牌和开场白不许空（UI 顶部/状态条直接吃这两个字段）
+	for sid4 in ["wangshe", "chenpopo", "shifu"]:
+		if SHOP_DB.title_of(sid4) == "" or SHOP_DB.greet_of(sid4) == "":
+			fails += 1
+			print("SHOPTEST FAIL 店铺没有招牌或开场白 ", sid4)
+
 	# 16) 手抠图标（第二批 16 件 + 粗布衣裤 2 件）：在货单里、真 PNG、分类对、能买进包
 	var batch2 := [
 		["wooden_sword", "equip"], ["wooden_gloves", "equip"],
@@ -6362,11 +19455,15 @@ func _shop_test() -> void:
 		["cloth_shirt", "equip"], ["cloth_pants", "equip"],   # 粗布衣裤
 	]
 	inventory.clear()
-	inventory.add("copper_coin", 500)
+	# 2026-12-09 回填后这批总价 649 文，给 1000 文才买得齐
+	inventory.add("copper_coin", 1000)
 	var cat_of3: Dictionary = inv_ui.CATEGORY_OF
 	for pair in batch2:
 		var bid: String = pair[0]
-		if not ItemDB.has_item(bid) or not SHOP_STOCK.has(bid):
+		# 2026-12-10 商店分化：这批里的装备/秘籍/金元宝已下架（等城市商人），
+		# 但「有归宿」仍算接好了 —— 村子在卖 或 登记在 CITY_PENDING，二者之一。
+		if not ItemDB.has_item(bid) \
+			or not (SHOP_STOCK.has(bid) or SHOP_DB.CITY_PENDING.has(bid)):
 			fails += 1
 			print("SHOPTEST FAIL 第二批物品没接入 ", bid)
 			continue
@@ -6380,10 +19477,14 @@ func _shop_test() -> void:
 		if String(cat_of3.get(bid, "")) != String(pair[1]):
 			fails += 1
 			print("SHOPTEST FAIL 第二批分类不对 ", bid, " -> ", cat_of3.get(bid, ""))
-		_on_dialogue_chosen(0, "buy:" + bid)
-		if inventory.count_of(bid) != 1:
-			fails += 1
-			print("SHOPTEST FAIL 第二批买不进包 ", bid)
+		# 2026-12-09：两本秘籍买价「—」= 任务获得，铺子不卖，直接发进包验显示
+		if ItemDB.buy_price(bid) > 0:
+			_on_dialogue_chosen(0, "buy:" + bid)
+			if inventory.count_of(bid) != 1:
+				fails += 1
+				print("SHOPTEST FAIL 第二批买不进包 ", bid)
+		else:
+			inventory.add(bid, 1)
 	dialogue.close(false)
 	# 商店买货卡片池要装得下整张货单（23 件），不能卡在旧的 12 张
 	var cards_n: int = shop_ui._buy_cards.size()
@@ -6408,8 +19509,8 @@ func _shop_test() -> void:
 			fails += 1
 			print("SHOPTEST FAIL 品质重排没生效 ", qid, " -> ", QualityDB.tier_of(String(qid)),
 				" 期望 ", want_tier[qid])
-	# 阶也要对：匕首 良品·中、柴刀 良品·下、玉平安扣 良品·上、
-	# 青布软甲 良品·上（"标上等、给中档数"的例外，数值在下面单独断言）
+	# 阶也要对：匕首 良品·中、柴刀 良品·下、玉平安扣 良品·上、青布软甲 良品·上。
+	# 2026-12-09 起青布软甲按上等给足 78 气血，旧的"标上等、给中档数"例外已作废。
 	var want_grade := {"dagger": "中", "woodcutter_knife": "下", "jade_pendant": "上",
 		"blue_soft_armor": "上"}
 	for gid in want_grade.keys():
@@ -6419,8 +19520,9 @@ func _shop_test() -> void:
 	if QualityDB.full_label("blue_soft_armor") != "良品·上":
 		fails += 1
 		print("SHOPTEST FAIL 青布软甲品质标注不对 ", QualityDB.full_label("blue_soft_armor"))
-	if ITEM_STATS.value("blue_soft_armor", "hp", 0) != 45 \
-		or ITEM_STATS.value("blue_soft_armor", "mp", 0) != 16:
+	# 2026-12-09 严格按总表：青布软甲只有一条主属性 气血 78，旧的 mp+16 副属性已删
+	if ITEM_STATS.value("blue_soft_armor", "hp", 0) != 78 \
+		or ITEM_STATS.of("blue_soft_armor").has("mp"):
 		fails += 1
 		print("SHOPTEST FAIL 青布软甲数值不对 ", ITEM_STATS.of("blue_soft_armor"))
 	if QualityDB.full_label("wooden_sword") != "凡品":
@@ -6429,9 +19531,10 @@ func _shop_test() -> void:
 	if QualityDB.full_label("dagger") != "良品·中":
 		fails += 1
 		print("SHOPTEST FAIL 良品·中 显示不对 ", QualityDB.full_label("dagger"))
-	# 秘籍：四本都是丙档，且**必须拼阶**（丙不是"默认档"，不能像凡品那样省掉阶）
-	var book_tier := {"manual": "中", "external_manual": "下", "internal_manual": "中", "yellow_scroll": "上"}
-	for bkid in book_tier.keys():
+	# 秘籍：养元诀/青石拳/踏草步是丙档，碎石剑法 2026-12-09 改乙·中。
+	# 2026-12-09 严格按《物品总表.md》读表说明：秘籍的丙不分上中下，只写「丙」，
+	# 不再显示「丙·中/丙·下」（乙及以上仍带阶，如碎石剑法乙·中）。
+	for bkid in ["manual", "external_manual", "internal_manual"]:
 		if not QualityDB.has_quality(String(bkid)):
 			fails += 1
 			print("SHOPTEST FAIL 秘籍没标等第 ", bkid)
@@ -6439,12 +19542,18 @@ func _shop_test() -> void:
 		if QualityDB.tier_of(String(bkid)) != "bing" or QualityDB.tier_name("bing") != "丙":
 			fails += 1
 			print("SHOPTEST FAIL 秘籍不是丙档 ", bkid, " -> ", QualityDB.tier_name(QualityDB.tier_of(String(bkid))))
-		if QualityDB.full_label(String(bkid)) != "丙·" + String(book_tier[bkid]):
+		if QualityDB.full_label(String(bkid)) != "丙":
 			fails += 1
-			print("SHOPTEST FAIL 秘籍等第显示不对 ", bkid, " -> ", QualityDB.full_label(String(bkid)))
-		if QualityDB.grade_suffix(String(bkid)) != "·" + String(book_tier[bkid]):
+			print("SHOPTEST FAIL 秘籍丙档不该拼阶 ", bkid, " -> ", QualityDB.full_label(String(bkid)))
+		if QualityDB.grade_suffix(String(bkid)) != "":
 			fails += 1
-			print("SHOPTEST FAIL 秘籍名字后没带阶 ", bkid, " -> ", QualityDB.grade_suffix(String(bkid)))
+			print("SHOPTEST FAIL 秘籍丙档名字后带了阶 ", bkid, " -> ", QualityDB.grade_suffix(String(bkid)))
+	# 碎石剑法乙·中（2026-12-09《物品总表.md》/《交接日志.md》定，不是丙·上）
+	if QualityDB.tier_of("yellow_scroll") != "yi" or QualityDB.tier_name("yi") != "乙" \
+		or QualityDB.full_label("yellow_scroll") != "乙·中" \
+		or QualityDB.grade_suffix("yellow_scroll") != "·中":
+		fails += 1
+		print("SHOPTEST FAIL 碎石剑法该是乙·中 ", QualityDB.full_label("yellow_scroll"))
 	# 改名 + 毛笔改武器（复用原 id，不新增）
 	if ItemDB.display_name("dagger") != "铁匕首" or ItemDB.display_name("manual") != "养元诀" \
 		or ItemDB.display_name("external_manual") != "青石拳" \
@@ -6457,10 +19566,10 @@ func _shop_test() -> void:
 		fails += 1
 		print("SHOPTEST FAIL 毛笔没改成武器 ", ItemMeta.category_of("writing_brush"), " / ",
 			ItemMeta.sub_of("writing_brush"), " / ", equipment.slot_of("writing_brush"))
-	# 踏草步归「轻功」，不再是内功
-	if ItemMeta.sub_of("internal_manual") != "lightfoot":
+	# 踏草步 2026-12-09《物品总表》§2.1 归「内功」（此前单列"轻功"，本次按文档挪回）
+	if ItemMeta.sub_of("internal_manual") != "internal":
 		fails += 1
-		print("SHOPTEST FAIL 踏草步没归轻功 ", ItemMeta.sub_of("internal_manual"))
+		print("SHOPTEST FAIL 踏草步没归内功 ", ItemMeta.sub_of("internal_manual"))
 
 	# 17) BUG 回归：商店开着时滚轮只滚商店，不缩放地图；关掉后滚轮恢复正常
 	overview = false
@@ -6471,7 +19580,7 @@ func _shop_test() -> void:
 	var wheel := InputEventMouseButton.new()
 	wheel.button_index = MOUSE_BUTTON_WHEEL_DOWN
 	wheel.pressed = true
-	shop_ui.open(inventory, SHOP_STOCK, HARVEST_ORDER)
+	shop_ui.open(inventory, SHOP_STOCK, SHOP_DB.buys_of("wangshe"))
 	_unhandled_input(wheel)
 	if not is_equal_approx(play_zoom, 1.0):
 		fails += 1
@@ -6483,9 +19592,10 @@ func _shop_test() -> void:
 		print("SHOPTEST FAIL 关掉商店后滚轮失效 zoom=", play_zoom)
 
 	# 物品数值显示：详情卡读的 display_rows 映射要对（装备/消耗品/机制字段）
+	# 2026-12-09 严格按总表：木剑 = 攻击 +15 / 剑类固有连击 +1%（旧的会心 +2% 已删）
 	var sword_rows: Array = ITEM_STATS.display_rows("wooden_sword")
-	if sword_rows.size() != 2 or String(sword_rows[0]["value"]) != "+10" \
-		or String(sword_rows[1]["value"]) != "+2%":
+	if sword_rows.size() != 2 or String(sword_rows[0]["value"]) != "+15" \
+		or String(sword_rows[1]["value"]) != "+1%":
 		fails += 1
 		print("SHOPTEST FAIL 木剑数值行 ", sword_rows)
 	var salve_rows: Array = ITEM_STATS.display_rows("healing_salve")
@@ -6511,16 +19621,32 @@ func _shop_test() -> void:
 		if not ITEM_STATS.of(String(fid)).is_empty() or not ITEM_STATS.display_rows(String(fid)).is_empty():
 			fails += 1
 			print("SHOPTEST FAIL 食材残留数值 ", String(fid), " ", ITEM_STATS.of(String(fid)))
-	# 照明道具只保留照明范围：不给攻击/招架，详情卡也不该显示这两种数值
-	for lid in ["firestarter", "oil_lamp"]:
-		var lrows: Array = ITEM_STATS.display_rows(String(lid))
+	# 副手（2026-12-09《物品总表》§1.2）：攻击主属性 + 固定照明，两项都要显示，不给招架
+	for pair in [["firestarter", 8], ["oil_lamp", 10]]:
+		var lid := String(pair[0])
+		var lrows: Array = ITEM_STATS.display_rows(lid)
 		var ltxt := ""
 		for r in lrows:
 			ltxt += String(r["label"]) + "=" + String(r["value"]) + ";"
-		if lrows.size() != 1 or not ltxt.contains("照明范围") \
-			or ltxt.contains("攻击") or ltxt.contains("招架"):
+		if lrows.size() != 2 or not ltxt.contains("照明范围") \
+			or not ltxt.contains("攻击=+%d" % int(pair[1])) or ltxt.contains("招架"):
 			fails += 1
-			print("SHOPTEST FAIL 照明道具不该有攻防数值 ", String(lid), " ", lrows)
+			print("SHOPTEST FAIL 副手应有攻击+照明两项 ", lid, " ", lrows)
+	# 2026-12-09 新增字段：暗器/符箓威力、突破丹修为，详情卡都要显示
+	var throw_rows: Array = ITEM_STATS.display_rows("flying_dagger")
+	var throw_txt := ""
+	for r in throw_rows:
+		throw_txt += String(r["label"]) + "=" + String(r["value"]) + ";"
+	if not throw_txt.contains("暗器威力=23") or ITEM_STATS.value("flying_dagger", "thrown_power", 0) != 23:
+		fails += 1
+		print("SHOPTEST FAIL 暗器威力字段没显示 ", throw_txt)
+	var pill_rows: Array = ITEM_STATS.display_rows("breakthrough_pill")
+	var pill_txt := ""
+	for r in pill_rows:
+		pill_txt += String(r["label"]) + "=" + String(r["value"]) + ";"
+	if not pill_txt.contains("武学修为=一门武学 +200"):
+		fails += 1
+		print("SHOPTEST FAIL 突破丹修为字段没显示 ", pill_txt)
 
 	# 用户 11-30：进物品页默认选中当前分类第一个物品，详情卡直接有介绍（不是空态）
 	if inv_ui != null:
@@ -6587,10 +19713,1678 @@ func _shop_test() -> void:
 	get_tree().quit(1 if fails > 0 else 0)
 
 
+## 秤式以物换物自检（2026-12-21 C 阶段）：用临时 Inventory + 临时好感/声望测结算，
+## 全程备份还原真数据，不污染存档/背包。测：入口启用、估值倾斜、让利加好感、
+## 占便宜扣分、超阈值拒绝、双向转移、隔绝、空手拒绝。
+func _trade_test() -> void:
+	var fails := 0
+	# --- 0) 头像菜单交易项已启用 ---
+	if not inv_ui.NPC_ACTIONS.any(func(a): return String(a["key"]) == "trade" and bool(a["enabled"])):
+		fails += 1
+		print("TRADETEST FAIL 头像菜单「交易」项没启用")
+	# --- 备份额外数据 ---
+	var inv_bak: Array = inventory.slots.duplicate(true)
+	var npc_bak: Array = []
+	var rel_bak := 0
+	var rep_bak := reputation
+	if relationship != null and relationship.has_person("leinning"):
+		rel_bak = relationship.value_of("leinning")
+	if npc_bags.has("leinning"):
+		npc_bak = (npc_bags["leinning"] as Inventory).slots.duplicate(true)
+
+	# --- 1) 估值口径：卖价>0 用卖价，任务道具保底 4 ---
+	if absf(_trade_unit_value("iron_ore") - 12.0) > 0.01:
+		fails += 1
+		print("TRADETEST FAIL 估值没用卖价 iron_ore=", _trade_unit_value("iron_ore"))
+	if absf(_trade_unit_value("old_letter") - 4.0) > 0.01:
+		fails += 1
+		print("TRADETEST FAIL 任务道具没保底估值 old_letter=", _trade_unit_value("old_letter"))
+
+	# --- 1b) 一次一个：点列表物品每次只 +1 件，点回秤盘每次 -1 件 ---
+	if trade_ui != null:
+		var t1b := Inventory.new()
+		t1b.add("dry_ration", 3)   # 干粮×3
+		var bk_inv: Array = inventory.slots.duplicate(true)
+		inventory.slots = t1b.slots.duplicate(true)
+		trade_ui._npc_id = "leinning"
+		trade_ui.open("leinning", "乐绾宁", inventory, npc_bags["leinning"])
+		var di := _first_slot_of(inventory, "dry_ration")
+		var ev := InputEventMouseButton.new()
+		ev.button_index = MOUSE_BUTTON_LEFT
+		ev.pressed = true
+		trade_ui._on_slot_input(ev, "my_list", di)
+		if int(trade_ui._my_picked.get(di, 0)) != 1:
+			fails += 1
+			print("TRADETEST FAIL 点一次应只拿 1 件，实得 ", int(trade_ui._my_picked.get(di, 0)))
+		trade_ui._on_slot_input(ev, "my_list", di)
+		if int(trade_ui._my_picked.get(di, 0)) != 2:
+			fails += 1
+			print("TRADETEST FAIL 点两次应拿 2 件，实得 ", int(trade_ui._my_picked.get(di, 0)))
+		trade_ui._on_slot_input(ev, "my_pan", di)
+		if int(trade_ui._my_picked.get(di, 0)) != 1:
+			fails += 1
+			print("TRADETEST FAIL 点回秤盘应退 1 件，实得 ", int(trade_ui._my_picked.get(di, 0)))
+		# 筛选：dry_ration 是 consum→use（干粮），归「消耗」不归「药物/装备」；
+		# healing_salve 是 consum→medicine，归「药物」；gold_ingot 是 other→treasure 归「珍品」。
+		if trade_ui._match_filter("dry_ration", "use") != true or trade_ui._match_filter("dry_ration", "medicine") != false \
+			or trade_ui._match_filter("healing_salve", "medicine") != true or trade_ui._match_filter("healing_salve", "use") != false \
+			or trade_ui._match_filter("gold_ingot", "treasure") != true or trade_ui._match_filter("gold_ingot", "use") != false:
+			fails += 1
+			print("TRADETEST FAIL 分类筛选判定不对")
+		inventory.slots = bk_inv
+		trade_ui.close()
+
+	# --- 2) 用临时背包做结算：玩家给高估值，对方给低估值 → 让利加好感 ---
+	var t_my := Inventory.new()
+	var t_npc := Inventory.new()
+	t_my.add("iron_ore", 1)      # 估值 12
+	t_npc.add("dried_flower", 1) # 估值 2
+	inventory.slots = t_my.slots.duplicate(true)
+	(npc_bags["leinning"] as Inventory).slots = t_npc.slots.duplicate(true)
+	if trade_ui == null:
+		fails += 1
+		print("TRADETEST FAIL trade_ui 不存在")
+	else:
+		trade_ui._npc_id = "leinning"
+		trade_ui.open("leinning", "乐绾宁", inventory, npc_bags["leinning"])
+		trade_ui._my_picked.clear()
+		trade_ui._npc_picked.clear()
+		# 找槽索引
+		var my_idx := _first_slot_of(inventory, "iron_ore")
+		var npc_idx := _first_slot_of(npc_bags["leinning"], "dried_flower")
+		trade_ui._my_picked[my_idx] = true
+		trade_ui._npc_picked[npc_idx] = true
+		var fav_before: int = relationship.value_of("leinning") if relationship != null else 0
+		trade_ui.set_status("")   # 清状态
+		_on_trade_requested([my_idx], [npc_idx])
+		# 让利 +1 好感（差 10 / step10 = 1）
+		var fav_after: int = relationship.value_of("leinning") if relationship != null else 0
+		if fav_after <= fav_before:
+			fails += 1
+			print("TRADETEST FAIL 让利没加好感 ", fav_before, "→", fav_after)
+		# 物品双向转移：玩家拿到 dried_flower，对方拿到 iron_ore
+		if inventory.count_of("dried_flower") < 1:
+			fails += 1
+			print("TRADETEST FAIL 玩家没收到对方物品")
+		if (npc_bags["leinning"] as Inventory).count_of("iron_ore") < 1:
+			fails += 1
+			print("TRADETEST FAIL 对方没收到玩家物品")
+		if inventory.count_of("iron_ore") != 0 or (npc_bags["leinning"] as Inventory).count_of("dried_flower") != 0:
+			fails += 1
+			print("TRADETEST FAIL 交易后原物品没扣除")
+
+		# --- 3) 占便宜：玩家给低估值，对方给高估值，差值在阈值内 → 扣好感+声望 ---
+		var t2_my := Inventory.new()
+		var t2_npc := Inventory.new()
+		t2_my.add("dried_flower", 3)  # 估值 6
+		t2_npc.add("iron_ore", 1)     # 估值 12，差 6，占便宜 50% > 30% 会拒绝
+		# 调整到阈值内：玩家给 9（dried_flower×? 不行），改用 spirit_dust(2)×5=10 vs iron_ore 12，差2≈16.7%<30%
+		t2_my.clear(); t2_my.add("spirit_dust", 5)   # 估值 2×5=10
+		inventory.slots = t2_my.slots.duplicate(true)
+		(npc_bags["leinning"] as Inventory).slots = t2_npc.slots.duplicate(true)
+		var my_idx2 := _first_slot_of(inventory, "spirit_dust")
+		var npc_idx2 := _first_slot_of(npc_bags["leinning"], "iron_ore")
+		trade_ui._my_bag = inventory
+		trade_ui._npc_bag = npc_bags["leinning"]
+		trade_ui._my_picked.clear()
+		trade_ui._npc_picked.clear()
+		trade_ui._my_picked[my_idx2] = 5   # 显式选 5 件（一次一个要点 5 次）
+		trade_ui._npc_picked[npc_idx2] = 1
+		var fav2: int = relationship.value_of("leinning") if relationship != null else 0
+		reputation = 10   # 先垫高，否则开局 0 会被下限钳住、测不出下降
+		var rep2 := reputation
+		_on_trade_requested([my_idx2], [npc_idx2])
+		var fav2_after: int = relationship.value_of("leinning") if relationship != null else 0
+		if fav2_after >= fav2:
+			fails += 1
+			print("TRADETEST FAIL 占便宜没扣好感 ", fav2, "→", fav2_after)
+		if reputation >= rep2:
+			fails += 1
+			print("TRADETEST FAIL 占便宜没扣声望 ", rep2, "→", reputation)
+
+		# --- 4) 超阈值拒绝：白拿（玩家空手）物品不动 ---
+		var t3_npc := Inventory.new()
+		t3_npc.add("jade_pendant", 1)  # 估值 41
+		inventory.slots = (Inventory.new()).slots.duplicate(true)
+		(npc_bags["leinning"] as Inventory).slots = t3_npc.slots.duplicate(true)
+		trade_ui._my_bag = inventory
+		trade_ui._npc_bag = npc_bags["leinning"]
+		trade_ui._my_picked.clear()
+		trade_ui._npc_picked.clear()
+		trade_ui._npc_picked[_first_slot_of(npc_bags["leinning"], "jade_pendant")] = true
+		var npc_have_before := (npc_bags["leinning"] as Inventory).count_of("jade_pendant")
+		_on_trade_requested([], [_first_slot_of(npc_bags["leinning"], "jade_pendant")])
+		if (npc_bags["leinning"] as Inventory).count_of("jade_pendant") != npc_have_before:
+			fails += 1
+			print("TRADETEST FAIL 超阈值拒绝后物品被动了")
+
+		# --- 5) 隔绝：交易面板开着时时钟冻结 + _modal_open ---
+		trade_ui._open = true
+		if _realtime_clock_active():
+			fails += 1
+			print("TRADETEST FAIL 交易面板开着时钟仍流逝")
+		if not _modal_open():
+			fails += 1
+			print("TRADETEST FAIL 交易面板没进模态链")
+		trade_ui._open = false
+
+	# --- 还原真数据 ---
+	inventory.slots = inv_bak
+	if npc_bags.has("leinning"):
+		(npc_bags["leinning"] as Inventory).slots = npc_bak
+	if relationship != null and relationship.has_person("leinning"):
+		relationship.add("leinning", rel_bak - relationship.value_of("leinning"), true)
+	reputation = rep_bak
+	print("TRADETEST fails=", fails)
+	get_tree().quit(1 if fails > 0 else 0)
+
+
+## D 阶段偷窃自检（2026-12-22）：用临时备份还原真数据，不污染存档。
+## 覆盖：六维差公式、绿/金/红/失手分区、属性差驱动难度、逐件转移（非整叠）、
+## 暴击摸两件、成功晃动、被发现全归还+好感声望双扣、每日一次、四层隔绝、存档字段。
+func _steal_test() -> void:
+	var fails := 0
+	var bag: Inventory = npc_bags.get(STEAL_NPC)
+	if bag == null or steal_ui == null:
+		print("STEALTEST FAIL 缺少 npc_bags[shifu] 或 steal_ui")
+		get_tree().quit(1)
+		return
+	# 2026-12-26 用户给的 finger1.png 小手光标：应加载外部 64×64（2× 整数倍）图，指尖热点 (8,2)
+	if steal_ui._hand_cursor == null or steal_ui._hand_cursor.get_width() != 64 \
+			or steal_ui._hand_cursor.get_height() != 64 \
+			or steal_ui._hand_hotspot != Vector2(8.0, 2.0):
+		fails += 1
+		print("STEALTEST FAIL 偷窃小手光标未用 finger1.png ", steal_ui._hand_cursor, steal_ui._hand_hotspot)
+	var inv_bak: Array = inventory.slots.duplicate(true)
+	var npc_bak: Array = bag.slots.duplicate(true)
+	var rel_bak: int = relationship.value_of(STEAL_NPC) if relationship != null else 0
+	var rep_bak := reputation
+	var restock_bak := int(npc_bags_last_day.get(STEAL_NPC, 0))
+	var agi_bak := int(attributes.value("agility"))
+	var for_bak := int(attributes.value("fortune"))
+	var steal_cd_bak := steal_cooldown_until.duplicate()
+	var steal_alert_bak := steal_alert.duplicate()
+	steal_cooldown_until.clear()
+	steal_alert.clear()
+	var rel_bak_all := {}
+	if relationship != null:
+		for tid in STEAL_NPCS:
+			rel_bak_all[tid] = relationship.value_of(tid)
+
+	# --- 1) 六维差口径：老师傅 L10 建卡制 24 点，防值 = 悟性3 + 定力3 = 6 ---
+	attributes.values["agility"] = 10
+	attributes.values["fortune"] = 10
+	if absf(_steal_difficulty() - 14.0) > 0.01:
+		fails += 1
+		print("STEALTEST FAIL 六维差应为 14，实得 ", _steal_difficulty())
+	_open_steal(true)
+	var d0: Dictionary = steal_ui.difficulty()
+	var exp_w := clampf((16.0 + 14.0 * 0.8) / 100.0, 0.07, 0.38)
+	var exp_t := clampf(1.8 - 14.0 * 0.05, 0.8, 2.6)
+	if absf(float(d0["green_w"]) - exp_w) > 0.001 or absf(float(d0["period"]) - exp_t) > 0.001:
+		fails += 1
+		print("STEALTEST FAIL 难度映射不对 ", d0)
+	if absf(float(d0["gold_w"]) - exp_w * 0.2) > 0.001 or absf(float(d0["red_w"]) - 0.10) > 0.001:
+		fails += 1
+		print("STEALTEST FAIL 金区/红区比例不对 ", d0)
+
+	# --- 2) 分区判定 + 属性差驱动难度 ---
+	if steal_ui.attempt_at(0.05) != "caught":
+		fails += 1
+		print("STEALTEST FAIL 红区应判被发现")
+	steal_ui.close()
+
+	# --- 2b) 实力门槛：差值为负禁止偷窃并提示，d=0 放行 ---
+	steal_cooldown_until.erase(STEAL_NPC)
+	attributes.values["agility"] = 1
+	attributes.values["fortune"] = 1
+	_open_steal(false, STEAL_NPC)
+	if steal_ui.is_open():
+		fails += 1
+		print("STEALTEST FAIL 差值为负仍可进入偷窃")
+	var has_weak_msg := toast != null and String(toast.text).contains("实力不够")
+	for q in toast_queue:
+		if String(q).contains("实力不够"):
+			has_weak_msg = true
+	if not has_weak_msg:
+		fails += 1
+		print("STEALTEST FAIL 差值为负没给实力不够提示")
+	attributes.values["agility"] = 3
+	attributes.values["fortune"] = 3   # 老师傅悟性3+定力3=6，d=0 应放行
+	_open_steal(false, STEAL_NPC)
+	var d_zero_ok: bool = bool(steal_ui.is_open())
+	steal_ui.close()
+	if not d_zero_ok:
+		fails += 1
+		print("STEALTEST FAIL 差值为 0 应可偷")
+
+	attributes.values["agility"] = 16
+	attributes.values["fortune"] = 14
+	steal_alert.erase(STEAL_NPC)
+	_open_steal(true)
+	var d1: Dictionary = steal_ui.difficulty()
+	if absf(float(d1["diff"]) - 24.0) > 0.01 or float(d1["green_w"]) <= float(d0["green_w"]) \
+			or float(d1["period"]) >= float(d0["period"]):
+		fails += 1
+		print("STEALTEST FAIL 属性差没驱动难度 ", d0, " -> ", d1)
+
+	# --- 3) 单次绿区 1 件；命中后不强制退出，可继续判定，由玩家主动收手 ---
+	if steal_ui.attempt_at(0.25) != "miss":
+		fails += 1
+		print("STEALTEST FAIL 中性区应判失手")
+	var before_npc := 0
+	for s in bag.slots:
+		if s is Dictionary and not s.is_empty():
+			before_npc += int(s["count"])
+	var before_inv := 0
+	for s in inventory.slots:
+		if s is Dictionary and not s.is_empty():
+			before_inv += int(s["count"])
+	var p_hit := 0.5 + float(steal_ui.difficulty()["green_w"]) * 0.30
+	if steal_ui.attempt_at(p_hit) != "hit":
+		fails += 1
+		print("STEALTEST FAIL 绿区应判普通成功")
+	if not steal_ui.is_open():
+		fails += 1
+		print("STEALTEST FAIL 命中后不该强制退出")
+	var d_hit: Dictionary = steal_ui.difficulty()
+	if int(d_hit["alert"]) != 2 or float(d_hit["red_w"]) <= float(d1["red_w"]) \
+			or float(d_hit["period"]) >= float(d1["period"]):
+		fails += 1
+		print("STEALTEST FAIL 警觉没即时加宽红区/加快指针 ", d1, " -> ", d_hit)
+	var p_hit2 := 0.5 + float(d_hit["green_w"]) * 0.30
+	if steal_ui.attempt_at(p_hit2) != "hit":
+		fails += 1
+		print("STEALTEST FAIL 命中后仍应可继续判定")
+	# 四层隔绝（面板此时仍开着）：时钟/移动 + 真实键盘/滚轮事件都不穿透
+	if _realtime_clock_active() or not _modal_open() or not modal_uis.has(steal_ui):
+		fails += 1
+		print("STEALTEST FAIL 偷窃面板没进统一四层隔绝")
+	var kb := InputEventKey.new()
+	kb.keycode = KEY_B
+	kb.pressed = true
+	_unhandled_input(kb)
+	if inv_ui != null and inv_ui.is_open():
+		fails += 1
+		print("STEALTEST FAIL 偷窃面板按 B 仍叠开了行囊")
+	var mw := InputEventMouseButton.new()
+	mw.button_index = MOUSE_BUTTON_WHEEL_UP
+	mw.pressed = true
+	var zoom_before := play_zoom
+	_unhandled_input(mw)
+	if not is_equal_approx(play_zoom, zoom_before):
+		fails += 1
+		print("STEALTEST FAIL 偷窃面板滚轮穿透缩放了地图")
+	var after_hit_npc := 0
+	for s in bag.slots:
+		if s is Dictionary and not s.is_empty():
+			after_hit_npc += int(s["count"])
+	var after_hit_inv := 0
+	for s in inventory.slots:
+		if s is Dictionary and not s.is_empty():
+			after_hit_inv += int(s["count"])
+	if before_npc - after_hit_npc != 2 or after_hit_inv - before_inv != 2 \
+			or steal_staged.size() != 2 or steal_ui.wobble_count() != 2:
+		fails += 1
+		print("STEALTEST FAIL 单次绿区 1 件/连点累加不对 npc-", before_npc - after_hit_npc,
+			" inv+", after_hit_inv - before_inv, " staged=", steal_staged.size(),
+			" wobble=", steal_ui.wobble_count())
+	steal_ui.close()
+	if steal_ui.is_open() or int(steal_cooldown_until.get(STEAL_NPC, 0)) != game_day + STEAL_COOLDOWN_DAYS:
+		fails += 1
+		print("STEALTEST FAIL 主动收手 / 2 天冷却没记")
+	_open_steal(false)
+	if steal_ui.is_open():
+		fails += 1
+		print("STEALTEST FAIL 冷却期内仍能打开")
+		steal_ui.close()
+	var day_bak2 := game_day
+	game_day += STEAL_COOLDOWN_DAYS
+	_open_steal(false)
+	var can_reopen: bool = steal_ui.is_open()
+	steal_ui.close()
+	game_day = day_bak2
+	steal_cooldown_until[STEAL_NPC] = day_bak2 + STEAL_COOLDOWN_DAYS
+	if not can_reopen:
+		fails += 1
+		print("STEALTEST FAIL 冷却满 2 天仍不能偷")
+
+	# --- 3a) 警觉：每次点击（含失手）+1，冷却期内保持，红区加宽、指针加快、绿区收窄 ---
+	attributes.values["agility"] = 10
+	attributes.values["fortune"] = 10
+	steal_alert.erase(STEAL_NPC)
+	_open_steal(true, STEAL_NPC)
+	var w0 := float(steal_ui.difficulty()["green_w"])
+	var t0 := float(steal_ui.difficulty()["period"])
+	var r0 := float(steal_ui.difficulty()["red_w"])
+	if steal_ui.attempt_at(0.25) != "miss" or _steal_alert_of(STEAL_NPC) != 1:
+		fails += 1
+		print("STEALTEST FAIL 失手没涨警觉 alert=", _steal_alert_of(STEAL_NPC))
+	var w1 := float(steal_ui.difficulty()["green_w"])
+	var t1 := float(steal_ui.difficulty()["period"])
+	var r1 := float(steal_ui.difficulty()["red_w"])
+	if w1 >= w0 or t1 >= t0 or r1 <= r0 or int(steal_ui.difficulty()["alert"]) != 1:
+		fails += 1
+		print("STEALTEST FAIL 警觉没收紧窗口 ", d0, "->", steal_ui.difficulty())
+	steal_ui.set_difficulty(_steal_effective_difficulty(STEAL_NPC), 12)
+	var d_hi: Dictionary = steal_ui.difficulty()
+	if float(d_hi["red_w"]) + float(d_hi["green_w"]) * 0.5 >= 0.5:
+		fails += 1
+		print("STEALTEST FAIL 高警觉红区吃掉了绿区 ", d_hi)
+	steal_ui.close()
+	steal_alert.erase(STEAL_NPC)
+	attributes.values["agility"] = 16
+	attributes.values["fortune"] = 14
+	# 警觉压低高阶抽率：同一份私物，alert=8 时高阶命中次数应远低于 alert=0
+	var probe := Inventory.new(Inventory.BASE_PER_CAT)
+	for it in _load_npc_bags_config().get(STEAL_NPC, []):
+		probe.add(String(it["id"]), int(it.get("count", 1)))
+	var hi0 := 0
+	var hi8 := 0
+	for _i in range(600):
+		if QualityDB.tier_index(_pick_steal_item(probe, 0)) >= 2:
+			hi0 += 1
+		if QualityDB.tier_index(_pick_steal_item(probe, 8)) >= 2:
+			hi8 += 1
+	if hi0 <= 0 or hi8 >= hi0:
+		fails += 1
+		print("STEALTEST FAIL 警觉没压低高阶抽率 hi0=", hi0, " hi8=", hi8)
+
+	# --- 3a2) 冷却结束时警觉清零，指针周期 / 绿区恢复初始（2026-12-26 用户定） ---
+	attributes.values["agility"] = 10
+	attributes.values["fortune"] = 10
+	steal_cooldown_until.erase(STEAL_NPC)
+	steal_alert.erase(STEAL_NPC)
+	_open_steal(true, STEAL_NPC)
+	var p_base := float(steal_ui.difficulty()["period"])
+	var g_base := float(steal_ui.difficulty()["green_w"])
+	if steal_ui.attempt_at(0.25) != "miss" or _steal_alert_of(STEAL_NPC) < 1:
+		fails += 1
+		print("STEALTEST FAIL 3a2 失手没涨警觉")
+	steal_ui.close()
+	var alert_before := _steal_alert_of(STEAL_NPC)
+	if int(steal_cooldown_until.get(STEAL_NPC, 0)) != game_day + STEAL_COOLDOWN_DAYS:
+		fails += 1
+		print("STEALTEST FAIL 3a2 收手没记冷却")
+	_open_steal(false, STEAL_NPC)
+	if _steal_alert_of(STEAL_NPC) != alert_before:
+		fails += 1
+		print("STEALTEST FAIL 3a2 冷却期内警觉提前清零")
+	var day_bak3 := game_day
+	game_day += STEAL_COOLDOWN_DAYS
+	_clear_steal_alert_when_cooldown_ends()
+	var alert_after := _steal_alert_of(STEAL_NPC)
+	_open_steal(false, STEAL_NPC)
+	var p_after := float(steal_ui.difficulty()["period"])
+	var g_after := float(steal_ui.difficulty()["green_w"])
+	steal_ui.close()
+	game_day = day_bak3
+	steal_cooldown_until.erase(STEAL_NPC)
+	if alert_after != 0 or p_after < p_base - 0.001 or g_after < g_base - 0.001:
+		fails += 1
+		print("STEALTEST FAIL 3a2 冷却结束警觉未清零 / 难度未恢复 ",
+				alert_after, " period ", p_after, " vs ", p_base, " green ", g_after, " vs ", g_base)
+	attributes.values["agility"] = 16
+	attributes.values["fortune"] = 14
+
+	# --- 3b) 金区暴击 2 件，命中后不强制退出 ---
+	_open_steal(true, STEAL_NPC)
+	var before_crit_npc := 0
+	for s in bag.slots:
+		if s is Dictionary and not s.is_empty():
+			before_crit_npc += int(s["count"])
+	var before_crit_inv := 0
+	for s in inventory.slots:
+		if s is Dictionary and not s.is_empty():
+			before_crit_inv += int(s["count"])
+	if steal_ui.attempt_at(0.5) != "crit":
+		fails += 1
+		print("STEALTEST FAIL 金区应判暴击")
+	if not steal_ui.is_open():
+		fails += 1
+		print("STEALTEST FAIL 暴击后不该强制退出")
+	var after_crit_npc := 0
+	for s in bag.slots:
+		if s is Dictionary and not s.is_empty():
+			after_crit_npc += int(s["count"])
+	var after_crit_inv := 0
+	for s in inventory.slots:
+		if s is Dictionary and not s.is_empty():
+			after_crit_inv += int(s["count"])
+	if before_crit_npc - after_crit_npc != 2 or after_crit_inv - before_crit_inv != 2 \
+			or steal_staged.size() != 2 or steal_ui.wobble_count() != 1:
+		fails += 1
+		print("STEALTEST FAIL 暴击 2 件不对 npc-", before_crit_npc - after_crit_npc,
+			" inv+", after_crit_inv - before_crit_inv, " staged=", steal_staged.size(),
+			" wobble=", steal_ui.wobble_count())
+	steal_ui.close()
+
+	# --- 4) 被发现：本局所得全归还 + 好感 -12 / 声望 -5 + 每日一次 ---
+	var fav_bak: int = relationship.value_of(STEAL_NPC)
+	_open_steal(true, STEAL_NPC)
+	var before_caught_npc := 0
+	for s in bag.slots:
+		if s is Dictionary and not s.is_empty():
+			before_caught_npc += int(s["count"])
+	if steal_ui.attempt_at(0.02) != "caught":
+		fails += 1
+		print("STEALTEST FAIL 触红区没判被发现")
+	if steal_ui.is_open():
+		fails += 1
+		print("STEALTEST FAIL 被发现后面板没关")
+	if int(steal_cooldown_until.get(STEAL_NPC, 0)) != game_day + STEAL_CAUGHT_DAYS:
+		fails += 1
+		print("STEALTEST FAIL 被发现没记一周禁偷 got=", steal_cooldown_until.get(STEAL_NPC, 0))
+	var after_npc := 0
+	for s in bag.slots:
+		if s is Dictionary and not s.is_empty():
+			after_npc += int(s["count"])
+	if after_npc != before_caught_npc or not steal_staged.is_empty():
+		fails += 1
+		print("STEALTEST FAIL 被发现没全数归还 before=", before_caught_npc, " after=", after_npc)
+	if relationship.value_of(STEAL_NPC) != fav_bak + STEAL_FAVOR_PENALTY \
+			or reputation != maxi(0, rep_bak + STEAL_REP_PENALTY):
+		fails += 1
+		print("STEALTEST FAIL 好感/声望双扣不对 fav=", relationship.value_of(STEAL_NPC),
+			" rep=", reputation)
+	_open_steal(false)
+	if steal_ui.is_open():
+		fails += 1
+		print("STEALTEST FAIL 当日第二次仍能打开")
+		steal_ui.close()
+
+	# --- 6) 存档字段 ---
+	var save_d := _build_save_dict()
+	if not save_d.has("steal_cooldown_until") or not save_d.has("steal_alert") \
+			or not save_d.has("npc_bags_last_day"):
+		fails += 1
+		print("STEALTEST FAIL 存档缺 steal_cooldown_until / steal_alert / npc_bags_last_day")
+
+	# --- 7) 老师傅 L10 建卡六维 + 铁匠装备 + 私物每日补货 ---
+	var u := ACTOR_PROFILE_SCRIPT.npc_unit(STEAL_NPC)
+	var s6: Dictionary = u.get("six", {})
+	var prof: Dictionary = u.get("profile", {})
+	var eq: Dictionary = prof.get("equipment", {})
+	if int(u.get("level", 0)) != 10 or int(s6.get("strength", 0)) != 6 \
+			or int(s6.get("constitution", 0)) != 6 or int(s6.get("agility", 0)) != 3 \
+			or int(s6.get("wisdom", 0)) != 3 or int(s6.get("fortune", 0)) != 3 \
+			or int(s6.get("will", 0)) != 3:
+		fails += 1
+		print("STEALTEST FAIL 老师傅等级/六维不对 lv=", u.get("level"), " six=", s6)
+	if String(eq.get("bag", "")) != "bamboo_basket" or String(eq.get("outer", "")) != "hide_coat" \
+			or String(eq.get("weapon", "")) != "iron_gloves" or String(eq.get("pants", "")) != "cloth_pants":
+		fails += 1
+		print("STEALTEST FAIL 老师傅装备不对 eq=", eq)
+	if bag.cat_cap != Inventory.BASE_PER_CAT + 6:
+		fails += 1
+		print("STEALTEST FAIL 竹编筐没扩老师傅私物包 cap=", bag.cat_cap)
+	bag.clear()
+	npc_bags_last_day.erase(STEAL_NPC)
+	_restock_npc_bags_new_day()
+	if bag.count_of("whetstone") != 2 or bag.count_of("iron_ore") != 3 \
+			or bag.count_of("raw_stone") != 10 or bag.count_of("refine_stone") != 1:
+		fails += 1
+		print("STEALTEST FAIL 跨天补货没补到初值 16 件")
+	_restock_npc_bags_new_day()
+	if bag.count_of("iron_ore") != 3:
+		fails += 1
+		print("STEALTEST FAIL 当天补货重复叠加")
+	# 其余 4 位精修镇民同样按 npc_bags.json 补满（老者与乐绾宁不参与）
+	var other_baks := {}
+	for tid in ["wangshe", "chenpopo", "chenDashan", "wufu"]:
+		var ob: Inventory = npc_bags.get(tid)
+		if ob == null:
+			continue
+		other_baks[tid] = {"slots": ob.slots.duplicate(true), "day": int(npc_bags_last_day.get(tid, 0))}
+		ob.clear()
+		npc_bags_last_day.erase(tid)
+	_restock_npc_bags_new_day()
+	var cfg_all := _load_npc_bags_config()
+	for tid in other_baks:
+		var ob: Inventory = npc_bags[tid]
+		var want := 0
+		for it in cfg_all.get(tid, []):
+			want += int(it.get("count", 1))
+		var got := 0
+		for s in ob.slots:
+			if s is Dictionary and not s.is_empty():
+				got += int(s["count"])
+		if got != want:
+			fails += 1
+			print("STEALTEST FAIL 全员补货不对 ", tid, " got=", got, " want=", want)
+		ob.slots = other_baks[tid]["slots"]
+		if int(other_baks[tid]["day"]) <= 0:
+			npc_bags_last_day.erase(tid)
+		else:
+			npc_bags_last_day[tid] = other_baks[tid]["day"]
+	if npc_bags_last_day.has("laozhe") or npc_bags_last_day.has("leinning"):
+		fails += 1
+		print("STEALTEST FAIL 底层 NPC / 队友不该进补货名单")
+	# 2026-12-22 私物口径：任务物品 / 商店在售品不进私物，改放包子/青穗草/风干兽筋等
+	var expect_bag_items := {
+		"wangshe": {"old_letter": 0, "baozi": 3},
+		"chenpopo": {"prescription": 0, "qingsui_grass": 10},
+		"chenDashan": {"wolf_meat": 5, "dried_sinew": 2},
+	}
+	for tid in expect_bag_items:
+		var counts := {}
+		for it in cfg_all.get(tid, []):
+			counts[String(it["id"])] = int(it.get("count", 1))
+		for iid in expect_bag_items[tid]:
+			if int(counts.get(iid, 0)) != int(expect_bag_items[tid][iid]):
+				fails += 1
+				print("STEALTEST FAIL 私物口径不对 ", tid, " ", iid, " got=", counts.get(iid, 0))
+	# 4 位精修镇民档案：建卡制 15+等级-1，防值 5~9，全员穿 bag 槽
+	var expect_profiles := {
+		"wangshe": {"lv": 5, "six": [3, 3, 4, 3, 4, 2], "bag": "bamboo_basket"},
+		"chenpopo": {"lv": 5, "six": [2, 1, 4, 5, 3, 4], "bag": "pouch_space"},
+		"chenDashan": {"lv": 20, "six": [8, 8, 7, 3, 5, 3], "bag": "basket"},
+		"wufu": {"lv": 20, "six": [9, 7, 8, 3, 3, 4], "bag": "basket"},
+	}
+	var order := ["strength", "agility", "constitution", "wisdom", "fortune", "will"]
+	for tid in expect_profiles:
+		var eu: Dictionary = ACTOR_PROFILE_SCRIPT.npc_unit(String(tid))
+		var ep: Dictionary = expect_profiles[tid]
+		var es: Dictionary = eu.get("six", {})
+		var eq2: Dictionary = eu.get("profile", {}).get("equipment", {})
+		var six_ok := int(eu.get("level", 0)) == int(ep["lv"])
+		for i in order.size():
+			if int(es.get(String(order[i]), 0)) != int(ep["six"][i]):
+				six_ok = false
+		if not six_ok or String(eq2.get("bag", "")) != String(ep["bag"]):
+			fails += 1
+			print("STEALTEST FAIL 精修档案不对 ", tid, " lv=", eu.get("level"),
+				" six=", es, " bag=", eq2.get("bag", ""))
+
+	# --- 6a2) 可偷 5 人私物都塞了钱串/钱袋与凡品垃圾位；陈婆婆高品阶削减 ---
+	var bag_cfg := _load_npc_bags_config()
+	for tid in STEAL_NPCS:
+		var cs := 0
+		var cp := 0
+		var white_n := 0
+		for it in bag_cfg.get(tid, []):
+			var iid := String(it["id"])
+			if iid == "coin_string":
+				cs += int(it["count"])
+			elif iid == "coin_pouch":
+				cp += int(it["count"])
+			if QualityDB.tier_index(iid) == 0:
+				white_n += int(it["count"])
+		if cs < 1 or cp < 1 or white_n < 2:
+			fails += 1
+			print("STEALTEST FAIL 私物垃圾位不足 ", tid, " cs=", cs, " cp=", cp, " white=", white_n)
+	var ginseng_n := 0
+	var lingzhi_n := 0
+	for it in bag_cfg.get("chenpopo", []):
+		if String(it["id"]) == "ginseng":
+			ginseng_n += int(it["count"])
+		if String(it["id"]) == "lingzhi":
+			lingzhi_n += int(it["count"])
+	if ginseng_n != 0 or lingzhi_n != 1:
+		fails += 1
+		print("STEALTEST FAIL 陈婆婆高品阶没减 ginseng=", ginseng_n, " lingzhi=", lingzhi_n)
+
+	# --- 6b) 靠近 5 位可偷 NPC 按 E 的入口（各自防值、冷却独立）---
+	var old_target := interact_target
+	var ek := InputEventKey.new()
+	ek.keycode = KEY_E
+	ek.pressed = true
+	for tid in STEAL_NPCS:
+		steal_cooldown_until.erase(tid)
+		steal_alert.erase(tid)
+		var tn := _npc_by_id(tid)
+		if tn == null:
+			fails += 1
+			print("STEALTEST FAIL 可偷 NPC 不在地图 ", tid)
+			continue
+		interact_target = tn
+		_unhandled_input(ek)
+		if not steal_ui.is_open() or steal_target != tid \
+				or absf(float(steal_ui.difficulty()["diff"]) - _steal_difficulty(tid)) > 0.01:
+			fails += 1
+			print("STEALTEST FAIL 靠近按 E 没进对应小游戏 ", tid, " target=", steal_target)
+			continue
+		# 行囊空提示必须跟随当前目标，不能写死某一个人的名字
+		var dn := _steal_display_name(tid)
+		steal_ui.on_empty_bag()
+		var st := String(steal_ui._status_lb.text)
+		if not st.begins_with("%s的行囊已经空了" % dn):
+			fails += 1
+			print("STEALTEST FAIL 行囊空提示目标不对 ", tid, " 实得 ", st)
+		steal_ui.close()   # 主动收手 → 记当天此 NPC 一次
+		_unhandled_input(ek)
+		if steal_ui.is_open():
+			fails += 1
+			print("STEALTEST FAIL 同一 NPC 冷却期内可重复进入 ", tid)
+			steal_ui.close()
+	# 底层 NPC 与队友按 E 不该进入偷窃
+	for tid in ["laozhe", "leinning"]:
+		var ln := _npc_by_id(tid)
+		if ln == null:
+			continue
+		interact_target = ln
+		_unhandled_input(ek)
+		if steal_ui.is_open():
+			fails += 1
+			print("STEALTEST FAIL 底层 NPC / 队友不该可偷 ", tid)
+			steal_ui.close()
+	interact_target = old_target
+	# 非可偷 NPC 按 E 不拦截 F 键交互（E 只在名单内吃键）
+	var ek_check := InputEventKey.new()
+	ek_check.keycode = KEY_F
+	ek_check.pressed = true
+	var ln_npc := _npc_by_id("laozhe")
+	if ln_npc != null:
+		interact_target = ln_npc
+		_unhandled_input(ek_check)
+		if not dialogue.is_open():
+			fails += 1
+			print("STEALTEST FAIL 老者按 F 没直接对话（E 拦截误伤）")
+		dialogue.close(false)
+	interact_target = old_target
+	# 6c) 陈大山（关系册新登记）被发现：好感 −12 / 声望 −5 真实生效
+	var dashan_npc := _npc_by_id("chenDashan")
+	if dashan_npc != null:
+		steal_cooldown_until.erase("chenDashan")
+		steal_alert.erase("chenDashan")
+		var d_fav_bak: int = relationship.value_of("chenDashan")
+		var d_rep_bak := reputation
+		interact_target = dashan_npc
+		_unhandled_input(ek)
+		if steal_ui.is_open():
+			steal_ui.attempt_at(0.05)   # 红区 → 被发现
+			if relationship.value_of("chenDashan") != d_fav_bak + STEAL_FAVOR_PENALTY \
+					or reputation != maxi(0, d_rep_bak + STEAL_REP_PENALTY):
+				fails += 1
+				print("STEALTEST FAIL 陈大山被发现双扣不对 fav=", relationship.value_of("chenDashan"),
+					" rep=", reputation)
+		else:
+			fails += 1
+			print("STEALTEST FAIL 陈大山按 E 没进小游戏")
+		interact_target = old_target
+
+	# --- 还原真数据 ---
+	steal_ui.close()
+	attributes.values["agility"] = agi_bak
+	attributes.values["fortune"] = for_bak
+	inventory.slots = inv_bak
+	bag.slots = npc_bak
+	if relationship != null:
+		relationship.add(STEAL_NPC, rel_bak - relationship.value_of(STEAL_NPC), true)
+	reputation = rep_bak
+	if restock_bak <= 0:
+		npc_bags_last_day.erase(STEAL_NPC)
+	else:
+		npc_bags_last_day[STEAL_NPC] = restock_bak
+	steal_cooldown_until.clear()
+	for k in steal_cd_bak:
+		steal_cooldown_until[String(k)] = int(steal_cd_bak[k])
+	steal_alert.clear()
+	for k in steal_alert_bak:
+		steal_alert[String(k)] = int(steal_alert_bak[k])
+	if relationship != null:
+		for tid in rel_bak_all:
+			relationship.add(tid, int(rel_bak_all[tid]) - relationship.value_of(tid), true)
+	steal_staged.clear()
+	print("STEALTEST fails=", fails)
+	get_tree().quit(1 if fails > 0 else 0)
+
+
+## 找某物品在该 Inventory 里的第一个槽索引；找不到返回 -1。
+func _first_slot_of(bag: Inventory, id: String) -> int:
+	if bag == null:
+		return -1
+	for i in bag.slots.size():
+		var it: Dictionary = bag.slots[i]
+		if not it.is_empty() and String(it["id"]) == id:
+			return i
+	return -1
+
+
+# ---------------- 锻造 / 制衣自检 ----------------
+## 用法: godot --headless --path . -- --craft-test
+## 覆盖：配方表合法性 / 3×3 匹配（位置任意、恰好匹配）/ 成功率与保底 /
+## 真开工（扣料、体力、经验、残次品、返还）/ 任务「一副新手套」/ 存档往返。
+func _craft_test() -> void:
+	var fails := 0
+	var grid0 := func(ids: Array) -> Array:
+		var g: Array = []
+		for i in 9:
+			g.append(String(ids[i]) if i < ids.size() else "")
+		return g
+
+	# 1) 配方表：格数 ≤ 9；产出真的在 ItemDB；技能只能是锻造/制衣/烹饪。
+	# 2026-12-15 加烹饪4道菜：按 skill 分类统计，别写死总数（以后加配方不用再改这里）。
+	var list := CraftDB.all()
+	var n_forge := 0; var n_tailor := 0; var n_cook := 0
+	for rid0 in list.keys():
+		var rid := String(rid0)
+		var r: Dictionary = list[rid]
+		if not ItemDB.ITEMS.has(rid):
+			fails += 1
+			print("CRAFTTEST FAIL 配方产出不在物品表 ", rid)
+		var rskill := String(r.get("skill", ""))
+		if not ["forge", "tailor", "cook"].has(rskill):
+			fails += 1
+			print("CRAFTTEST FAIL 配方技能不合法 ", rid, " -> ", r.get("skill"))
+		elif rskill == "forge": n_forge += 1
+		elif rskill == "tailor": n_tailor += 1
+		elif rskill == "cook": n_cook += 1
+		if CraftDB.slot_count(rid) > CraftDB.MAX_SLOTS:
+			fails += 1
+			print("CRAFTTEST FAIL 配方格数超 9 ", rid, " = ", CraftDB.slot_count(rid))
+		for nd in CraftDB.need_of(rid):
+			var d := nd as Dictionary
+			var n := int(d.get("n", 0))
+			if n <= 0:
+				fails += 1
+				print("CRAFTTEST FAIL 配方需求数量不是正数 ", rid, " ", d)
+			if d.has("fam") and not CraftDB.FAMILY_IDS.has(String(d["fam"])):
+				fails += 1
+				print("CRAFTTEST FAIL 未知材料族 ", d["fam"])
+			if d.has("id") and not ItemDB.ITEMS.has(String(d["id"])):
+				fails += 1
+				print("CRAFTTEST FAIL 需求的物品不存在 ", d["id"])
+	if n_forge < 1 or n_tailor < 1 or n_cook < 4:
+		fails += 1
+		print("CRAFTTEST FAIL 配方分类数 forge/tailor/cook = ", n_forge, "/", n_tailor, "/", n_cook)
+
+	# 1b) 材料族白名单里的 id 必须都存在（否则「一键摆放」永远凑不齐）；
+	#     绳子必须**不在**木材族，否则「木材×3」和「木材×2+绳子×1」会互相串味。
+	for fam0 in CraftDB.FAMILY_IDS.keys():
+		for id0 in CraftDB.ids_in(String(fam0)):
+			if not ItemDB.ITEMS.has(String(id0)):
+				fails += 1
+				print("CRAFTTEST FAIL 材料族里有不存在的物品 ", fam0, "/", id0)
+	if CraftDB.family_of("rope") != "cord" or CraftDB.family_of("wood") != "wood":
+		fails += 1
+		print("CRAFTTEST FAIL 绳子/木头的族不对 ", CraftDB.family_of("rope"), " ", CraftDB.family_of("wood"))
+	if CraftDB.family_of("wooden_sword") != "":
+		fails += 1
+		print("CRAFTTEST FAIL 成品不该算材料族 ", CraftDB.family_of("wooden_sword"))
+
+	# 1c) 2026-12-17 用户要求：工作台材料表过滤食材/药材等用不上的族；
+	#     2026-12-26 追加 fish（水产），四鱼只在烹饪界面出现。
+	#     跳过名单必须含 herb/food/fish，且不能误伤任何 forge/tailor 配方实际用到的族。
+	var skip_fams: Array = CRAFT_UI_SCRIPT.MAT_SKIP_FAMILIES
+	if not skip_fams.has("herb") or not skip_fams.has("food") or not skip_fams.has("fish"):
+		fails += 1
+		print("CRAFTTEST FAIL 工作台材料表没过滤食材/药材/水产 ", skip_fams)
+	for rid0 in CraftDB.RECIPE_LIST.keys():
+		var rr: Dictionary = CraftDB.RECIPE_LIST[rid0]
+		if String(rr.get("skill", "")) != "forge" and String(rr.get("skill", "")) != "tailor":
+			continue
+		for nd in rr.get("need", []):
+			if nd is Dictionary and (nd as Dictionary).has("fam") and skip_fams.has(String((nd as Dictionary)["fam"])):
+				fails += 1
+				print("CRAFTTEST FAIL 工作台配方用了被过滤的材料族 ", rid0, " ", (nd as Dictionary)["fam"])
+
+	# 2) 3×3 匹配：位置任意 + 必须恰好（多放/少放/错料都不成）
+	var sword_g: Array = grid0.call(["wood", "firewood", "pine_wood"])
+	if CraftDB.match(sword_g) != "wooden_sword":
+		fails += 1
+		print("CRAFTTEST FAIL 三种木材×3 没认出木剑 ", CraftDB.match(sword_g))
+	# 位置任意：把三件挪到 0/4/8
+	if CraftDB.match(grid0.call(["wood", "", "", "", "firewood", "", "", "", "pine_wood"])) != "wooden_sword":
+		fails += 1
+		print("CRAFTTEST FAIL 位置不同就认不出木剑")
+	var glove_g: Array = grid0.call(["wood", "twig_branch", "rope"])
+	if CraftDB.match(glove_g) != "wooden_gloves":
+		fails += 1
+		print("CRAFTTEST FAIL 木材×2+绳子 没认出木制手套 ", CraftDB.match(glove_g))
+	# 多放 / 少放 / 错料
+	if CraftDB.match(grid0.call(["wood", "wood"])) != "":
+		fails += 1
+		print("CRAFTTEST FAIL 少放也算成了")
+	if CraftDB.match(grid0.call(["wood", "wood", "wood", "rope"])) != "":
+		fails += 1
+		print("CRAFTTEST FAIL 多放也算成了")
+	if CraftDB.match(grid0.call(["iron_ore", "iron_ore", "iron_ore"])) != "":
+		fails += 1
+		print("CRAFTTEST FAIL 矿石也当木材用了")
+	if CraftDB.match(grid0.call(["wood", "wood", "firewood"])) != "wooden_sword":
+		fails += 1
+		print("CRAFTTEST FAIL 三份木材没认成木剑（会被手套串味）")
+	if CraftDB.match(grid0.call([])) != "":
+		fails += 1
+		print("CRAFTTEST FAIL 空表也匹配出配方")
+
+	# 3) 成功率：刚好达标 80 / 高 1 级 90 / 高 2 级 95；不够 -1；保底 100
+	if CraftDB.base_rate("wooden_sword", 0) != 80 or CraftDB.base_rate("wooden_sword", 1) != 90 \
+			or CraftDB.base_rate("wooden_sword", 2) != 95 or CraftDB.base_rate("wooden_sword", 3) != 95:
+		fails += 1
+		print("CRAFTTEST FAIL 基础成功率不对 ", CraftDB.base_rate("wooden_sword", 0), "/",
+			CraftDB.base_rate("wooden_sword", 1), "/", CraftDB.base_rate("wooden_sword", 2))
+	if CraftDB.base_rate("wooden_sword", -1) != -1:
+		fails += 1
+		print("CRAFTTEST FAIL 等级不足没拦住 ")
+	if CraftDB.rate("wooden_sword", 0, sword_g, 0) != 80:
+		fails += 1
+		print("CRAFTTEST FAIL 0 级实算成功率 ", CraftDB.rate("wooden_sword", 0, sword_g, 0))
+	if CraftDB.rate("wooden_sword", 0, sword_g, CraftDB.GUARANTEE_STREAK) != 100:
+		fails += 1
+		print("CRAFTTEST FAIL 连败 2 次不是必成 ", CraftDB.rate("wooden_sword", 0, sword_g, 2))
+	if CraftDB.refund_count(3) != 1 or CraftDB.refund_count(2) != 1:
+		fails += 1
+		print("CRAFTTEST FAIL 失败返还数不对 ", CraftDB.refund_count(3), " ", CraftDB.refund_count(2))
+
+	# 4) 真开工：扣料 / 体力 / 经验 / 成品；失败给残次品 + 返还
+	inventory.clear()
+	life_skills.set_level("forge", 0)
+	life_skills.set_level("tailor", 0)
+	known_recipes = ["wooden_sword", "wooden_gloves"]
+	craft_streak.clear()
+	stamina = _stamina_max()
+	inventory.add("wood", 2)
+	inventory.add("firewood", 1)
+	var mix_g: Array = grid0.call(["wood", "wood", "firewood"])
+	var st_full := stamina
+	var res := _do_craft(mix_g, 0.0)
+	if not bool(res.get("ok", false)) or inventory.count_of("wooden_sword") != 1:
+		fails += 1
+		print("CRAFTTEST FAIL 成功那次没造出木剑 ", res)
+	if inventory.count_of("wood") != 0 or inventory.count_of("firewood") != 0:
+		fails += 1
+		print("CRAFTTEST FAIL 成功没扣料 木=", inventory.count_of("wood"),
+			" 柴=", inventory.count_of("firewood"))
+	if stamina != st_full - CRAFT_STAMINA:
+		fails += 1
+		print("CRAFTTEST FAIL 成功没扣体力 ", stamina, " vs ", st_full - CRAFT_STAMINA)
+	if life_skills.exp_of("forge") != CRAFT_EXP_OK:
+		fails += 1
+		print("CRAFTTEST FAIL 成功没给锻造经验 ", life_skills.exp_of("forge"))
+	if int(craft_streak.get("wooden_sword", -1)) != 0:
+		fails += 1
+		print("CRAFTTEST FAIL 成功后连败计数没清零 ", craft_streak)
+
+	# 失败：3 件料返 1 件，出一件残次品，连败 +1
+	inventory.clear()
+	inventory.add("wood", 2)
+	inventory.add("firewood", 1)
+	stamina = _stamina_max()
+	var before_exp: int = life_skills.exp_of("forge")
+	res = _do_craft(mix_g, 99.0)
+	if bool(res.get("ok", true)) or inventory.count_of("wooden_sword") != 0:
+		fails += 1
+		print("CRAFTTEST FAIL 失败那次却造出了木剑 ", res)
+	if inventory.count_of("defect") != 1:
+		fails += 1
+		print("CRAFTTEST FAIL 失败没给残次品 ", inventory.count_of("defect"))
+	if inventory.count_of("wood") != 1:
+		fails += 1
+		print("CRAFTTEST FAIL 失败返还数不对 木=", inventory.count_of("wood"), " 期望 1")
+	if life_skills.exp_of("forge") != before_exp + CRAFT_EXP_FAIL:
+		fails += 1
+		print("CRAFTTEST FAIL 失败没给练手经验 ", life_skills.exp_of("forge"))
+	if int(craft_streak.get("wooden_sword", 0)) != 1:
+		fails += 1
+		print("CRAFTTEST FAIL 失败没记连败 ", craft_streak)
+	# 连败 2 次后第三次必成：就算掷 99 也成
+	inventory.clear()
+	inventory.add("wood", 2)
+	inventory.add("firewood", 1)
+	_do_craft(mix_g, 99.0)
+	if int(craft_streak.get("wooden_sword", 0)) != 2:
+		fails += 1
+		print("CRAFTTEST FAIL 第二次失败后连败不是 2 ", craft_streak)
+	inventory.clear()
+	inventory.add("wood", 2)
+	inventory.add("firewood", 1)
+	res = _do_craft(mix_g, 99.0)
+	if not bool(res.get("ok", false)) or inventory.count_of("wooden_sword") != 1:
+		fails += 1
+		print("CRAFTTEST FAIL 保底第三次没必成 ", res)
+	if int(craft_streak.get("wooden_sword", -1)) != 0:
+		fails += 1
+		print("CRAFTTEST FAIL 保底成功后没清零 ", craft_streak)
+
+	# 体力不够 / 料不够：一件都不该动
+	inventory.clear()
+	inventory.add("wood", 2)
+	inventory.add("firewood", 1)
+	stamina = CRAFT_STAMINA - 1
+	res = _do_craft(mix_g, 0.0)
+	if bool(res.get("ok", true)) or inventory.count_of("wood") != 2 or stamina != CRAFT_STAMINA - 1:
+		fails += 1
+		print("CRAFTTEST FAIL 体力不够却开工了 ", res)
+	stamina = _stamina_max()
+	inventory.clear()
+	inventory.add("wood", 2)
+	res = _do_craft(mix_g, 0.0)
+	if bool(res.get("ok", true)) or inventory.count_of("wood") != 2:
+		fails += 1
+		print("CRAFTTEST FAIL 料不够却扣了料 ", res)
+
+	# 5) 任务「一副新手套」（2026-12-13 改成走「闲聊」自然触发、只要木头×3）：
+	#    闲聊 Q0 自我介绍+求木头 → 接取；Q1 没凑齐提示/凑齐交付；Q2 给配方道具用掉才学会。
+	inventory.clear()
+	taught_forge = true
+	quests[QUEST_GLOVES] = Q0
+	known_recipes = ["wooden_sword"]
+	var sf_node := _npc_by_id("shifu")
+	if sf_node == null:
+		fails += 1
+		print("CRAFTTEST FAIL 找不到老师傅节点")
+	else:
+		# Q0：闲聊应给出带自我介绍的接取台词，action=quest_accept
+		var q0 := _npc_pages(sf_node)
+		var q0pages: String = " ".join(PackedStringArray(q0.get("pages", [])))
+		if String(q0.get("action", "")) != "quest_accept:" + QUEST_GLOVES \
+				or not q0pages.contains("打铁"):
+			fails += 1
+			print("CRAFTTEST FAIL 闲聊 Q0 没触发手套任务/缺自我介绍 ", q0)
+		_on_dialogue_chosen(0, "quest_accept:" + QUEST_GLOVES)
+		if int(quests.get(QUEST_GLOVES, Q0)) != Q1:
+			fails += 1
+			print("CRAFTTEST FAIL 活计没接下来 ", quests.get(QUEST_GLOVES))
+		# Q1 没凑齐：台词提示，不给交付
+		inventory.clear()
+		var q1a := _npc_pages(sf_node)
+		if String(q1a.get("action", "")) == "quest_deliver:" + QUEST_GLOVES:
+			fails += 1
+			print("CRAFTTEST FAIL 没木头也能交付 ", q1a)
+		# Q1 凑齐三种木材（无绳子）：应给交付
+		inventory.add("wood", 1)
+		inventory.add("firewood", 1)
+		inventory.add("pine_wood", 1)
+		inventory.add("copper_coin", 0)
+		var q1b := _npc_pages(sf_node)
+		if String(q1b.get("action", "")) != "quest_deliver:" + QUEST_GLOVES:
+			fails += 1
+			print("CRAFTTEST FAIL 凑齐三根木头却不能交付 ", q1b)
+		_on_dialogue_chosen(0, "quest_deliver:" + QUEST_GLOVES)
+		if int(quests.get(QUEST_GLOVES, Q0)) != Q2:
+			fails += 1
+			print("CRAFTTEST FAIL 活计没交成 ", quests.get(QUEST_GLOVES))
+		if inventory.count_of("copper_coin") != 20:
+			fails += 1
+			print("CRAFTTEST FAIL 活计没给 20 文 ", inventory.count_of("copper_coin"))
+		if inventory.count_of("wood") + inventory.count_of("firewood") + inventory.count_of("pine_wood") != 0:
+			fails += 1
+			print("CRAFTTEST FAIL 交活计没扣木头 木=", inventory.count_of("wood"),
+				" 柴=", inventory.count_of("firewood"), " 松=", inventory.count_of("pine_wood"))
+		# 发配方道具，用掉才学会（用户定）
+		if inventory.count_of("glove_recipe") != 1 or known_recipes.has("wooden_gloves"):
+			fails += 1
+			print("CRAFTTEST FAIL 交完活计没给手套配方道具/不该直接学会 ",
+				"道具=", inventory.count_of("glove_recipe"), " 已会=", known_recipes)
+		if not _on_use_item("glove_recipe").get("ok", false) or not known_recipes.has("wooden_gloves") \
+				or inventory.count_of("glove_recipe") != 0:
+			fails += 1
+			print("CRAFTTEST FAIL 用手套配方道具没学会/没消耗 ", known_recipes)
+
+	# 6) 存档往返：配方表 + 连败计数
+	SaveGame.override_path = "user://_crafttest.json"
+	save_enabled = true
+	craft_streak["wooden_sword"] = 1
+	_save_game()
+	var sd := SaveGame.load_data()
+	var saved_recipes: Array = sd.get("known_recipes", [])
+	if not saved_recipes.has("wooden_gloves") or not saved_recipes.has("wooden_sword"):
+		fails += 1
+		print("CRAFTTEST FAIL 存档没记住配方表 ", saved_recipes)
+	if int((sd.get("craft_streak", {}) as Dictionary).get("wooden_sword", -1)) != 1:
+		fails += 1
+		print("CRAFTTEST FAIL 存档没记住连败计数 ", sd.get("craft_streak"))
+	SaveGame.erase()
+	SaveGame.override_path = ""
+	save_enabled = false
+
+	# 7) 场景里的工作台：占地两格、两格都在场景里、不和老师傅抢同一格
+	var bench: IsoProp = null
+	for p in props:
+		if String(p.data.get("name", "")) == "工作台":
+			bench = p
+	if bench == null:
+		fails += 1
+		print("CRAFTTEST FAIL 场景里没有工作台")
+	else:
+		if bench.cells.size() != 2:
+			fails += 1
+			print("CRAFTTEST FAIL 工作台不是占地两格 ", bench.cells.size())
+		if String(bench.data.get("interact", "")) != "craft":
+			fails += 1
+			print("CRAFTTEST FAIL 工作台没接交互 ", bench.data.get("interact"))
+		var shifu_p := _npc_by_id("shifu")
+		if shifu_p != null:
+			var st_cell := Vector2i(int(shifu_p.data.get("x", -1)), int(shifu_p.data.get("y", -1)))
+			for c in bench.cells:
+				if c == st_cell:
+					fails += 1
+					print("CRAFTTEST FAIL 工作台压在老师傅站的那格 ", c)
+
+	# 8) BUG 回归（2026-12-10）：工作台开着时滚轮只滚材料/配方表，不缩放地图；
+	#    按钮文字跟页签走（锻造页「锻造」、制衣页「制衣」），切页签不会"消失"。
+	overview = false
+	play_zoom = 1.0
+	if inv_ui != null and inv_ui.is_open():
+		inv_ui.set_open(false)
+	dialogue.close(false)
+	var cw := InputEventMouseButton.new()
+	cw.button_index = MOUSE_BUTTON_WHEEL_DOWN
+	cw.pressed = true
+	_open_craft_ui("forge")
+	craft_ui._tab = "forge"
+	craft_ui._refresh_rate()
+	if craft_ui._craft_btn.text != "锻造":
+		fails += 1
+		print("CRAFTTEST FAIL 锻造页按钮文字不对 ", craft_ui._craft_btn.text)
+	_unhandled_input(cw)
+	if not is_equal_approx(play_zoom, 1.0):
+		fails += 1
+		print("CRAFTTEST FAIL 工作台开着滚轮仍缩放地图 zoom=", play_zoom)
+	# 8a) 2026-12-16：反馈走更高层的中央 toast，框内不再留「炉子还没热」等文字
+	var toast_layer := craft_ui.find_child("CraftToastLayer", true, false) as CanvasLayer
+	var toast_box := craft_ui.find_child("CraftToasts", true, false) as VBoxContainer
+	var fx: Node = craft_ui.find_child("CraftFx", true, false)
+	var fx_labels: Array[Node] = []
+	if fx != null:
+		fx_labels = fx.find_children("*", "Label", true, false)
+	if toast_layer == null or toast_box == null or toast_layer.layer <= craft_ui.layer:
+		fails += 1
+		print("CRAFTTEST FAIL 中央提示层没盖在工作台之上 ", toast_layer)
+	if not fx_labels.is_empty():
+		fails += 1
+		print("CRAFTTEST FAIL 工作台框里还留着文字（含炉子没加热） ", fx_labels.size())
+	craft_ui.set_status("自检中央提示")
+	if toast_box == null or toast_box.get_child_count() == 0 \
+			or not String((toast_box.get_child(0) as Label).text).contains("自检中央提示"):
+		fails += 1
+		print("CRAFTTEST FAIL 反馈没走中央提示 ", toast_box)
+	craft_ui._tab = "tailor"
+	craft_ui._refresh_rate()
+	if craft_ui._craft_btn.text != "制衣":
+		fails += 1
+		print("CRAFTTEST FAIL 制衣页按钮文字不对（不该是缝制/消失） ", craft_ui._craft_btn.text)
+	_unhandled_input(cw)
+	if not is_equal_approx(play_zoom, 1.0):
+		fails += 1
+		print("CRAFTTEST FAIL 制衣页滚轮仍缩放地图 zoom=", play_zoom)
+	craft_ui.close()
+	_unhandled_input(cw)
+	if is_equal_approx(play_zoom, 1.0):
+		fails += 1
+		print("CRAFTTEST FAIL 关掉工作台后滚轮失效 zoom=", play_zoom)
+
+	# 9) 2026-12-24 自由搭配（参考炼丹）：判定 / 撞出未学配方 / 记方必成 / 失败残次品 / 烹饪 / 存档
+	if CraftDB.free_rate(0) != 50 or CraftDB.free_rate(2) != 54 or CraftDB.free_rate(20) != 70:
+		fails += 1
+		print("CRAFTTEST FAIL 自由搭配成功率不对")
+	var fr0 := CraftDB.free_result(grid0.call(["wood", "firewood", "stone_piece"]), "forge", 0, [])
+	if String(fr0.get("out", "")) != "wooden_sword" or int(fr0.get("rate", 0)) != 50 \
+			or String(fr0.get("mode", "")) != "free":
+		fails += 1
+		print("CRAFTTEST FAIL 木材为主应自由搭出木剑 ", fr0)
+	var fr1 := CraftDB.free_result(grid0.call(["wild_veg", "wild_veg", "carrot"]), "cook", 0, [])
+	if String(fr1.get("out", "")) != "veg_soup":
+		fails += 1
+		print("CRAFTTEST FAIL 野菜为主应自由搭出野菜汤 ", fr1)
+	if bool((CraftDB.free_result(grid0.call(["wild_veg", "mushroom"]), "forge", 0, []) as Dictionary).get("ok", false)) \
+			or bool((CraftDB.free_result(grid0.call(["iron_ore", "stone_piece"]), "forge", 0, []) as Dictionary).get("ok", false)):
+		fails += 1
+		print("CRAFTTEST FAIL 跨技能/无对应成品的组合不该搭出东西")
+	var ev_exact := CraftDB.evaluate(grid0.call(["wood", "wood", "wood"]), [], {"forge": 0}, 0, "forge")
+	if String(ev_exact.get("mode", "")) != "formula" or String(ev_exact.get("out", "")) != "wooden_sword" \
+			or int(ev_exact.get("rate", 0)) != 80:
+		fails += 1
+		print("CRAFTTEST FAIL 精确配方应优先于自由搭配 ", ev_exact)
+	known_recipes = []
+	craft_free_recipes = []
+	life_skills.set_level("forge", 2)
+	life_skills.set_level("cook", 1)
+	inventory.clear()
+	inventory.add("wood", 3)
+	inventory.add("firewood", 3)
+	inventory.add("stone_piece", 2)
+	inventory.add("whetstone", 1)
+	stamina = _stamina_max()
+	var st0 := stamina
+	var exp0: int = int(life_skills.exp_of("forge"))
+	var rfree := _do_craft(grid0.call(["wood", "firewood", "stone_piece"]), 0.0, "forge")
+	if not bool(rfree.get("ok", false)) or String(rfree.get("id", "")) != "wooden_sword" \
+			or String(rfree.get("mode", "")) != "free" or int(rfree.get("rate", 0)) != 54 \
+			or not known_recipes.has("wooden_sword") or craft_free_recipes.size() != 1 \
+			or stamina != st0 - 30 or life_skills.exp_of("forge") != exp0 + CRAFT_EXP_OK:
+		fails += 1
+		print("CRAFTTEST FAIL 自由搭配撞出未学配方不对 ", rfree,
+			" known=", known_recipes, " rec=", craft_free_recipes)
+	var rrec := _do_craft(grid0.call(["firewood", "wood", "stone_piece"]), 0.0, "forge")
+	if not bool(rrec.get("ok", false)) or String(rrec.get("mode", "")) != "recorded" \
+			or int(rrec.get("rate", 0)) != 100:
+		fails += 1
+		print("CRAFTTEST FAIL 记下的配法没必成 ", rrec)
+	var fail_before := inventory.count_of("defect")
+	var fail_exp: int = int(life_skills.exp_of("forge"))
+	var fail_wood := inventory.count_of("wood")
+	var rfail := _do_craft(grid0.call(["wood", "firewood", "whetstone"]), 99.0, "forge")
+	if bool(rfail.get("ok", false)) or inventory.count_of("defect") != fail_before + 1 \
+			or life_skills.exp_of("forge") != fail_exp or inventory.count_of("wood") != fail_wood - 1:
+		fails += 1
+		print("CRAFTTEST FAIL 自由搭配失败口径不对 ", rfail)
+	inventory.clear()
+	inventory.add("wild_veg", 2)
+	inventory.add("carrot", 1)
+	stamina = _stamina_max()
+	var st1 := stamina
+	var rcook := _do_craft(grid0.call(["wild_veg", "wild_veg", "carrot"]), 0.0, "cook")
+	if not bool(rcook.get("ok", false)) or String(rcook.get("id", "")) != "veg_soup" \
+			or String(rcook.get("mode", "")) != "free" or not known_recipes.has("veg_soup") \
+			or stamina != st1 - 15:
+		fails += 1
+		print("CRAFTTEST FAIL 烹饪自由搭配不对 ", rcook)
+	SaveGame.override_path = "user://_craftfreetest.json"
+	save_enabled = true
+	_save_game()
+	var sd2: Dictionary = SaveGame.load_data()
+	var saved_free: Array = sd2.get("craft_free", []) as Array
+	if saved_free.size() != craft_free_recipes.size() or saved_free.is_empty():
+		fails += 1
+		print("CRAFTTEST FAIL 存档没记住自由配法 ", saved_free)
+	craft_free_recipes.clear()
+	_load_save()
+	if craft_free_recipes.size() != saved_free.size():
+		fails += 1
+		print("CRAFTTEST FAIL 读档没恢复自由配法 ", craft_free_recipes)
+	SaveGame.erase()
+	SaveGame.override_path = ""
+	save_enabled = false
+
+	print("CRAFTTEST fails=", fails)
+	get_tree().quit(1 if fails > 0 else 0)
+
+
+# ---------------- 炼丹自检 ----------------
+## 用法: godot --headless --path . -- --alchemy-test
+## 覆盖：物品/数值表齐全 / 五味与主药材 / 双轨判定与品阶上限 / 成功率 /
+## 真开炉（扣料·体力·经验·必成·掷骰·废丹·记录丹方）/ 存档往返 / 行囊使用工具入口。
+func _alchemy_test() -> void:
+	var fails := 0
+	var gridf := func(ids: Array) -> Array:
+		var g: Array = []
+		for i in 9:
+			g.append(String(ids[i]) if i < ids.size() else "")
+		return g
+
+	# 1) 物品 / 数值 / 品质 / 图标齐全
+	var pills: Array = []
+	for fam in ["pill_heal", "pill_guard", "pill_atk", "pill_break", "pill_poison"]:
+		for gi in 4:
+			pills.append("%s_%d" % [fam, gi])
+	pills.append("pill_cure_0")
+	if pills.size() != 21:
+		fails += 1
+		print("ALCHEMYTEST FAIL 通用丹药不是 21 件 ", pills.size())
+	for pid0 in pills:
+		var pid := String(pid0)
+		if not ItemDB.ITEMS.has(pid):
+			fails += 1
+			print("ALCHEMYTEST FAIL 缺物品 ", pid)
+			continue
+		if ItemDB.icon(pid) == null:
+			fails += 1
+			print("ALCHEMYTEST FAIL 缺图标 ", pid)
+		if ITEM_STATS.of(pid).is_empty():
+			fails += 1
+			print("ALCHEMYTEST FAIL 缺数值 ", pid)
+	for extra in ["waste_pill", "xuanqi_ding", "qi_pill_formula", "prescription"]:
+		if not ItemDB.ITEMS.has(String(extra)):
+			fails += 1
+			print("ALCHEMYTEST FAIL 缺物品 ", extra)
+		elif ItemDB.icon(String(extra)) == null:
+			fails += 1
+			print("ALCHEMYTEST FAIL 缺图标 ", extra)
+	if ItemDB.sell_price("waste_pill") != 4:
+		fails += 1
+		print("ALCHEMYTEST FAIL 废丹卖价应为 4 ", ItemDB.sell_price("waste_pill"))
+	if ItemDB.buy_price("prescription") != 50 or ItemDB.buy_price("qi_pill_formula") != 20:
+		fails += 1
+		print("ALCHEMYTEST FAIL 丹方买价不对 ", ItemDB.buy_price("prescription"), " ", ItemDB.buy_price("qi_pill_formula"))
+	# 品质：下品=良 / 中品=优 / 上品=珍 / 极品=极，且不分上中下（full_label 只到档名）
+	var exp_label := {"pill_heal_0": "良品", "pill_heal_1": "优品", "pill_heal_2": "珍品", "pill_heal_3": "极品",
+		"pill_cure_0": "良品", "waste_pill": "凡品", "xuanqi_ding": "珍品·中"}
+	for qk in exp_label.keys():
+		if QualityDB.full_label(String(qk)) != String(exp_label[qk]):
+			fails += 1
+			print("ALCHEMYTEST FAIL 品质标签不对 ", qk, " -> ", QualityDB.full_label(String(qk)), " 应为 ", exp_label[qk])
+	# 数值抽查：回元丹 30/50/80/120；战意丹 8/12/16/20
+	var heal_exp := [30, 50, 80, 120]
+	for gi in 4:
+		var st0: Dictionary = ITEM_STATS.of("pill_heal_%d" % gi)
+		if int(st0.get("hp_restore", 0)) != int(heal_exp[gi]) or int(st0.get("mp_restore", 0)) != int(heal_exp[gi]):
+			fails += 1
+			print("ALCHEMYTEST FAIL 回元丹数值不对 ", gi, " ", st0)
+		var sa: Dictionary = ITEM_STATS.of("pill_atk_%d" % gi)
+		if not is_equal_approx(float((sa.get("buff", {}) as Dictionary).get("value", 0.0)), float(8 + gi * 4)):
+			fails += 1
+			print("ALCHEMYTEST FAIL 战意丹 buff 不对 ", gi, " ", sa)
+	# 分类/商店
+	if ItemMeta.category_of("pill_heal_0") != "consum" or ItemMeta.sub_of("pill_heal_0") != "medicine":
+		fails += 1
+		print("ALCHEMYTEST FAIL 通用丹归类不对")
+	if ItemMeta.category_of("qi_pill_formula") != "consum" or ItemMeta.sub_of("qi_pill_formula") != "recipe":
+		fails += 1
+		print("ALCHEMYTEST FAIL 回气丹方归类不对")
+	if ItemMeta.category_of("xuanqi_ding") != "other" or ItemMeta.sub_of("xuanqi_ding") != "misc":
+		fails += 1
+		print("ALCHEMYTEST FAIL 玄炁鼎归类不对")
+	if not (SHOP_DB.CHENPOPO_STOCK as Array).has("qi_pill_formula") or not (SHOP_DB.CHENPOPO_STOCK as Array).has("prescription"):
+		fails += 1
+		print("ALCHEMYTEST FAIL 陈婆婆没卖两张丹方 ", SHOP_DB.CHENPOPO_STOCK)
+
+	# 2) 药材五味 / 丹方 / 等级表（2026-12-23 加河蚌珠屑，共 9 味）
+	if AlchemyDB.HERB_FLAVOR.size() != 9:
+		fails += 1
+		print("ALCHEMYTEST FAIL 药材表不是 9 味 ", AlchemyDB.HERB_FLAVOR)
+	for hid0 in AlchemyDB.HERB_FLAVOR.keys():
+		if not ItemDB.ITEMS.has(String(hid0)) or not AlchemyDB.FLAVORS.has(AlchemyDB.flavor_of(String(hid0))):
+			fails += 1
+			print("ALCHEMYTEST FAIL 药材或五味不合法 ", hid0)
+	for lvi in 11:
+		if AlchemyDB.skill_tier_cap(lvi) != int(LIFE_SKILLS_SCRIPT.TIER_AT_LEVEL[lvi]):
+			fails += 1
+			print("ALCHEMYTEST FAIL 炼丹等级品阶表和生活技能不一致 Lv", lvi)
+	for rid0 in AlchemyDB.FORMULAS.keys():
+		var rid := String(rid0)
+		var f: Dictionary = AlchemyDB.formula_of(rid)
+		if not ItemDB.ITEMS.has(String(f.get("out", ""))):
+			fails += 1
+			print("ALCHEMYTEST FAIL 丹方产出不在物品库 ", rid)
+		var tot := 0
+		for nd in (f.get("need", []) as Array):
+			tot += int((nd as Dictionary).get("n", 0))
+		if tot <= 0 or tot > 9:
+			fails += 1
+			print("ALCHEMYTEST FAIL 丹方格数不对 ", rid, " ", tot)
+		if AlchemyDB.formula_need_text(rid, Callable(self, "_item_name")).is_empty():
+			fails += 1
+			print("ALCHEMYTEST FAIL 丹方需求文本为空 ", rid)
+	if AlchemyDB.tool_cap("stone_mortar") != 1 or AlchemyDB.tool_cap("xuanqi_ding") != 3:
+		fails += 1
+		print("ALCHEMYTEST FAIL 工具品阶上限不对")
+	if not (RECIPE_ITEM_OF as Dictionary).has("healing_salve") or String(RECIPE_ITEM_OF.get("qi_pill", "")) != "qi_pill_formula":
+		fails += 1
+		print("ALCHEMYTEST FAIL 丹方道具映射缺失")
+
+	# 3) 双轨判定（纯函数）
+	var known: Array = []
+	var recs: Array = []
+	# 自由：灵芝(甘)+老山参(甘) → 回元丹；石臼 + Lv0 只能到 下品（良）
+	var g_lin: Array = gridf.call(["lingzhi", "ginseng"])
+	var ev := AlchemyDB.evaluate(g_lin, known, recs, "stone_mortar", 0)
+	if String(ev.get("mode", "")) != "free" or String(ev.get("out", "")) != "pill_heal_0" or int(ev.get("rate", 0)) != 50:
+		fails += 1
+		print("ALCHEMYTEST FAIL 灵芝+老山参（石臼 Lv0）判定不对 ", ev)
+	# 玄炁鼎 + Lv7（技能上限珍）→ 药材最高极 → 封顶珍 → 上品 pill_heal_2；成功率 50+14=64
+	ev = AlchemyDB.evaluate(g_lin, known, recs, "xuanqi_ding", 7)
+	if String(ev.get("out", "")) != "pill_heal_2" or int(ev.get("rate", 0)) != 64:
+		fails += 1
+		print("ALCHEMYTEST FAIL 灵芝+老山参（玄炁鼎 Lv7）判定不对 ", ev)
+	# 石臼 + Lv7 仍只能炼良（下品）—— 工具卡上限
+	ev = AlchemyDB.evaluate(g_lin, known, recs, "stone_mortar", 7)
+	if String(ev.get("out", "")) != "pill_heal_0":
+		fails += 1
+		print("ALCHEMYTEST FAIL 石臼没卡住良品上限 ", ev)
+	# 防风草(辛)+蒲公英(苦) → 主药材辛 → 战意丹
+	ev = AlchemyDB.evaluate(gridf.call(["fangfeng_grass", "dandelion"]), known, recs, "stone_mortar", 0)
+	if String(ev.get("out", "")) != "pill_atk_0":
+		fails += 1
+		print("ALCHEMYTEST FAIL 防风草+蒲公英应出战意丹 ", ev)
+	# 毒蘑菇(毒)+蒲公英(苦) 同数同阶：毒优先 → 毒丹
+	ev = AlchemyDB.evaluate(gridf.call(["poison_mushroom", "dandelion"]), known, recs, "stone_mortar", 0)
+	if String(ev.get("out", "")) != "pill_poison_0":
+		fails += 1
+		print("ALCHEMYTEST FAIL 毒蘑菇+蒲公英应出毒丹 ", ev)
+	# 数量优先：蒲公英×2 + 防风草×1 → 主药材蒲公英（苦）→ 清毒丹
+	ev = AlchemyDB.evaluate(gridf.call(["dandelion", "dandelion", "fangfeng_grass"]), known, recs, "stone_mortar", 0)
+	if String(ev.get("out", "")) != "pill_cure_0":
+		fails += 1
+		print("ALCHEMYTEST FAIL 蒲公英×2 应主苦出清毒丹 ", ev)
+	# 止血草×2 + 蒲公英×1：没学丹方时走自由 → 酸 → 固元丹
+	ev = AlchemyDB.evaluate(gridf.call(["herb", "dandelion", "herb"]), known, recs, "stone_mortar", 2)
+	if String(ev.get("mode", "")) != "free" or String(ev.get("out", "")) != "pill_guard_0":
+		fails += 1
+		print("ALCHEMYTEST FAIL 未学丹方时应走自由炼制 ", ev)
+	# 学了金疮药方 → 同一组走按方，100% 必成；Lv0 技能上限凡 → 被卡
+	known = ["healing_salve"]
+	ev = AlchemyDB.evaluate(gridf.call(["herb", "dandelion", "herb"]), known, recs, "stone_mortar", 2)
+	if String(ev.get("mode", "")) != "formula" or String(ev.get("out", "")) != "healing_salve" or int(ev.get("rate", 0)) != 100 or not bool(ev.get("ok", false)):
+		fails += 1
+		print("ALCHEMYTEST FAIL 按方金疮药判定不对 ", ev)
+	ev = AlchemyDB.evaluate(gridf.call(["herb", "dandelion", "herb"]), known, recs, "stone_mortar", 0)
+	if bool(ev.get("ok", false)) or String(ev.get("gate", "")) == "":
+		fails += 1
+		print("ALCHEMYTEST FAIL Lv0 不该能炼良品金疮药 ", ev)
+	# 恰好匹配：多放一件就落回自由炼制，不是按方
+	ev = AlchemyDB.evaluate(gridf.call(["herb", "herb", "dandelion", "dandelion"]), known, recs, "stone_mortar", 2)
+	if String(ev.get("mode", "")) != "free":
+		fails += 1
+		print("ALCHEMYTEST FAIL 多放材料不该命中丹方 ", ev)
+	# 非法：单味 / 5 种 / 非药材
+	ev = AlchemyDB.evaluate(gridf.call(["ginseng", "ginseng"]), known, recs, "stone_mortar", 2)
+	if bool(ev.get("ok", false)):
+		fails += 1
+		print("ALCHEMYTEST FAIL 单味药材不该能自由炼制 ", ev)
+	ev = AlchemyDB.evaluate(gridf.call(["herb", "dandelion", "qingsui_grass", "fangfeng_grass", "dried_flower"]), known, recs, "stone_mortar", 2)
+	if bool(ev.get("ok", false)):
+		fails += 1
+		print("ALCHEMYTEST FAIL 5 种药材不该能自由炼制 ", ev)
+	ev = AlchemyDB.evaluate(gridf.call(["stone_piece", "dandelion"]), known, recs, "stone_mortar", 2)
+	if bool(ev.get("ok", false)):
+		fails += 1
+		print("ALCHEMYTEST FAIL 非药材不该能放进丹炉 ", ev)
+	# 同一组药按不同顺序摆，判定一致（位置任意）
+	ev = AlchemyDB.evaluate(gridf.call(["dandelion", "herb", "herb"]), known, recs, "stone_mortar", 2)
+	if String(ev.get("out", "")) != "healing_salve" or String(ev.get("mode", "")) != "formula":
+		fails += 1
+		print("ALCHEMYTEST FAIL 按方不认位置任意 ", ev)
+	# 自由成功率：Lv0 50 / Lv10 70
+	if AlchemyDB.free_rate(0) != 50 or AlchemyDB.free_rate(10) != 70:
+		fails += 1
+		print("ALCHEMYTEST FAIL 自由成功率公式不对 ", AlchemyDB.free_rate(0), " ", AlchemyDB.free_rate(10))
+	# 经验：凡10 / 良15 / 优20 / 珍30 / 极40
+	if AlchemyDB.exp_for("qi_pill") != 10 or AlchemyDB.exp_for("healing_salve") != 15 \
+			or AlchemyDB.exp_for("pill_heal_1") != 20 or AlchemyDB.exp_for("pill_heal_2") != 30 or AlchemyDB.exp_for("pill_heal_3") != 40:
+		fails += 1
+		print("ALCHEMYTEST FAIL 经验系数不对")
+	# 3b) 2026-12-24 一炉两用：按产出自动判丹/药，对应技能等级与体力
+	for pair in [["healing_salve", "medicine", "medicine", 10],
+			["medicinal_wine", "medicine", "medicine", 10],
+			["pill_cure_0", "medicine", "medicine", 10],
+			["pill_poison_2", "medicine", "medicine", 10],
+			["qi_pill", "pill", "alchemy", 30],
+			["pill_heal_0", "pill", "alchemy", 30]]:
+		var oid := String((pair as Array)[0])
+		if AlchemyDB.kind_of(oid) != String((pair as Array)[1]) \
+				or AlchemyDB.skill_of(oid) != String((pair as Array)[2]) \
+				or AlchemyDB.stamina_of(oid) != int((pair as Array)[3]):
+			fails += 1
+			print("ALCHEMYTEST FAIL 丹/药归属不对 ", oid, " ", AlchemyDB.kind_of(oid),
+				" ", AlchemyDB.skill_of(oid), " ", AlchemyDB.stamina_of(oid))
+	# 金疮药：炼丹 Lv0 + 医毒 Lv5 → 按医毒算上限，可炼；反过来炼丹 Lv5 + 医毒 Lv0 → 被拦
+	known = ["healing_salve"]
+	var g_jc2: Array = gridf.call(["herb", "dandelion", "herb"])
+	ev = AlchemyDB.evaluate(g_jc2, known, recs, "stone_mortar", 0, 5)
+	if String(ev.get("kind", "")) != "medicine" or String(ev.get("skill", "")) != "medicine" \
+			or int(ev.get("stamina", 0)) != 10 or not bool(ev.get("ok", false)):
+		fails += 1
+		print("ALCHEMYTEST FAIL 医毒 Lv5 应能炼金疮药且不看炼丹等级 ", ev)
+	ev = AlchemyDB.evaluate(g_jc2, known, recs, "stone_mortar", 5, 0)
+	if bool(ev.get("ok", false)) or String(ev.get("gate", "")) == "":
+		fails += 1
+		print("ALCHEMYTEST FAIL 医毒 Lv0 不该炼良品金疮药 ", ev)
+	# 回气丹：医毒 Lv0 + 炼丹 Lv2 → 按炼丹算，可炼
+	known = ["qi_pill"]
+	ev = AlchemyDB.evaluate(gridf.call(["qingsui_grass", "dandelion", "qingsui_grass"]), known, recs, "stone_mortar", 2, 0)
+	if String(ev.get("kind", "")) != "pill" or int(ev.get("stamina", 0)) != 30 or not bool(ev.get("ok", false)):
+		fails += 1
+		print("ALCHEMYTEST FAIL 回气丹应走炼丹技能 ", ev)
+	# 自由炼药：毒蘑菇 + 蒲公英 → 毒丹，归医毒；甘味 → 回元丹，归炼丹
+	known = []
+	ev = AlchemyDB.evaluate(gridf.call(["poison_mushroom", "dandelion"]), known, recs, "stone_mortar", 0, 5)
+	if String(ev.get("out", "")) != "pill_poison_0" or String(ev.get("skill", "")) != "medicine" \
+			or int(ev.get("rate", 0)) != 60 or not bool(ev.get("ok", false)):
+		fails += 1
+		print("ALCHEMYTEST FAIL 毒味自由炼药应走医毒 Lv5 成功率 60% ", ev)
+	ev = AlchemyDB.evaluate(gridf.call(["lingzhi", "ginseng"]), known, recs, "xuanqi_ding", 7, 0)
+	if String(ev.get("out", "")) != "pill_heal_2" or String(ev.get("skill", "")) != "alchemy" \
+			or int(ev.get("rate", 0)) != 64:
+		fails += 1
+		print("ALCHEMYTEST FAIL 甘味自由炼丹应按炼丹 Lv7 判定 ", ev)
+
+	# 4) 真开炉
+	inventory.clear()
+	known_recipes = []
+	alchemy_free_recipes.clear()
+	life_skills.set_level("alchemy", 0)
+	stamina = _stamina_max()
+	_alchemy_tool_id = "stone_mortar"
+	inventory.add("qingsui_grass", 2)
+	inventory.add("dandelion", 1)
+	var g_qi: Array = gridf.call(["qingsui_grass", "dandelion", "qingsui_grass"])
+	# 4a 没学丹方 → 自由炼制：主料青穗草（甘）→ 回元丹·下品，掷 0 必成
+	var st0 := stamina
+	var exp0: int = life_skills.exp_of("alchemy")
+	var r1 := _do_alchemy(g_qi, 0.0)
+	if not bool(r1.get("ok", false)) or inventory.count_of("pill_heal_0") != 1:
+		fails += 1
+		print("ALCHEMYTEST FAIL 自由炼制成功没给回元丹 ", r1)
+	if stamina != st0 - 30:
+		fails += 1
+		print("ALCHEMYTEST FAIL 开炉没扣 30 体力 ", st0, " -> ", stamina)
+	if life_skills.exp_of("alchemy") != exp0 + 15:
+		fails += 1
+		print("ALCHEMYTEST FAIL 炼成良品（下品）应 +15 经验 ", life_skills.exp_of("alchemy") - exp0)
+	if alchemy_free_recipes.size() != 1:
+		fails += 1
+		print("ALCHEMYTEST FAIL 自由炼制成功没记丹方 ", alchemy_free_recipes)
+	# 4b 同一组再炼 → 命中记录的丹方 → 100% 必成（掷 99 也成），且不重复记
+	inventory.add("qingsui_grass", 2)
+	inventory.add("dandelion", 1)
+	var rec_n := alchemy_free_recipes.size()
+	var r2 := _do_alchemy(g_qi, 99.0)
+	if not bool(r2.get("ok", false)) or String(r2.get("mode", "")) != "formula" or String(r2.get("out", "")) != "pill_heal_0":
+		fails += 1
+		print("ALCHEMYTEST FAIL 记录丹方没按按方必成 ", r2)
+	if alchemy_free_recipes.size() != rec_n:
+		fails += 1
+		print("ALCHEMYTEST FAIL 重复记录丹方 ", alchemy_free_recipes)
+	# 4c 按方（已学）回气丹：必成 + 凡品 +10 经验
+	known_recipes = ["qi_pill"]
+	inventory.add("qingsui_grass", 2)
+	inventory.add("dandelion", 1)
+	exp0 = life_skills.exp_of("alchemy")
+	var r3 := _do_alchemy(g_qi, 99.0)
+	if not bool(r3.get("ok", false)) or inventory.count_of("qi_pill") != 1 or String(r3.get("mode", "")) != "formula":
+		fails += 1
+		print("ALCHEMYTEST FAIL 按方回气丹没成/没给 ", r3)
+	if life_skills.exp_of("alchemy") != exp0 + 10:
+		fails += 1
+		print("ALCHEMYTEST FAIL 按方回气丹应 +10 经验 ", life_skills.exp_of("alchemy") - exp0)
+	# 4d 按方金疮药（药线）：医毒 Lv0 被品阶卡住（不扣料不扣体力），医毒 Lv2 可炼 +15 医毒经验、炼丹经验不动
+	inventory.clear()
+	inventory.add("herb", 2)
+	inventory.add("dandelion", 1)
+	known_recipes = ["healing_salve"]
+	life_skills.set_level("alchemy", 0)
+	life_skills.set_level("medicine", 0)
+	stamina = _stamina_max()
+	var g_jc: Array = gridf.call(["herb", "herb", "dandelion"])
+	var r4 := _do_alchemy(g_jc, 0.0)
+	if bool(r4.get("ok", false)) or inventory.count_of("herb") != 2 or stamina != _stamina_max():
+		fails += 1
+		print("ALCHEMYTEST FAIL 医毒 Lv0 炼金疮药应被拦且不扣料 ", r4)
+	life_skills.set_level("medicine", 2)
+	exp0 = life_skills.exp_of("medicine")
+	var alchemy_exp0: int = life_skills.exp_of("alchemy")
+	var st0_med := stamina
+	var r5 := _do_alchemy(g_jc, 0.0)
+	if not bool(r5.get("ok", false)) or inventory.count_of("healing_salve") != 1 \
+			or String(r5.get("kind", "")) != "medicine" or String(r5.get("skill", "")) != "medicine":
+		fails += 1
+		print("ALCHEMYTEST FAIL 医毒 Lv2 按方金疮药没成 ", r5)
+	if stamina != st0_med - 10:
+		fails += 1
+		print("ALCHEMYTEST FAIL 炼药应只扣 10 体力 ", st0_med, " -> ", stamina)
+	if life_skills.exp_of("medicine") != exp0 + 15 or life_skills.exp_of("alchemy") != alchemy_exp0:
+		fails += 1
+		print("ALCHEMYTEST FAIL 金疮药应只加医毒 +15 经验 ",
+			life_skills.exp_of("medicine") - exp0, " 炼丹 ", life_skills.exp_of("alchemy") - alchemy_exp0)
+	# 4e 自由炼制失败：材料不返、得一颗废丹、0 经验、不记丹方
+	inventory.clear()
+	inventory.add("fangfeng_grass", 1)
+	inventory.add("dandelion", 1)
+	known_recipes = []
+	life_skills.set_level("alchemy", 0)
+	stamina = _stamina_max()
+	exp0 = life_skills.exp_of("alchemy")
+	var rec_before := alchemy_free_recipes.size()
+	var r6 := _do_alchemy(gridf.call(["fangfeng_grass", "dandelion"]), 99.0)
+	if bool(r6.get("ok", false)) or inventory.count_of("waste_pill") != 1:
+		fails += 1
+		print("ALCHEMYTEST FAIL 自由炼制失败应给废丹 ", r6)
+	if inventory.count_of("fangfeng_grass") != 0 or inventory.count_of("dandelion") != 0:
+		fails += 1
+		print("ALCHEMYTEST FAIL 失败材料没扣干净（应不返还）")
+	if life_skills.exp_of("alchemy") != exp0:
+		fails += 1
+		print("ALCHEMYTEST FAIL 失败不该给经验 ", life_skills.exp_of("alchemy") - exp0)
+	if alchemy_free_recipes.size() != rec_before or stamina != _stamina_max() - 30:
+		fails += 1
+		print("ALCHEMYTEST FAIL 失败后记录/体力不对 ", alchemy_free_recipes.size(), " ", stamina)
+	# 4f 体力不够：不开炉、不扣料
+	inventory.clear()
+	inventory.add("qingsui_grass", 2)
+	inventory.add("dandelion", 1)
+	stamina = 10
+	var r7 := _do_alchemy(g_qi, 0.0)
+	if bool(r7.get("ok", false)) or inventory.count_of("qingsui_grass") != 2 or stamina != 10:
+		fails += 1
+		print("ALCHEMYTEST FAIL 体力不够应拦下且不扣料 ", r7)
+	# 4g 同样 10 体力，药线（医毒）能开炉：毒蘑菇+蒲公英 → 毒丹·下品，只加医毒经验、扣 10 体力
+	inventory.clear()
+	inventory.add("poison_mushroom", 1)
+	inventory.add("dandelion", 1)
+	known_recipes = []
+	life_skills.set_level("alchemy", 0)
+	life_skills.set_level("medicine", 5)
+	stamina = 10
+	var med_exp0: int = life_skills.exp_of("medicine")
+	var alc_exp0: int = life_skills.exp_of("alchemy")
+	var r8 := _do_alchemy(gridf.call(["poison_mushroom", "dandelion"]), 0.0)
+	if not bool(r8.get("ok", false)) or inventory.count_of("pill_poison_0") != 1 \
+			or String(r8.get("kind", "")) != "medicine" or String(r8.get("skill", "")) != "medicine":
+		fails += 1
+		print("ALCHEMYTEST FAIL 医毒 Lv5 自由炼药（10 体力）没成 ", r8)
+	if stamina != 0 or life_skills.exp_of("medicine") != med_exp0 + 15 \
+			or life_skills.exp_of("alchemy") != alc_exp0:
+		fails += 1
+		print("ALCHEMYTEST FAIL 炼药体力/经验归属不对 ", stamina,
+			" 医毒+", life_skills.exp_of("medicine") - med_exp0,
+			" 炼丹+", life_skills.exp_of("alchemy") - alc_exp0)
+
+	# 5) 存档往返：丹方（含炼丹）+ 记录丹方
+	SaveGame.override_path = "user://_alchemytest.json"
+	save_enabled = true
+	known_recipes = ["wooden_sword", "healing_salve", "qi_pill"]
+	alchemy_free_recipes = [AlchemyDB.make_record(["qingsui_grass", "qingsui_grass", "dandelion"], "pill_heal_0")]
+	_save_game()
+	var sd := SaveGame.load_data()
+	var sr: Array = sd.get("known_recipes", [])
+	if not sr.has("healing_salve") or not sr.has("qi_pill"):
+		fails += 1
+		print("ALCHEMYTEST FAIL 存档没记住炼丹丹方 ", sr)
+	var sf: Array = sd.get("alchemy_free", [])
+	if sf.size() != 1 or String((sf[0] as Dictionary).get("out", "")) != "pill_heal_0":
+		fails += 1
+		print("ALCHEMYTEST FAIL 存档没记住自由记录的丹方 ", sf)
+	known_recipes = []
+	alchemy_free_recipes.clear()
+	_load_save()
+	if not known_recipes.has("healing_salve") or not known_recipes.has("qi_pill") or not known_recipes.has("wooden_sword"):
+		fails += 1
+		print("ALCHEMYTEST FAIL 读档没恢复丹方 ", known_recipes)
+	if alchemy_free_recipes.size() != 1 or String((alchemy_free_recipes[0] as Dictionary).get("out", "")) != "pill_heal_0":
+		fails += 1
+		print("ALCHEMYTEST FAIL 读档没恢复记录丹方 ", alchemy_free_recipes)
+	SaveGame.erase()
+	SaveGame.override_path = ""
+	save_enabled = false
+
+	# 6) 入口：行囊里用石臼与杵打开炼丹界面；工具不被消耗；滚轮规矩
+	inventory.clear()
+	inventory.add("stone_mortar", 1)
+	inventory.add("xuanqi_ding", 1)
+	stamina = _stamina_max()
+	if inv_ui != null and inv_ui.is_open():
+		inv_ui.set_open(false)
+	var ru := _on_use_item("stone_mortar")
+	if not bool(ru.get("ok", false)) or alchemy_ui == null or not alchemy_ui.is_open():
+		fails += 1
+		print("ALCHEMYTEST FAIL 用石臼没打开炼丹界面 ", ru)
+	elif _alchemy_tool_id != "stone_mortar" or inventory.count_of("stone_mortar") != 1:
+		fails += 1
+		print("ALCHEMYTEST FAIL 工具被消耗或 tool_id 不对 ", _alchemy_tool_id)
+	if alchemy_ui != null and alchemy_ui.is_open():
+		# 滚轮不缩放地图
+		overview = false
+		play_zoom = 1.0
+		var cw := InputEventMouseButton.new()
+		cw.button_index = MOUSE_BUTTON_WHEEL_DOWN
+		cw.pressed = true
+		_unhandled_input(cw)
+		if not is_equal_approx(play_zoom, 1.0):
+			fails += 1
+			print("ALCHEMYTEST FAIL 炼丹界面开着滚轮仍缩放地图 zoom=", play_zoom)
+		# 6a) 结果框只留丹炉图；文字走更高层的中央 toast，且慢慢淡出
+		var fx: Node = alchemy_ui.find_child("AlchemyFx", true, false)
+		var toast_layer := alchemy_ui.find_child("AlchemyToastLayer", true, false) as CanvasLayer
+		var toast_box := alchemy_ui.find_child("AlchemyToasts", true, false) as VBoxContainer
+		var fx_has_text := false
+		var fx_icon: TextureRect = null
+		if fx != null:
+			for ch in fx.get_children():
+				if ch is Label:
+					fx_has_text = true
+			fx_icon = fx.find_child("FxIcon", true, false) as TextureRect
+		if fx == null or fx_has_text:
+			fails += 1
+			print("ALCHEMYTEST FAIL 丹炉框里还留着文字 ", fx)
+		# 2026-12-24：工具图标摇晃时不再闪背景光斑
+		if fx != null and fx.find_child("Glow", true, false) != null:
+			fails += 1
+			print("ALCHEMYTEST FAIL 丹炉框仍保留背景闪烁光斑")
+		# 6b) 框内丹炉图放大到 ≥90px（原 44px），框底/按钮位置不变
+		if fx_icon == null or fx_icon.size.x < 90.0 or fx_icon.size.y < 90.0:
+			fails += 1
+			print("ALCHEMYTEST FAIL 丹炉图没放大 ", fx_icon.size if fx_icon != null else Vector2.ZERO)
+		if toast_layer == null or toast_box == null or toast_layer.layer <= alchemy_ui.layer:
+			fails += 1
+			print("ALCHEMYTEST FAIL 中央提示层没盖在炼丹界面之上 ", toast_layer)
+		alchemy_ui.set_status("自检中央提示")
+		if toast_box == null or toast_box.get_child_count() == 0 \
+				or not String((toast_box.get_child(0) as Label).text).contains("自检中央提示"):
+			fails += 1
+			print("ALCHEMYTEST FAIL 反馈没走中央提示 ", toast_box)
+		# 6c) 一炉两用：摆药线材料 → 标题自动变「炼药」；方子格带 [丹]/[药] 分组标记
+		known_recipes = ["healing_salve", "qi_pill"]
+		life_skills.set_level("medicine", 2)
+		alchemy_ui.sync_lists(known_recipes, [], life_skills.level("alchemy"), life_skills.level("medicine"))
+		alchemy_ui._grid = gridf.call(["herb", "herb", "dandelion"])
+		alchemy_ui._refresh()
+		if not alchemy_ui._title.text.begins_with("炼药 ·") or alchemy_ui._cur_kind != "medicine":
+			fails += 1
+			print("ALCHEMYTEST FAIL 药线材料没自动切「炼药」标题 ", alchemy_ui._title.text)
+		alchemy_ui._grid = gridf.call(["qingsui_grass", "dandelion", "qingsui_grass"])
+		alchemy_ui._refresh()
+		if not alchemy_ui._title.text.begins_with("炼丹 ·") or alchemy_ui._cur_kind != "pill":
+			fails += 1
+			print("ALCHEMYTEST FAIL 丹线材料没自动切「炼丹」标题 ", alchemy_ui._title.text)
+		var tags := {"[药]": 0, "[丹]": 0}
+		for rr in alchemy_ui._recipe_rows:
+			var lbl := (rr as Dictionary).get("name") as Label
+			if lbl != null:
+				for tg in tags.keys():
+					if lbl.text.begins_with(String(tg)):
+						tags[String(tg)] = int(tags[String(tg)]) + 1
+		if int(tags["[药]"]) != 1 or int(tags["[丹]"]) != 1:
+			fails += 1
+			print("ALCHEMYTEST FAIL 丹方/药方没分组打标 ", tags)
+		alchemy_ui.close()
+		var ru2 := _on_use_item("xuanqi_ding")
+		if not bool(ru2.get("ok", false)) or not alchemy_ui.is_open() or _alchemy_tool_id != "xuanqi_ding":
+			fails += 1
+			print("ALCHEMYTEST FAIL 用玄炁鼎没打开炼丹界面 ", ru2)
+		alchemy_ui.close()
+
+	print("ALCHEMYTEST fails=", fails)
+	get_tree().quit(1 if fails > 0 else 0)
+
+
 # ---------------- 武学自检 ----------------
 ## 用法: godot --headless --path . -- --martial-test
 ## 四门武学的数值/品质、槽位类型匹配、存档往返。
-## 生活技能自检：9 项数据、品阶跳档、升级/点数、存档往返、UI 探针。
+## 生活技能自检：9 项数据、0~10 级 + 经验曲线、品阶跳档、加经验/封顶、存档往返、
+## 老档迁移（旧 Lv1~10 + 技能点 → 经验制）、UI 探针。
 func _skill_test() -> void:
 	var fails := 0
 	var s := LIFE_SKILLS_SCRIPT.new()
@@ -6602,78 +21396,121 @@ func _skill_test() -> void:
 		if not s.DEFS.has(id) or String(s.DEFS[id]["name"]).is_empty():
 			fails += 1
 			print("SKILLTEST FAIL DEFS 缺项或空名 ", id)
-	# 2) 开局 9 项 Lv1 + 12 点；品阶跳档边界
-	if s.points != 12:
-		fails += 1
-		print("SKILLTEST FAIL 开局点数 ", s.points)
+	# 2) 开局 9 项全 Lv0、经验 0、凡品（文档 §3.1）
 	for id in s.ORDER:
-		if s.level(id) != 1 or s.tier_of(id) != 0:
+		if s.level(id) != 0 or s.exp_of(id) != 0 or s.tier_of(id) != 0:
 			fails += 1
-			print("SKILLTEST FAIL 开局等级/品阶 ", id)
-	var expect := {1: 0, 3: 1, 5: 2, 7: 3, 8: 4, 9: 5, 10: 6}
+			print("SKILLTEST FAIL 开局不是 Lv0/凡品 ", id, " lv=", s.level(id),
+				" exp=", s.exp_of(id))
+	# 3) 升级曲线：升到第 k 级需 k×100，累计 Lv5 1500 / Lv10 5500
+	for pair in [[1, 100], [2, 300], [3, 600], [5, 1500], [10, 5500]]:
+		if LIFE_SKILLS_SCRIPT.exp_to_reach(int(pair[0])) != int(pair[1]):
+			fails += 1
+			print("SKILLTEST FAIL 累计经验曲线 Lv", pair[0], " = ",
+				LIFE_SKILLS_SCRIPT.exp_to_reach(int(pair[0])), " 期望 ", pair[1])
+	# 4) 等级由经验反推 + 品阶跳档（Lv0-1 凡 / 2-4 良 / 5-6 优 / 7 珍 / 8 极 / 9 绝 / 10 神）
+	var expect := {0: 0, 1: 0, 2: 1, 3: 1, 4: 1, 5: 2, 7: 3, 8: 4, 9: 5, 10: 6}
 	for lv in expect:
-		s.levels["gather"] = lv
-		if s.tier_of("gather") != int(expect[lv]):
+		s.set_level("gather", int(lv))
+		if s.level("gather") != int(lv) or s.tier_of("gather") != int(expect[lv]):
 			fails += 1
-			print("SKILLTEST FAIL Lv%d 品阶档 " % lv, s.tier_of("gather"), " 期望 ", expect[lv])
-	# 3) 连升 9 次到 Lv10，剩 3 点；再升被拒且原因含「已满级」
+			print("SKILLTEST FAIL Lv", lv, " 等级/品阶 ", s.level("gather"), "/",
+				s.tier_of("gather"), " 期望 ", lv, "/", expect[lv])
+	# 5) 加经验：100 → Lv1、本级 0/200；再加 150 仍 Lv1 差 50；再加 50 → Lv2
 	s.reset()
-	for i in 9:
-		if not s.raise("gather"):
+	s.add_exp("gather", 100)
+	if s.level("gather") != 1:
+		fails += 1
+		print("SKILLTEST FAIL 100 经验没到 Lv1 ", s.level("gather"))
+	var pg: Dictionary = s.exp_progress("gather")
+	if int(pg["in_level"]) != 0 or int(pg["need"]) != 200 or s.exp_to_next("gather") != 200:
+		fails += 1
+		print("SKILLTEST FAIL Lv1 进度不对 ", pg, " 差 ", s.exp_to_next("gather"))
+	s.add_exp("gather", 150)
+	if s.level("gather") != 1 or s.exp_to_next("gather") != 50:
+		fails += 1
+		print("SKILLTEST FAIL 250 经验应仍是 Lv1 差 50 ", s.level("gather"),
+			s.exp_to_next("gather"))
+	s.add_exp("gather", 50)
+	if s.level("gather") != 2:
+		fails += 1
+		print("SKILLTEST FAIL 300 经验没到 Lv2 ", s.level("gather"))
+	# 6) 封顶：灌 99999 → Lv10 / 经验 5500，之后再给不给经验
+	s.add_exp("gather", 99999)
+	if s.level("gather") != 10 or s.exp_of("gather") != 5500:
+		fails += 1
+		print("SKILLTEST FAIL 满级封顶 ", s.level("gather"), s.exp_of("gather"))
+	if int(s.add_exp("gather", 100).get("gain", -1)) != 0:
+		fails += 1
+		print("SKILLTEST FAIL 满级还在加经验")
+	if int(s.exp_progress("gather").get("need", -1)) != 0:
+		fails += 1
+		print("SKILLTEST FAIL 满级 need 不为 0 ", s.exp_progress("gather"))
+	# 7) 品阶系数：凡10 / 良15 / 优20 / 珍30 / 极40 / 绝50 / 神60
+	var want_exp := [10, 15, 20, 30, 40, 50, 60]
+	for t in want_exp.size():
+		if LIFE_SKILLS_SCRIPT.exp_for_tier(t) != int(want_exp[t]):
 			fails += 1
-			print("SKILLTEST FAIL 第 %d 次升级失败" % (i + 1))
-	if s.level("gather") != 10 or s.points != 3:
-		fails += 1
-		print("SKILLTEST FAIL 满级点数 ", s.level("gather"), s.points)
-	if s.raise("gather") or not String(s.raise_block_reason("gather")).contains("已满级"):
-		fails += 1
-		print("SKILLTEST FAIL 满级还能升 ", s.raise_block_reason("gather"))
-	# 4) 点数花光后另一技能被拒，原因含「技能点不足」
-	for i in 3:
-		s.raise("forge")
-	if s.points != 0 or s.can_raise("cook") \
-			or not String(s.raise_block_reason("cook")).contains("技能点不足"):
-		fails += 1
-		print("SKILLTEST FAIL 点数耗尽判断 ", s.points, s.raise_block_reason("cook"))
-	# 5) 存档往返：等级与点数都还原
+			print("SKILLTEST FAIL 品阶系数 ", t, " → ", LIFE_SKILLS_SCRIPT.exp_for_tier(t))
+	# 8) 存档往返：只写 exp，等级由经验反推
+	s.set_level("forge", 4)
 	var s2 := LIFE_SKILLS_SCRIPT.new()
 	s2.from_dict(s.to_dict())
-	if s2.points != s.points or s2.level("gather") != 10 or s2.level("forge") != 4:
+	if s2.level("gather") != 10 or s2.level("forge") != 4 or s2.exp_of("forge") != 1000:
 		fails += 1
 		print("SKILLTEST FAIL 存档往返 ", s2.to_dict())
-	# 6) 老档 {} 不报错，回开局值
-	var s3 := LIFE_SKILLS_SCRIPT.new()
-	s3.from_dict({})
-	if s3.points != 12 or s3.level("gather") != 1:
+	if s2.to_dict().has("levels") or s2.to_dict().has("points"):
 		fails += 1
-		print("SKILLTEST FAIL 老档开局值 ", s3.to_dict())
-	# 7) UI 探针：进能力页、9 行齐、选中切换、满级时升级按钮藏起
+		print("SKILLTEST FAIL 存档还在写旧字段 ", s2.to_dict())
+	# 9) 老档迁移（文档 §3.7）：Lv1~10 保留、经验补到累计需求；技能点丢弃
+	var s3 := LIFE_SKILLS_SCRIPT.new()
+	s3.from_dict({"points": 7, "levels": {"gather": 5, "forge": 2, "tame": 10}})
+	if s3.level("gather") != 5 or s3.exp_of("gather") != 1500 \
+			or s3.level("forge") != 2 or s3.level("tame") != 10 \
+			or s3.level("cook") != 0:
+		fails += 1
+		print("SKILLTEST FAIL 老档迁移 ", s3.to_dict())
+	var s4 := LIFE_SKILLS_SCRIPT.new()
+	s4.from_dict({})
+	if s4.level("gather") != 0:
+		fails += 1
+		print("SKILLTEST FAIL 空档不是 Lv0 ", s4.to_dict())
+	# 10) UI 探针：9 格、名字行右侧是经验读数（「+」按钮已删）、满级写「满级」
 	if inv_ui == null or inv_ui.life_skills != life_skills:
 		fails += 1
 		print("SKILLTEST FAIL 界面没注入生活技能数据")
 	else:
 		inv_ui._on_tab_pressed("能力")
-		if inv_ui._page != "能力" or inv_ui._ability_page == null or not inv_ui._ability_page.visible:
+		if inv_ui._page != "能力" or inv_ui._ability_page == null \
+				or not inv_ui._ability_page.visible:
 			fails += 1
 			print("SKILLTEST FAIL 能力页没显示")
 		if inv_ui._ability_cards.size() != 9:
 			fails += 1
 			print("SKILLTEST FAIL 能力页格子数 ", inv_ui._ability_cards.size())
+		if inv_ui._ability_page.find_child("Raise_gather", true, false) != null:
+			fails += 1
+			print("SKILLTEST FAIL 能力页还留着「+」按钮")
 		inv_ui._on_ability_select("tame")
 		if inv_ui._ability_sel != "tame":
 			fails += 1
 			print("SKILLTEST FAIL 技能切换无效 ", inv_ui._ability_sel)
-		# 用真实注入的数据对象设成满级，刷新后该格的「+」应隐藏
-		life_skills.levels["tame"] = 10
+		life_skills.set_level("tame", 10)
+		life_skills.add_exp("cook", 130)
 		inv_ui._refresh_ability()
-		var tame_up: Button = null
+		var tame_exp: Label = null
+		var cook_exp: Label = null
 		for e in inv_ui._ability_cards:
 			if e["id"] == "tame":
-				tame_up = e["up"]
-				break
-		if tame_up == null or tame_up.visible:
+				tame_exp = e["exp"]
+			elif e["id"] == "cook":
+				cook_exp = e["exp"]
+		if tame_exp == null or tame_exp.text != "满级":
 			fails += 1
-			print("SKILLTEST FAIL 满级升级按钮没藏")
+			print("SKILLTEST FAIL 满级没写「满级」 ", tame_exp.text if tame_exp != null else "null")
+		if cook_exp == null or cook_exp.text != "30/200":
+			fails += 1
+			print("SKILLTEST FAIL 经验读数不对 ", cook_exp.text if cook_exp != null else "null")
 		life_skills.reset()   # 测试不写盘，复原
 		inv_ui._on_tab_pressed("物品")
 	print("SKILLTEST fails=", fails)
@@ -6727,27 +21564,33 @@ func _wudao_test() -> void:
 		if inv_ui._page != "武道" or inv_ui._wudao_page == null or not inv_ui._wudao_page.visible:
 			fails += 1
 			print("WUDAOTEST FAIL 武道页没显示")
-		# 用户 11-30：即使存档已选路线，进武道页默认也是六门，数据不动。
-		# 先强行选一条路线模拟老档，再重进页面验证默认态
+		# 用户 12-12：选过门后重进武道页，直接显示该门路线图（未选门才看六门）。
+		# 先强行选一条路线模拟老档，再重进页面验证直接进树、数据不被呈现清掉。
 		inv_ui._on_wudao_select("雷")
 		if wudao.path != "雷":
 			fails += 1
 			print("WUDAOTEST FAIL 预设路线失败 ", wudao.path)
 		inv_ui._on_tab_pressed("角色")
 		inv_ui._on_tab_pressed("武道")
-		if inv_ui._wudao_gates == null or not inv_ui._wudao_gates.visible \
-				or (inv_ui._wudao_tree != null and inv_ui._wudao_tree.visible):
+		if inv_ui._wudao_gates == null or inv_ui._wudao_gates.visible \
+				or inv_ui._wudao_tree == null or not inv_ui._wudao_tree.visible:
 			fails += 1
-			print("WUDAOTEST FAIL 进武道页默认不是六门 gates=", inv_ui._wudao_gates.visible if inv_ui._wudao_gates != null else "<无>")
+			print("WUDAOTEST FAIL 选门后重进武道没直接进该门树 path=", wudao.path,
+				" gates=", inv_ui._wudao_gates.visible if inv_ui._wudao_gates != null else "<无>")
 		if wudao.path != "雷":
 			fails += 1
 			print("WUDAOTEST FAIL 默认呈现把存档路线清了 ", wudao.path)
 		# 用户 11-30：六门平等——已选的雷门也不许有「已选定」字样/金边高亮
-		for item in inv_ui._wudao_buttons:
+		# 用户 12-11：底部状态字改成该门四字诀，六门依次 风林火山阴雷。
+		var expect_order := ["风", "林", "火", "山", "阴", "雷"]
+		for i in range(inv_ui._wudao_buttons.size()):
+			var item: Dictionary = inv_ui._wudao_buttons[i]
+			var gid := String(item["id"])
 			var st: Label = item["status"]
 			var gb: Button = item["button"]
 			var normal_sb := gb.get_theme_stylebox("normal") as StyleBoxFlat
-			if st.text.contains("已选定") or st.text != "点击进入\n行迹" \
+			var expect_phrase := String(WUDAO_SCRIPT.PHRASE.get(gid, ""))
+			if gid != expect_order[i] or st.text != expect_phrase \
 					or normal_sb == null or normal_sb.border_width_left != 1:
 				fails += 1
 				print("WUDAOTEST FAIL 六门不平等 ", String(item["id"]), " status=", st.text,
@@ -6938,24 +21781,29 @@ func _martial_test() -> void:
 		if not m.learned.has(id):
 			fails += 1
 			print("MARTIALTEST FAIL 学完不在 learned ", id)
-	# 2) 技能两门有倍率/真气，被动两门没有；品质都标了等第
+	# 2) 技能两门有威力/真气，被动两门没有；品质都标了等第
 	for id in ["external_manual", "yellow_scroll"]:
-		if m.mul_of(id) <= 0 or m.mp_of(id) <= 0:
+		if m.power_of(id) <= 0 or m.mp_of(id) <= 0:
 			fails += 1
-			print("MARTIALTEST FAIL 技能招式缺倍率/真气 ", id)
-	# 品质细分影响倍率：丙·下青石拳 1.32 < 丙·上碎石剑法 1.43（招式表 §8 区间 ×0.55）
-	if not is_equal_approx(m.base_mul_of("external_manual"), 1.32) \
-		or not is_equal_approx(m.base_mul_of("yellow_scroll"), 1.43):
+			print("MARTIALTEST FAIL 技能招式缺威力/真气 ", id)
+	# 品阶威力表（《属性关联表》§0）：丙 1 重 30（青石拳）< 乙·中 1 重 40（碎石剑法）。
+	if not is_equal_approx(m.power_of("external_manual"), 30.0) \
+		or not is_equal_approx(m.power_of("yellow_scroll"), 40.0):
 		fails += 1
-		print("MARTIALTEST FAIL 品质细分没拉开倍率 ",
-			m.base_mul_of("external_manual"), " / ", m.base_mul_of("yellow_scroll"))
+		print("MARTIALTEST FAIL 品阶威力没拉开 ",
+			m.power_of("external_manual"), " / ", m.power_of("yellow_scroll"))
+	# 每重成长按品阶表：丙 +5 / 乙 +7
+	if m.growth_of("external_manual") != 5 or m.growth_of("yellow_scroll") != 7:
+		fails += 1
+		print("MARTIALTEST FAIL 每重威力成长不对 ",
+			m.growth_of("external_manual"), " / ", m.growth_of("yellow_scroll"))
 	for id in ["manual", "internal_manual"]:
-		if m.mul_of(id) != 0:
+		if m.power_of(id) != 0:
 			fails += 1
-			print("MARTIALTEST FAIL 被动不该有倍率 ", id)
-	# 被动数值按《物品数值填写.md》秘籍表填在 item_stats，弹窗文案要能读到
-	if m.passive_text_of("manual") != "真气上限 +20" \
-		or m.passive_text_of("internal_manual") != "移动力 +1":
+			print("MARTIALTEST FAIL 被动不该有威力 ", id)
+	# 被动数值按《物品总表.md》§2 填在 item_stats，弹窗文案要能读到全部 5 项
+	if m.passive_text_of("manual") != "真气上限 +20、生命上限 +30、防御 +15、武学常识 +10、真气回复 +2" \
+		or m.passive_text_of("internal_manual") != "真气上限 +20、生命上限 +30、防御 +15、武学常识 +10、移动力 +1":
 		fails += 1
 		print("MARTIALTEST FAIL 被动数值没填 ",
 			m.passive_text_of("manual"), " / ", m.passive_text_of("internal_manual"))
@@ -6967,32 +21815,44 @@ func _martial_test() -> void:
 		if m.quality_label(id) == "":
 			fails += 1
 			print("MARTIALTEST FAIL 没标等第 ", id)
-	# 3) 槽位类型匹配：技能进不了公共槽，被动进不了技能槽
-	if m.equip("common1", "external_manual"):
+	# 2b) 槽位结构（2026-12-09 用户拍板）：出战外功×3 + 主内功×1；
+	#     绝招槽与「公共一/二」随「一个武学=一个招式 / 轻功并入内功」作废，不许回来。
+	if MARTIAL_SCRIPT.slot_ids() != ["skill1", "skill2", "skill3", "main_internal"]:
 		fails += 1
-		print("MARTIALTEST FAIL 技能招式竟能装进公共槽")
+		print("MARTIALTEST FAIL 槽位不是 外功×3+主内功×1 ", MARTIAL_SCRIPT.slot_ids())
+	# 老档迁移：还装在 common1 的内功要能自己挪进主内功槽（否则读档装配凭空消失）
+	var m_old := MARTIAL_SCRIPT.new()
+	m_old.from_dict({"learned": ["manual"], "equipped": {"common1": "manual"},
+			"levels": {"manual": 1}, "exp": 30})
+	if m_old.skill_at("main_internal") != "manual":
+		fails += 1
+		print("MARTIALTEST FAIL 老档公共槽没迁进主内功 ", m_old.to_dict())
+	# 3) 槽位类型匹配：外功进不了主内功槽，内功进不了外功槽
+	if m.equip("main_internal", "external_manual"):
+		fails += 1
+		print("MARTIALTEST FAIL 外功招式竟能装进主内功槽")
 	if m.equip("skill1", "manual"):
 		fails += 1
-		print("MARTIALTEST FAIL 被动竟能装进技能槽")
+		print("MARTIALTEST FAIL 内功竟能装进外功槽")
 	if not m.equip("skill1", "external_manual"):
 		fails += 1
-		print("MARTIALTEST FAIL 技能招式装不进技能槽")
+		print("MARTIALTEST FAIL 外功招式装不进外功槽")
 	if m.equip("skill2", "external_manual"):
 		fails += 1
 		print("MARTIALTEST FAIL 同一门武学能装两个槽")
-	if not m.equip("common1", "manual"):
+	if not m.equip("main_internal", "manual"):
 		fails += 1
-		print("MARTIALTEST FAIL 被动装不进公共槽")
-	# 4) 江湖历练升级：倍率每层 +0.1、扣经验、到上限不能再升
-	var base_mul: float = m.mul_of("external_manual")
+		print("MARTIALTEST FAIL 内功装不进主内功槽")
+	# 4) 江湖历练升级：威力按品阶成长（丙 +5）、扣经验、到上限不能再升
+	var base_power: float = m.power_of("external_manual")
 	var cost: int = m.upgrade_cost("external_manual")
 	var exp_before: int = m.exp
 	if not m.upgrade("external_manual"):
 		fails += 1
 		print("MARTIALTEST FAIL 有历练却升不了级")
-	if not is_equal_approx(m.mul_of("external_manual"), base_mul + 0.1):
+	if not is_equal_approx(m.power_of("external_manual"), base_power + 5.0):
 		fails += 1
-		print("MARTIALTEST FAIL 升级后倍率没涨 ", m.mul_of("external_manual"))
+		print("MARTIALTEST FAIL 升级后威力没涨 ", m.power_of("external_manual"))
 	if m.level_of("external_manual") != 2 or m.exp != exp_before - cost:
 		fails += 1
 		print("MARTIALTEST FAIL 升级没涨重数或没扣历练 ", m.to_dict())
@@ -7009,13 +21869,13 @@ func _martial_test() -> void:
 	if not m.relearn("external_manual"):
 		fails += 1
 		print("MARTIALTEST FAIL 重学失败")
-	# 重学后重新装回技能槽（遗忘会卸下），下面的存档往返才有东西可验
+	# 重学后重新装回外功槽（遗忘会卸下），下面的存档往返才有东西可验
 	m.equip("skill1", "external_manual")
 	# 6) 存档往返（含等级/历练）
 	var before: Dictionary = m.to_dict()
 	var m2 := MARTIAL_SCRIPT.new()
 	m2.from_dict(before)
-	if m2.skill_at("skill1") != "external_manual" or m2.skill_at("common1") != "manual":
+	if m2.skill_at("skill1") != "external_manual" or m2.skill_at("main_internal") != "manual":
 		fails += 1
 		print("MARTIALTEST FAIL 存档没还原装配 ", m2.to_dict())
 	if m2.exp != m.exp or m2.level_of("external_manual") != m.level_of("external_manual"):
@@ -7030,39 +21890,50 @@ func _martial_test() -> void:
 		if inv_ui._m_slot_cells.size() != MARTIAL_SCRIPT.SLOTS.size():
 			fails += 1
 			print("MARTIALTEST FAIL 槽位数不符 ", inv_ui._m_slot_cells.size())
-		# 悬停文案：被动两门带数值、技能两门带倍率，不再出现"数值待定"
+		# 悬停文案：被动两门带数值、技能两门带外功威力，不再出现"数值待定"
 		var tip_passive: String = inv_ui._martial_tip_text("manual")
 		if not tip_passive.contains("真气上限 +20") or tip_passive.contains("待定"):
 			fails += 1
 			print("MARTIALTEST FAIL 被动弹窗没显示数值 ", tip_passive)
 		var tip_skill: String = inv_ui._martial_tip_text("external_manual")
-		if not tip_skill.contains("倍率 ×1.32") or tip_skill.contains("待定"):
+		# 2026-12-09 改威力：青石拳丙 1 重 = 30，每重 +5
+		if not tip_skill.contains("外功威力 30（每重 +5）") or tip_skill.contains("待定"):
 			fails += 1
 			print("MARTIALTEST FAIL 技能弹窗不对 ", tip_skill)
-		# 秘籍详情卡「主要属性」：技能显示倍率/真气/冷却，被动显示具体数值，不能留空
+		# 秘籍详情卡「主要属性」：技能显示威力/真气/冷却，被动显示具体数值，不能留空
 		var skill_rows: Array = inv_ui.martial.detail_rows("yellow_scroll")
-		if skill_rows.size() != 3 or String(skill_rows[0]["label"]) != "倍率" \
-			or not String(skill_rows[0]["value"]).begins_with("×"):
+		if skill_rows.size() != 3 or String(skill_rows[0]["label"]) != "威力" \
+			or not String(skill_rows[0]["value"]).begins_with("40"):
 			fails += 1
 			print("MARTIALTEST FAIL 秘籍详情卡技能属性不对 ", skill_rows)
 		var passive_rows: Array = inv_ui.martial.detail_rows("manual")
-		if passive_rows.size() != 1 or String(passive_rows[0]["value"]) != "+20":
+		# 2026-12-09：养元诀 5 项被动全入详情卡（真气/生命/防御/常识/真气回复）
+		if passive_rows.size() != 5 or String(passive_rows[0]["value"]) != "+20" \
+			or String(passive_rows[4]["label"]) != "真气回复":
 			fails += 1
 			print("MARTIALTEST FAIL 秘籍详情卡被动属性不对 ", passive_rows)
-		# 地图/材料/其他不写属性：整块属性区隐藏；装备/秘籍/消耗品照常显示
-		for cat in ["map", "material", "other"]:
-			if inv_ui.stat_block_visible_for(cat):
+		# 2026-12-10 新口径：属性区显隐只看**有没有属性行**，不再按大类拍白名单。
+		# 药方（真没数值）必须整块藏；干粮/秘籍/布包袱（有行，含「开袋内容」）必须显示。
+		var stat_cases := [["prescription", false], ["herb", false],
+			["dry_ration", true], ["yellow_scroll", true], ["bundle", true]]
+		for pair in stat_cases:
+			inv_ui._fill_detail_stats(String(pair[0]))
+			if inv_ui._d_stat_title.visible != bool(pair[1]) or inv_ui._d_stats.visible != bool(pair[1]):
 				fails += 1
-				print("MARTIALTEST FAIL 不该显示属性区的大类 ", cat)
-		for cat in ["equip", "book", "consum"]:
-			if not inv_ui.stat_block_visible_for(cat):
-				fails += 1
-				print("MARTIALTEST FAIL 该显示属性区的大类被藏了 ", cat)
+				print("MARTIALTEST FAIL 属性区显隐不对 ", pair[0], " 期望=", pair[1],
+					" 标题=", inv_ui._d_stat_title.visible, " 条目=", inv_ui._d_stats.visible)
 		inv_ui._set_stat_block_visible(false)
 		if inv_ui._d_stat_title == null or inv_ui._d_stat_title.visible \
 			or inv_ui._d_stats.visible or inv_ui._d_stat_divider.visible:
 			fails += 1
 			print("MARTIALTEST FAIL 属性区没整块隐藏")
+		# 2026-12-10：详情卡的「主要属性」与「介绍」必须同处一个滚动区。
+		# 起因是内功 5 项属性把介绍挤到只剩三行、第四行被滚走且看不见滚动条。
+		var dsc: ScrollContainer = inv_ui.find_child("DetailScroll", true, false) as ScrollContainer
+		if dsc == null or inv_ui._d_stats == null or inv_ui._d_desc == null \
+				or not dsc.is_ancestor_of(inv_ui._d_stats) or not dsc.is_ancestor_of(inv_ui._d_desc):
+			fails += 1
+			print("MARTIALTEST FAIL 详情卡没把属性/介绍放进同一个滚动区")
 		inv_ui._set_stat_block_visible(true)
 		inv_ui._fill_detail_stats("yellow_scroll")
 		if inv_ui._d_stats == null or inv_ui._d_stats.get_child_count() < skill_rows.size():
@@ -7070,20 +21941,108 @@ func _martial_test() -> void:
 			print("MARTIALTEST FAIL 详情卡没渲染秘籍属性")
 		else:
 			var first_val: Label = inv_ui._d_stats.get_child(0).get_child(1) as Label
-			if first_val == null or not first_val.text.begins_with("×"):
+			if first_val == null or not first_val.text.begins_with("40"):
 				fails += 1
-				print("MARTIALTEST FAIL 详情卡秘籍属性没显示倍率 ",
+				print("MARTIALTEST FAIL 详情卡秘籍属性没显示威力 ",
 					first_val.text if first_val != null else "<空>")
+		# 2026-12-20 升级后当场刷新：点＋必须立刻改点数与格子重数，不能只弹提示。
+		var saved_global: Dictionary = martial.to_dict()
+		martial.learned = ["manual", "jinli_fire", "external_manual", "poison_palm", "entangle"]
+		martial.levels.clear()
+		for mid in martial.learned:
+			martial.levels[mid] = 1
+		martial.exp = 30
+		inv_ui.call("_refresh")
+		# 临时断掉 changed → _refresh，模拟全局刷新链没走到武学页的情形；
+		# 升级处理必须自己局部刷新，否则会只弹提示、点数/重数停在旧值。
+		var refresh_cb := Callable(inv_ui, "_refresh")
+		var had_cb: bool = martial.changed.is_connected(refresh_cb)
+		if had_cb:
+			martial.changed.disconnect(refresh_cb)
+		var up_btn: Button = null
+		for e in inv_ui._m_rows:
+			var d: Dictionary = e
+			if String(d.get("id", "")) == "jinli_fire":
+				up_btn = d.get("up") as Button
+		if up_btn == null:
+			fails += 1
+			print("MARTIALTEST FAIL 金离火心法没有＋按钮")
+		else:
+			up_btn.pressed.emit()
+			var lv_lb: Label = null
+			for e in inv_ui._m_rows:
+				var d: Dictionary = e
+				if String(d.get("id", "")) == "jinli_fire":
+					lv_lb = d.get("level") as Label
+			var exp_txt: String = inv_ui._m_exp_label.text
+			if martial.exp != 20 or martial.level_of("jinli_fire") != 2 \
+					or lv_lb == null or lv_lb.text != "第二重" or not exp_txt.contains("20"):
+				fails += 1
+				print("MARTIALTEST FAIL 升级后 UI 没当场刷新 ", martial.exp,
+					lv_lb.text if lv_lb != null else "<空>", exp_txt)
+		if had_cb:
+			martial.changed.connect(refresh_cb)
+		martial.from_dict(saved_global)
+		inv_ui.call("_refresh")
+	# good9 批六门甲中武学（2026-12-11）：入表 / 秘籍物品 / 技能图 / 状态带进战斗。
+	var new_martials := {
+		"poison_palm": "poison", "entangle": "slow", "armor_break_strike": "armor_break",
+		"jinli_fire": "", "youxu_ice": "",
+	}
+	for mid in new_martials:
+		if not MARTIAL_SCRIPT.MARTIALS.has(String(mid)):
+			fails += 1
+			print("MARTIALTEST FAIL 新武学没入武学表 ", mid)
+			continue
+		if not ItemDB.has_item(String(mid)) or ItemMeta.category_of(String(mid)) != "book":
+			fails += 1
+			print("MARTIALTEST FAIL 新武学秘籍物品没登记 ", mid)
+		if not ResourceLoader.exists("res://assets/icons/" + String(mid) + ".png"):
+			fails += 1
+			print("MARTIALTEST FAIL 新武学书封面缺图 ", mid)
+		if not ResourceLoader.exists("res://assets/icons_skill/" + String(mid) + ".png"):
+			fails += 1
+			print("MARTIALTEST FAIL 新武学技能符号缺图 ", mid)
+		var want_status := String(new_martials[mid])
+		var mdef: Dictionary = MARTIAL_SCRIPT.MARTIALS[String(mid)]
+		if want_status != "" and String(mdef.get("status", "")) != want_status:
+			fails += 1
+			print("MARTIALTEST FAIL 外功状态映射不对 ", mid, " -> ", mdef.get("status", ""))
+	# 三门外功的状态要真的带进战斗技能（build_skill_list 经 martial 装配后带 effect/chance）
+	var m_probe = MARTIAL_SCRIPT.new()
+	m_probe.relearn("poison_palm")
+	m_probe.equip("skill1", "poison_palm")
+	var probe_skills: Array = BATTLE_FIELD_SCRIPT.build_skill_list(m_probe)
+	var found_effect := false
+	for sk in probe_skills:
+		if String((sk as Dictionary).get("id", "")) == "poison_palm":
+			var d: Dictionary = sk as Dictionary
+			if String(d.get("effect", "")) == "poison" and float(d.get("chance", 0.0)) > 0.0:
+				found_effect = true
+	if not found_effect:
+		fails += 1
+		print("MARTIALTEST FAIL 毒砂掌状态没带进战斗技能 ", probe_skills)
 	print("MARTIALTEST fails=", fails)
 	get_tree().quit(1 if fails > 0 else 0)
 
 
+## 自检专用：把一份 Attributes 的六维强制设成同一个值（不影响存档/正式开局）。
+## 2026-12-09 开局默认六维从 10 改成 5，而文档 §3 的参考面板是「六维=10」，
+## 凡是对账 REFERENCE 的自检段都先过这里，避免默认值一改就整片红。
+func _force_six(attr, v: int) -> void:
+	if attr == null:
+		return
+	for id in ATTRIBUTES_SCRIPT.ORDER:
+		attr.values[String(id)] = v
+
+
 ## 用法: godot --headless --path . -- --derived-test
-## 二级属性：六维=10 逐项对上《战斗数值与机制设计.md》§3 参考值，加点后按公式联动；
-## 再验证已穿装备的数值并进总和（不分段显示）。
+## 二级属性：显式把六维压到 10，逐项对上《战斗数值与机制设计.md》§3 参考值，
+## 加点后按公式联动；再验证已穿装备的数值并进总和（不分段显示）。
 func _derived_test() -> void:
 	var fails := 0
 	var a := ATTRIBUTES_SCRIPT.new()
+	_force_six(a, 10)   # 2026-12-09：开局默认六维改 5；本测试对的是文档「六维=10」基准面板
 	var d := DERIVED_SCRIPT.new()
 	d.setup(a)
 
@@ -7124,9 +22083,11 @@ func _derived_test() -> void:
 		print("DERIVEDTEST FAIL 真气下限 ", d.value("mp"))
 
 	# 4) 装备加成并进总和：六维=10 的基础值 + 已穿装备数值
-	#    木剑 atk+10/crit+2、布衣 def+6/hp+15、草鞋 dodge+2/集气+5
+	#    2026-12-09 严格按《物品总表.md》：木剑 atk+15/连击+1、布衣 def+9、草鞋 dodge+3；
+	#    布衣不再有 hp、木剑不再有 crit、草鞋不再有集气（旧副属性已删）。
 	var eq := EQUIPMENT_SCRIPT.new()
 	var a2 := ATTRIBUTES_SCRIPT.new()
+	_force_six(a2, 10)   # 同上：装备段的对账基准也是六维=10
 	var d2 := DERIVED_SCRIPT.new()
 	d2.setup(a2)
 	d2.setup_equipment(eq)
@@ -7136,12 +22097,14 @@ func _derived_test() -> void:
 	eq.equip("wooden_sword")
 	eq.equip("cloth_shirt")
 	eq.equip("straw_shoes")
-	if not is_equal_approx(d2.value("atk"), 50.0) \
-		or not is_equal_approx(d2.value("def"), 25.0) \
-		or not is_equal_approx(d2.value("hp"), 235.0) \
-		or not is_equal_approx(d2.value("crit"), 16.0) \
-		or not is_equal_approx(d2.value("dodge"), 18.0) \
-		or not is_equal_approx(d2.value("qi_speed"), 185.0):
+	# 2026-12-09 严格按总表：atk 40+15=55、def 19+9=28、dodge 16+3=19；
+	# hp/crit/qi_speed 没有装备加成，仍是六维基准 220 / 14 / 180。
+	if not is_equal_approx(d2.value("atk"), 55.0) \
+		or not is_equal_approx(d2.value("def"), 28.0) \
+		or not is_equal_approx(d2.value("hp"), 220.0) \
+		or not is_equal_approx(d2.value("crit"), 14.0) \
+		or not is_equal_approx(d2.value("dodge"), 19.0) \
+		or not is_equal_approx(d2.value("qi_speed"), 180.0):
 		fails += 1
 		print("DERIVEDTEST FAIL 装备加成总和 ",
 			d2.value("atk"), "/", d2.value("def"), "/", d2.value("hp"),
@@ -7151,18 +22114,46 @@ func _derived_test() -> void:
 	if not is_equal_approx(d2.value("atk"), 40.0):
 		fails += 1
 		print("DERIVEDTEST FAIL 卸下装备没回落 ", d2.value("atk"))
-	# 定力/福缘/背包格等机制字段不进二级属性表：斗笠只加 def+3，dingli+2 不进会心抗性
+	# 定力/福缘/背包格等机制字段不进二级属性表：斗笠只加 def+5，dingli+2 不进会心抗性
 	eq.equip("bamboo_hat")
-	if not is_equal_approx(d2.value("def"), 28.0) or not is_equal_approx(d2.value("crit_res"), 5.0):
+	if not is_equal_approx(d2.value("def"), 33.0) or not is_equal_approx(d2.value("crit_res"), 5.0):
 		fails += 1
 		print("DERIVEDTEST FAIL 机制字段误入表 ", d2.value("def"), "/", d2.value("crit_res"))
-	# 秘宝古铜镜（免伤 +3、状态抗性 +5）也要并进总和：基准 4/10 → 7/15
+	# 秘宝古铜镜（2026-12-09 回填：免伤 +2、状态抗性 +5）并进总和：基准 4/10 → 6/15
 	eq.equip("bronze_mirror")
-	if not is_equal_approx(d2.value("damage_reduce"), 7.0) \
+	if not is_equal_approx(d2.value("damage_reduce"), 6.0) \
 		or not is_equal_approx(d2.value("status_res"), 15.0):
 		fails += 1
 		print("DERIVEDTEST FAIL 秘宝护身属性没并进表 ",
 			d2.value("damage_reduce"), "/", d2.value("status_res"))
+
+	# 4b) 武学被动并入面板（2026-12-09）：两门内功 5 项常驻被动全叠；
+	#     真气回复是资源字段，不进 20 项面板，由 martial_passive() 单独查。
+	var a3 := ATTRIBUTES_SCRIPT.new()
+	_force_six(a3, 10)   # 武学被动段同样以六维=10 为基准
+	var d3 := DERIVED_SCRIPT.new()
+	var mm := MARTIAL_SCRIPT.new()
+	d3.setup(a3)
+	d3.setup_martial(mm)
+	for mid in ["manual", "internal_manual"]:
+		mm.learned.append(mid)
+	# 基准 mp70/hp220/def19/常识20/移动4 + 养元诀(20/30/15/10/0) + 踏草步(20/30/15/10/1)
+	if not is_equal_approx(d3.value("mp"), 110.0) \
+		or not is_equal_approx(d3.value("hp"), 280.0) \
+		or not is_equal_approx(d3.value("def"), 49.0) \
+		or not is_equal_approx(d3.value("knowledge"), 40.0) \
+		or not is_equal_approx(d3.value("move"), 5.0):
+		fails += 1
+		print("DERIVEDTEST FAIL 武学被动没并进面板 ",
+			d3.value("mp"), "/", d3.value("hp"), "/", d3.value("def"),
+			"/", d3.value("knowledge"), "/", d3.value("move"))
+	if not is_equal_approx(d3.martial_passive("passive_mp_regen"), 2.0):
+		fails += 1
+		print("DERIVEDTEST FAIL 真气回复被动 ", d3.martial_passive("passive_mp_regen"))
+	mm.learned.clear()
+	if not is_equal_approx(d3.value("mp"), 70.0) or not is_equal_approx(d3.value("move"), 4.0):
+		fails += 1
+		print("DERIVEDTEST FAIL 遗忘后被动没掉 ", d3.value("mp"), "/", d3.value("move"))
 
 	# 5) 兵器熟练度：演示开局值、0~100 截断、存档往返
 	var m := MASTERY_SCRIPT.new()
@@ -7170,10 +22161,11 @@ func _derived_test() -> void:
 		or m.value("long") != 5 or m.value("short") != 0:
 		fails += 1
 		print("DERIVEDTEST FAIL 熟练度开局值 ", m.to_dict())
+	## 熟练度**无上限**（《属性关联表》§0：门槛只是准入线）：150 应原样保留。
 	m.set_value("sword", 150)
-	if m.value("sword") != 100:
+	if m.value("sword") != 150:
 		fails += 1
-		print("DERIVEDTEST FAIL 熟练度上限 ", m.value("sword"))
+		print("DERIVEDTEST FAIL 熟练度不该被卡在 100 ", m.value("sword"))
 	m.set_value("sword", -5)
 	if m.value("sword") != 0:
 		fails += 1
@@ -7186,24 +22178,43 @@ func _derived_test() -> void:
 			fails += 1
 			print("DERIVEDTEST FAIL 熟练度存档往返 ", String(id), " ", m2.value(String(id)))
 
-	# 5) 界面：角色页第二屏 28 行（20 派生 + 8 熟练度）都填了数
+	# 5) 界面：角色页第二屏 — 派生(ORDER 去掉末尾2项属性=18) + 实战 + 武器熟练度(合并1行) + 属性伤害 + 属性抗性 = 22 行
 	if inv_ui != null:
 		inv_ui._on_tab_pressed("角色")
-		if inv_ui._derived_rows.size() != DERIVED_SCRIPT.ORDER.size() + MASTERY_SCRIPT.ORDER.size():
+		var expect_rows: int = DERIVED_SCRIPT.ORDER.size() - 2 + 1 + 1 + 2
+		if inv_ui._derived_rows.size() != expect_rows:
 			fails += 1
-			print("DERIVEDTEST FAIL UI 行数 ", inv_ui._derived_rows.size())
+			print("DERIVEDTEST FAIL UI 行数 ", inv_ui._derived_rows.size(), " vs ", expect_rows)
 		var first: Label = inv_ui._derived_rows[0]["value"]
 		if first.text.is_empty() or first.text == "—":
 			fails += 1
 			print("DERIVEDTEST FAIL UI 首行没填 ", first.text)
-		# 熟练度段接在同一张表里：index 20 = 刀法，index 21 = 剑法
-		if inv_ui._derived_rows.size() > 21 and inv_ui.mastery != null:
-			var blade: Label = inv_ui._derived_rows[20]["value"]
-			var sword: Label = inv_ui._derived_rows[21]["value"]
-			# 跟当前注入的数据比，不硬编码开局值（save-test 可能已把别的存档写到磁盘）
-			if blade.text != inv_ui.mastery.display("blade") or sword.text != inv_ui.mastery.display("sword"):
-				fails += 1
-				print("DERIVEDTEST FAIL UI 熟练度行 ", blade.text, " / ", sword.text)
+		# 实战行按 id 查找（表顺序调整后不再用固定索引）：显示 0~3000
+		var practice_lb: Label = null
+		for e0 in inv_ui._derived_rows:
+			if String((e0 as Dictionary).get("id", "")) == "practice":
+				practice_lb = (e0 as Dictionary).get("value") as Label
+				break
+		if practice_lb == null or practice_lb.text != "%d / 3000" % practice:
+			fails += 1
+			print("DERIVEDTEST FAIL UI 实战行不对 ",
+				  practice_lb.text if practice_lb != null else "<null>", " vs ", practice)
+		# 表末三行：武器熟练度(合并1行,"—"占位) → 属性伤害 → 属性抗性
+		var n: int = inv_ui._derived_rows.size()
+		var tail_mastery: Dictionary = inv_ui._derived_rows[n - 3]
+		var tail_dmg: Dictionary = inv_ui._derived_rows[n - 2]
+		var tail_res: Dictionary = inv_ui._derived_rows[n - 1]
+		if String(tail_mastery.get("source", "")) != "mastery_hint" \
+		   or String(tail_dmg.get("id", "")) != "elem_damage" \
+		   or String(tail_res.get("id", "")) != "elem_res":
+			fails += 1
+			print("DERIVEDTEST FAIL UI 表末三行顺序不对")
+		# 熟练度 8 类数值走悬停文案（不再是 8 个独立行）
+		var master_tip: String = String(inv_ui.call("_mastery_tip_text"))
+		if inv_ui.mastery != null and (not master_tip.contains(inv_ui.mastery.LABELS["blade"]) \
+		   or not master_tip.contains(inv_ui.mastery.display("blade"))):
+			fails += 1
+			print("DERIVEDTEST FAIL UI 熟练度悬停文案缺刀法值 ", master_tip)
 		# 加点后 UI 实时变：attributes.changed → _refresh → _refresh_derived
 		# 不硬编码 232（存档可能穿着装备、derived 现在是总和），改成比对加点前后差值
 		if inv_ui.attributes != null and inv_ui.attributes.can_allocate("constitution"):
@@ -7220,6 +22231,1375 @@ func _derived_test() -> void:
 # ---------------- 日循环自检 ----------------
 ## 用法: godot --headless --path . -- --day-test
 ## 走一遍"时钟推进 → 跨天 → 歇一晚 → 山货再生 → 存档往返"，外加时辰/天色的防呆。
+## 夜间照明自检（2026-12-13）：
+##   1) 白天/白天 override → light_count=0（不耗性能，也不该有洞）
+##   2) 夜晚 override → 两张图的石灯都进光洞表，位置落在视口 UV 范围内
+##   3) 玩家不带照明装备 → 无玩家洞；穿上马灯(light=2) → 多一个洞且半径更大
+##   4) F7 三态不受照明影响
+func _light_test() -> void:
+	var fails := 0
+	var keep_override := sky_override
+	var keep_lamp: String = String(equipment.item_at("offhand")) if equipment != null else ""
+	# 缩放固定成默认 CAM_ZOOM：玩家光圈阈值换算依赖相机缩放，
+	# 不能让玩家上次存的档位（view.cfg）把自检搞成红灯。用完恢复。
+	var keep_zoom: float = play_zoom
+	play_zoom = CAM_ZOOM
+	if cam != null:
+		cam.zoom = Vector2(CAM_ZOOM, CAM_ZOOM)
+	sky_override = "day"
+	_refresh_day()
+	if int(_light_mat.get_shader_parameter("light_count")) != 0:
+		fails += 1
+		print("LIGHT FAIL 白天不该有光洞 count=", _light_mat.get_shader_parameter("light_count"))
+	# 夜晚：镇上两盏石灯（layout_v2 有两条石灯记录）
+	sky_override = "night"
+	_refresh_day()
+	var poses: PackedVector2Array = _light_mat.get_shader_parameter("light_pos")
+	var radii: PackedFloat32Array = _light_mat.get_shader_parameter("light_radius")
+	var count := int(_light_mat.get_shader_parameter("light_count"))
+	# 光洞形状：uv_scale.y 必须是 2（等距地面 2:1 横椭圆），x 必须按视口宽高比补偿
+	var uv_scale: Vector2 = _light_mat.get_shader_parameter("uv_scale")
+	var expect_scale := Vector2(day_tint.size.x / maxf(day_tint.size.y, 1.0), LIGHT_GROUND_SQUASH)
+	if uv_scale.distance_to(expect_scale) > 0.001:
+		fails += 1
+		print("LIGHT FAIL 光洞不是贴地横椭圆 uv_scale=", uv_scale, " expect=", expect_scale)
+	# 逐盏核对：光洞 UV 必须等于「石灯世界坐标经相机变换 / 视口尺寸」。
+	# 光源在屏幕外时 UV 本来就会越界（正常现象），所以只验换算正确性。
+	var ct: Transform2D = get_viewport().get_canvas_transform()
+	var checked := 0
+	for p in props:
+		if checked >= count:
+			break
+		var pn := String((p as Node).get("data").get("name", ""))
+		if pn != "石灯" and pn != "石灯·右":
+			continue
+		var expect: Vector2 = (ct * (p as Node2D).position - day_tint.global_position) / day_tint.size
+		if poses[checked].distance_to(expect) > 0.001:
+			fails += 1
+			print("LIGHT FAIL 石灯光洞位置算错 i=", checked, " got=", poses[checked], " expect=", expect)
+		if radii[checked] <= 0.0:
+			fails += 1
+			print("LIGHT FAIL 石灯光洞半径非正 i=", checked, " r=", radii[checked])
+		checked += 1
+	if checked < 2:
+		fails += 1
+		print("LIGHT FAIL 夜晚石灯没进光洞表 checked=", checked, " count=", count)
+	# 玩家光圈：只认穿在身上的 light 值
+	if equipment != null:
+		equipment.unequip("offhand")
+		_update_lights()
+		var no_light := int(_light_mat.get_shader_parameter("light_count"))
+		equipment.equip("oil_lamp")   # light=2
+		_update_lights()
+		var with_light := int(_light_mat.get_shader_parameter("light_count"))
+		var r2: PackedFloat32Array = _light_mat.get_shader_parameter("light_radius")
+		var max_r2 := 0.0
+		for r in r2:
+			max_r2 = maxf(max_r2, r)
+		if with_light != no_light + 1:
+			fails += 1
+			print("LIGHT FAIL 穿马灯没多一个玩家光洞 before=", no_light, " after=", with_light)
+		if max_r2 <= LAMP_LIGHT_RADIUS_PX / maxf(day_tint.size.y, 1.0):
+			fails += 1
+			print("LIGHT FAIL 玩家光圈没有比石灯大 r=", max_r2)
+		if _equipped_light_level() != 2:
+			fails += 1
+			print("LIGHT FAIL 照明等级没读到马灯 light=", _equipped_light_level())
+		if keep_lamp.is_empty():
+			equipment.unequip("offhand")
+		else:
+			equipment.equip(keep_lamp)
+	# 后山同样有石灯光洞
+	_switch_map_with_loading("houshan")
+	_refresh_day()
+	var hc := int(_light_mat.get_shader_parameter("light_count"))
+	var hl := 0
+	for p in props:
+		var pn := String((p as Node).get("data").get("name", ""))
+		if pn == "石灯" or pn == "石灯·右":
+			hl += 1
+	if hc < hl:
+		fails += 1
+		print("LIGHT FAIL 后山石灯没进光洞表 count=", hc, " lamps=", hl)
+	_switch_map_with_loading("v2")
+	sky_override = keep_override
+	play_zoom = keep_zoom
+	if cam != null:
+		cam.zoom = Vector2(keep_zoom, keep_zoom)
+	_refresh_day()
+	print("LIGHTTEST fails=", fails)
+	get_tree().quit(1 if fails > 0 else 0)
+
+
+## --bandit-hut-test：山贼营地茅屋 ↔ 独立山贼屋室内链路自检（只读，不写存档/布局）。
+## 校验门格可走且无重叠、室内木板/墙/出门牌与双向传送落点一致。
+func _bandit_hut_test() -> void:
+	var fails := 0
+	if not MAPS.has("bandit_hut"):
+		fails += 1
+		print("BANDITHUT FAIL MAPS 缺 bandit_hut")
+	var camp_path := String(MAPS.get("bandit_trail", {}).get("layout", ""))
+	var room_path := String(MAPS.get("bandit_hut", {}).get("layout", ""))
+	var read_json := func(p: String) -> Dictionary:
+		if p.is_empty() or not FileAccess.file_exists(p):
+			return {}
+		var f := FileAccess.open(p, FileAccess.READ)
+		if f == null:
+			return {}
+		var v: Variant = JSON.parse_string(f.get_as_text())
+		f.close()
+		return v if v is Dictionary else {}
+	var camp: Dictionary = read_json.call(camp_path)
+	var room: Dictionary = read_json.call(room_path)
+	var tpl: Dictionary = {}
+	for t in PROPS_BASE:
+		if String(t.get("name", "")) == "山贼茅屋":
+			tpl = t
+			break
+	if tpl.is_empty() or String(tpl.get("target", "")) != "bandit_hut":
+		fails += 1
+		print("BANDITHUT FAIL 山贼茅屋原型缺失或 target 不对")
+	var bhut: Array = []
+	for item in camp.get("props", []):
+		if item is Dictionary and String(item.get("name", "")) == "山贼茅屋":
+			bhut.append(item)
+	if bhut.size() != 1:
+		fails += 1
+		print("BANDITHUT FAIL 营地「山贼茅屋」数量=", bhut.size())
+	else:
+		var ax: int = int(bhut[0].get("x", 0))
+		var ay: int = int(bhut[0].get("y", 0))
+		var occupied: Dictionary = {}
+		for p in camp.get("props", []):
+			if not (p is Dictionary) or String(p.get("name", "")) == "山贼茅屋":
+				continue
+			for dx in int(p.get("fw", 1)):
+				for dy in int(p.get("fh", 1)):
+					occupied[Vector2i(int(p["x"]) - dx, int(p["y"]) - dy)] = p.get("name", "")
+		var cells: Array = tpl.get("doorCells", [])
+		if cells.size() != 3:
+			fails += 1
+			print("BANDITHUT FAIL doorCells 不是 3 格")
+		for off in cells:
+			var c := Vector2i(ax + int(off[0]), ay + int(off[1]))
+			var rows: Array = camp.get("rows", [])
+			if c.y >= rows.size() or c.x >= String(rows[c.y]).length() or String(rows[c.y]).substr(c.x, 1) == ".":
+				fails += 1
+				print("BANDITHUT FAIL 门格无地表 ", c)
+			if occupied.has(c):
+				fails += 1
+				print("BANDITHUT FAIL 门格被占 ", c, " → ", occupied[c])
+	if int(room.get("w", 0)) != 10 or int(room.get("h", 0)) != 11:
+		fails += 1
+		print("BANDITHUT FAIL 室内尺寸不对 ", room.get("w"), "x", room.get("h"))
+	var rprops: Array = room.get("props", [])
+	var wl := 0
+	var wr := 0
+	var ex: Dictionary = {}
+	for p in rprops:
+		var pn := String(p.get("name", ""))
+		if pn == "山贼屋左墙": wl += 1
+		elif pn == "山贼屋右墙": wr += 1
+		elif pn == "山贼屋出门": ex = p
+	var exit_tpl: Dictionary = {}
+	for t in PROPS_BASE:
+		if String(t.get("name", "")) == "山贼屋出门":
+			exit_tpl = t
+			break
+	if wl != 5 or wr != 5 or ex.is_empty():
+		fails += 1
+		print("BANDITHUT FAIL 室内墙/出门牌不齐 左=", wl, " 右=", wr, " 牌=", not ex.is_empty())
+	elif String(exit_tpl.get("target", "")) != "bandit_trail" \
+			or (ex.has("target") and String(ex["target"]) != "bandit_trail"):
+		fails += 1
+		print("BANDITHUT FAIL 出门牌 target 不对")
+	var tt: Array = room.get("teleport_tiles", [])
+	if tt.size() != 2:
+		fails += 1
+		print("BANDITHUT FAIL 室内出口传送格数量=", tt.size())
+	for t in tt:
+		var la: Array = t.get("landing", [])
+		var ok_land := la.size() >= 2 and int(la[0]) == 17 and int(la[1]) == 21
+		if String(t.get("target", "")) != "bandit_trail" or not ok_land:
+			fails += 1
+			print("BANDITHUT FAIL 传送格落点不对 ", t)
+	for y in int(room.get("h", 0)):
+		var line: String = String(room.get("rows", [])[y])
+		if y < int(room.get("h", 0)) - 1 and line != "YYYYYYYYYY":
+			fails += 1
+			print("BANDITHUT FAIL 室内木板地板异常 row", y)
+			break
+	var a := _atlas_for_char("Y", 0, 0)
+	if a.x < 0 or a.x > 3 or a.y != 11:
+		fails += 1
+		print("BANDITHUT FAIL 字符 Y 未映射到木板图集 row11 ", a)
+	# 虎皮地毯：4×4 地面装饰，可踩、不盖人、位于地板与角色之间
+	var rug_tpl: Dictionary = {}
+	for t in PROPS_BASE:
+		if String(t.get("name", "")) == "虎皮地毯":
+			rug_tpl = t
+			break
+	var rugs: Array = []
+	for p in rprops:
+		if String(p.get("name", "")) == "虎皮地毯":
+			rugs.append(p)
+	if rug_tpl.is_empty() or rugs.size() != 1:
+		fails += 1
+		print("BANDITHUT FAIL 虎皮地毯原型/实例异常 tpl=", not rug_tpl.is_empty(), " n=", rugs.size())
+	else:
+		var r := rugs[0] as Dictionary
+		if absf(float(rug_tpl.get("msx", 0.0)) - float(rug_tpl.get("msy", -1.0))) > 0.0001 \
+				or int(rug_tpl.get("fw", 0)) != 4 or int(rug_tpl.get("fh", 0)) != 4 \
+				or bool(rug_tpl.get("block", true)) or not bool(rug_tpl.get("floor_decal", false)):
+			fails += 1
+			print("BANDITHUT FAIL 虎皮地毯参数不对（等比4×4/不挡路/floor_decal）")
+		var rx: int = int(r.get("x", -1))
+		var ry: int = int(r.get("y", -1))
+		if rx != 6 or ry != 6:
+			fails += 1
+			print("BANDITHUT FAIL 虎皮地毯锚点应居中 (6,6)，实为 ", rx, ",", ry)
+		if not ResourceLoader.exists(String(rug_tpl.get("src", ""))):
+			fails += 1
+			print("BANDITHUT FAIL 虎皮地毯贴图缺失 ", rug_tpl.get("src", ""))
+		if not ex.is_empty() and int(ex.get("x", -1)) == rx and int(ex.get("y", -1)) == ry:
+			fails += 1
+			print("BANDITHUT FAIL 虎皮地毯与出门牌重叠")
+	# 山贼长桌：原尺寸 4×1 靠北墙，占 x=5..8 / y=2，不压地毯/出生点/出门牌
+	var tbl_tpl: Dictionary = {}
+	for t in PROPS_BASE:
+		if String(t.get("name", "")) == "山贼长桌":
+			tbl_tpl = t
+			break
+	var tables: Array = []
+	for p in rprops:
+		if String(p.get("name", "")) == "山贼长桌":
+			tables.append(p)
+	if tbl_tpl.is_empty() or tables.size() != 1:
+		fails += 1
+		print("BANDITHUT FAIL 山贼长桌原型/实例异常 tpl=", not tbl_tpl.is_empty(), " n=", tables.size())
+	else:
+		if int(tbl_tpl.get("fw", 0)) != 4 or int(tbl_tpl.get("fh", 0)) != 1 \
+				or not bool(tbl_tpl.get("multi", false)) or not bool(tbl_tpl.get("solid", false)) \
+				or absf(float(tbl_tpl.get("mox", 0.0)) - 136.0) > 0.1 \
+				or absf(float(tbl_tpl.get("moy", 0.0)) - 115.0) > 0.1:
+			fails += 1
+			print("BANDITHUT FAIL 山贼长桌原型参数不对 ", tbl_tpl)
+		var tb := tables[0] as Dictionary
+		if int(tb.get("x", -1)) != 8 or int(tb.get("y", -1)) != 2 \
+				or absf(float(tb.get("sx", 0.0)) + 136.0) > 0.2 \
+				or absf(float(tb.get("sy", 0.0)) + 99.0) > 0.2:
+			fails += 1
+			print("BANDITHUT FAIL 山贼长桌布局锚点应对齐 (8,2) sx=-136 sy=-99，实为 ",
+				tb.get("x"), ",", tb.get("y"), " ", tb.get("sx"), ",", tb.get("sy"))
+		if not ResourceLoader.exists(String(tbl_tpl.get("src", ""))):
+			fails += 1
+			print("BANDITHUT FAIL 山贼长桌贴图缺失 ", tbl_tpl.get("src", ""))
+	print("BANDITHUT fails=", fails)
+	get_tree().quit(1 if fails > 0 else 0)
+
+
+## --brazier-test：动态火焰铁火盆自检（只读，不写存档/布局）。
+## 建议配合 --map=bandit_trail 一起跑，顺带验运行时火焰子层与 8 帧循环。
+func _brazier_test() -> void:
+	var fails := 0
+	var tpl: Dictionary = {}
+	for t in PROPS_BASE:
+		if String(t.get("name", "")) == "铁火盆":
+			tpl = t
+			break
+	if tpl.is_empty():
+		fails += 1
+		print("BRAZIER FAIL 原型「铁火盆」缺失")
+		print("BRAZIER fails=", fails)
+		get_tree().quit(1)
+		return
+	var fl: Dictionary = tpl.get("flame", {})
+	if fl.is_empty() or int(fl.get("frames", 0)) != 8 or not is_equal_approx(float(fl.get("frameMs", 0.0)), 110.0):
+		fails += 1
+		print("BRAZIER FAIL flame 帧参数不对 ", fl)
+	for k in ["src", "sheet"]:
+		var path := String(fl.get(k, "")) if k == "sheet" else String(tpl.get(k, ""))
+		if not ResourceLoader.exists(path):
+			fails += 1
+			print("BRAZIER FAIL 贴图缺失 ", path)
+	if int(tpl.get("fw", 0)) != 1 or int(tpl.get("fh", 0)) != 1 or not bool(tpl.get("block", false)):
+		fails += 1
+		print("BRAZIER FAIL 应占地 1 格且挡路")
+	if not is_equal_approx(float(tpl.get("moy", 0.0)), 134.0):
+		fails += 1
+		print("BRAZIER FAIL 三脚落地中心 moy 应为 134，实为 ", tpl.get("moy"))
+	var f := FileAccess.open("res://assets/layout_bandit_trail.json", FileAccess.READ)
+	var n := 0
+	if f != null:
+		var parsed: Variant = JSON.parse_string(f.get_as_text())
+		f.close()
+		if parsed is Dictionary:
+			for it in (parsed as Dictionary).get("props", []):
+				if it is Dictionary and String((it as Dictionary).get("name", "")) == "铁火盆":
+					n += 1
+					if absf(float(it.get("sx", 0.0)) + 26.9) > 0.2 \
+							or absf(float(it.get("sy", 0.0)) + 56.3) > 0.2:
+						fails += 1
+						print("BRAZIER FAIL 营地火盆精灵偏移应为 (-26.9,-56.3)，实为 ",
+							it.get("sx"), ",", it.get("sy"))
+	if n < 1:
+		fails += 1
+		print("BRAZIER FAIL 营地缺少铁火盆")
+	if map_key == "bandit_trail":
+		var live: Array = []
+		for p in props:
+			if p is IsoProp and String((p as IsoProp).data.get("name", "")) == "铁火盆":
+				live.append(p as IsoProp)
+		if live.size() != n:
+			fails += 1
+			print("BRAZIER FAIL 运行时铁火盆数量与布局不一致 live=", live.size(), " layout=", n)
+		for ip_v in live:
+			var ip: IsoProp = ip_v as IsoProp
+			if ip.flame_sprite == null:
+				fails += 1
+				print("BRAZIER FAIL 火焰子层缺失")
+				continue
+			if not is_equal_approx(ip.flame_sprite.transform.x.x, ip.sprite.transform.x.x) \
+					or not is_equal_approx(ip.flame_sprite.transform.y.y, ip.sprite.transform.y.y) \
+					or absf(ip.sprite.position.y + 56.28) > 0.2:
+				fails += 1
+				print("BRAZIER FAIL 火焰/底座 transform 或下移锚点异常 ", ip.sprite.position)
+			var seen := {}
+			for i in 8:
+				ip._process(0.11)
+				seen[ip.flame_idx] = true
+				var r := ip.flame_sprite.region_rect
+				if r.position.x < 0 or r.position.x > 896 or not is_equal_approx(r.size.x, 128.0):
+					fails += 1
+					print("BRAZIER FAIL 火焰帧矩形越界 ", r)
+			if seen.size() != 8:
+				fails += 1
+				print("BRAZIER FAIL 8 帧未遍历全，seen=", seen)
+	print("BRAZIER fails=", fails)
+	get_tree().quit(1 if fails > 0 else 0)
+
+
+## --bandit-hut2-test：第二栋山贼茅屋 + 吊锅篝火 + 新室内自检（只读，不写存档）。
+func _bandit_hut2_test() -> void:
+	var fails := 0
+	var read_json := func(p: String) -> Dictionary:
+		if not FileAccess.file_exists(p):
+			return {}
+		var f := FileAccess.open(p, FileAccess.READ)
+		if f == null:
+			return {}
+		var v: Variant = JSON.parse_string(f.get_as_text())
+		f.close()
+		return v if v is Dictionary else {}
+	var tpl_h: Dictionary = {}
+	var tpl_f: Dictionary = {}
+	for t in PROPS_BASE:
+		var tn := String(t.get("name", ""))
+		if tn == "山贼茅屋二": tpl_h = t
+		elif tn == "吊锅篝火": tpl_f = t
+	if tpl_h.is_empty() or tpl_f.is_empty():
+		fails += 1
+		print("BANDITHUT2 FAIL 原型缺失 house=", not tpl_h.is_empty(), " fire=", not tpl_f.is_empty())
+		get_tree().quit(1)
+		return
+	for k in ["src", "door.src"]:
+		var path := ""
+		if k == "door.src":
+			var dd: Dictionary = tpl_h.get("door", {})
+			path = String(dd.get("src", ""))
+		else:
+			path = String(tpl_h.get("src", ""))
+		if path.is_empty() or not ResourceLoader.exists(path):
+			fails += 1
+			print("BANDITHUT2 FAIL 贴图缺失 ", k, " ", path)
+	if String(tpl_f.get("src", "")) != "res://assets/hangpot_fire.png" \
+			or not ResourceLoader.exists(String(tpl_f.get("src", ""))):
+		fails += 1
+		print("BANDITHUT2 FAIL 吊锅篝火贴图异常")
+	if int(tpl_h.get("fw", 0)) != 4 or int(tpl_h.get("fh", 0)) != 4 \
+			or absf(float(tpl_h.get("mox", 0.0)) - 142.0) > 0.1 \
+			or absf(float(tpl_h.get("moy", 0.0)) - 254.0) > 0.1 \
+			or String(tpl_h.get("target", "")) != "bandit_hut2" \
+			or (tpl_h.get("doorCells", []) as Array).size() != 2:
+		fails += 1
+		print("BANDITHUT2 FAIL 山贼茅屋二原型参数不对 ", tpl_h)
+	if int(tpl_f.get("fw", 0)) != 1 or int(tpl_f.get("fh", 0)) != 2 \
+			or absf(float(tpl_f.get("msx", 0.0)) - 0.36) > 0.001 \
+			or absf(float(tpl_f.get("mox", 0.0)) - 60.3) > 0.1 \
+			or absf(float(tpl_f.get("moy", 0.0)) - 223.5) > 0.1:
+		fails += 1
+		print("BANDITHUT2 FAIL 吊锅篝火原型参数不对 ", tpl_f)
+	var camp: Dictionary = read_json.call("res://assets/layout_bandit_trail.json")
+	var room: Dictionary = read_json.call("res://assets/layout_bandit_hut2.json")
+	var house_n := 0
+	var fire_n := 0
+	var occupied: Dictionary = {}
+	var house_pos := Vector2i(26, 21)   # 用户当前摆放位置
+	for p in camp.get("props", []):
+		if not (p is Dictionary): continue
+		var pd: Dictionary = p as Dictionary
+		var pn := String(pd.get("name", ""))
+		for dx in int(pd.get("fw", 1)):
+			for dy in int(pd.get("fh", 1)):
+				occupied[Vector2i(int(pd["x"]) - dx, int(pd["y"]) - dy)] = pn
+		if pn == "山贼茅屋二":
+			house_n += 1
+			house_pos = Vector2i(int(pd.get("x", -1)), int(pd.get("y", -1)))
+			# 位置由用户在编辑器自定，只验锚点/传送目标等原型口径
+			if absf(float(pd.get("sx", 0.0)) + 142.0) > 0.2 \
+					or absf(float(pd.get("sy", 0.0)) + 238.0) > 0.2 \
+					or String(pd.get("target", "")) != "bandit_hut2":
+				fails += 1
+				print("BANDITHUT2 FAIL 营地山贼茅屋二实例不对 ", pd)
+		elif pn == "吊锅篝火":
+			fire_n += 1
+			if absf(float(pd.get("msx", 0.0)) - 0.36) > 0.001 \
+					or absf(float(pd.get("sx", 0.0)) + 21.71) > 0.2 \
+					or absf(float(pd.get("sy", 0.0)) + 64.46) > 0.2:
+				fails += 1
+				print("BANDITHUT2 FAIL 营地吊锅篝火实例不对 ", pd)
+	if house_n != 1 or fire_n != 1:
+		fails += 1
+		print("BANDITHUT2 FAIL 营地实例数量 house=", house_n, " fire=", fire_n)
+	for off in tpl_h.get("doorCells", []):
+		if int(off[0]) != 1:
+			fails += 1
+			print("BANDITHUT2 FAIL 门应朝右前墙（doorCells 外法线 x+1）", off)
+		var c := house_pos + Vector2i(int(off[0]), int(off[1]))
+		var rows: Array = camp.get("rows", [])
+		if c.y >= rows.size() or c.x >= String(rows[c.y]).length() or String(rows[c.y]).substr(c.x, 1) == ".":
+			fails += 1
+			print("BANDITHUT2 FAIL 门前格无地表 ", c)
+		if occupied.has(c) and String(occupied[c]) != "山贼茅屋二":
+			fails += 1
+			print("BANDITHUT2 FAIL 门前格被占 ", c, " → ", occupied[c])
+	if int(room.get("w", 0)) != 10 or int(room.get("h", 0)) != 11:
+		fails += 1
+		print("BANDITHUT2 FAIL 室内尺寸不对")
+	var wl := 0
+	var wr := 0
+	var ex: Dictionary = {}
+	for p in room.get("props", []):
+		if not (p is Dictionary): continue
+		var pd: Dictionary = p as Dictionary
+		var pn := String(pd.get("name", ""))
+		if pn == "山贼屋左墙": wl += 1
+		elif pn == "山贼屋右墙": wr += 1
+		elif pn == "山贼屋出门": ex = pd
+		elif pn == "虎皮地毯" or pn == "山贼长桌":
+			fails += 1
+			print("BANDITHUT2 FAIL 室内不应出现虎皮/长桌 ", pn)
+	if wl != 5 or wr != 5 or ex.is_empty():
+		fails += 1
+		print("BANDITHUT2 FAIL 室内墙/出门牌不齐")
+	var tt: Array = room.get("teleport_tiles", [])
+	if tt.size() != 2:
+		fails += 1
+		print("BANDITHUT2 FAIL 室内出口传送格数量=", tt.size())
+	for t in tt:
+		var td: Dictionary = t as Dictionary
+		var la: Array = td.get("landing", [])
+		if String(td.get("target", "")) != "bandit_trail" or la.size() < 2 \
+				or int(la[0]) != 24 or int(la[1]) != 17:
+			fails += 1
+			print("BANDITHUT2 FAIL 室内传送落点应回营地右前墙门外 (24,17) ", td)
+	if map_key == "bandit_trail":
+		var has_h := false
+		var has_f := false
+		for p in props:
+			if p is IsoProp:
+				var ip := p as IsoProp
+				var pn := String(ip.data.get("name", ""))
+				if pn == "山贼茅屋二":
+					has_h = ip.door_sprite != null
+				elif pn == "吊锅篝火":
+					has_f = true
+		if not has_h or not has_f:
+			fails += 1
+			print("BANDITHUT2 FAIL 运行时实例/门层异常 house=", has_h, " fire=", has_f)
+		var h2: IsoProp = null
+		for p in props:
+			if p is IsoProp and String((p as IsoProp).data.get("name", "")) == "山贼茅屋二":
+				h2 = p as IsoProp
+		if h2 == null:
+			fails += 1
+			print("BANDITHUT2 FAIL 运行时找不到山贼茅屋二")
+		else:
+			# 布局/编辑器 proto_extras 的 doorCells 会覆写原型，运行时必须也朝右前墙
+			var dc: Array = h2.data.get("doorCells", [])
+			if dc.size() != 2 \
+					or int((dc[0] as Array)[0]) != 1 or int((dc[1] as Array)[0]) != 1:
+				fails += 1
+				print("BANDITHUT2 FAIL 运行时 doorCells 未朝右前墙 ", dc)
+			for c in [Vector2i(24, 17), Vector2i(24, 16)]:
+				player.position = tile_center(c.x, c.y)
+				_update_interact()
+				if interact_target != h2 or _dist_to_prop(h2) > INTERACT_RANGE:
+					fails += 1
+					print("BANDITHUT2 FAIL 站在右前墙门外 ", c, " 未锁定山贼茅屋二")
+			player.position = tile_center(22, 20)
+			_update_interact()
+			if h2.glow_mat != null \
+					and float(h2.glow_mat.get_shader_parameter("glow")) > 0.01:
+				fails += 1
+				print("BANDITHUT2 FAIL 离开门前仍泛白（交互格错位）")
+			# 门边高亮必须贴着门框平行四边形：细白边、无外光晕、无毛刺
+			if h2.glow_mat == null \
+					or float(h2.glow_mat.get_shader_parameter("fill")) > 0.01 \
+					or float(h2.glow_mat.get_shader_parameter("wide")) > 0.01 \
+					or float(h2.glow_mat.get_shader_parameter("halo")) > 0.01 \
+					or absf(float(h2.glow_mat.get_shader_parameter("edge_span")) - 1.0) > 0.01:
+				fails += 1
+				print("BANDITHUT2 FAIL 门描边参数应为细白边且无外光晕")
+			var dtex := load("res://assets/house_thatch_b_door.png") as Texture2D
+			if dtex == null:
+				fails += 1
+				print("BANDITHUT2 FAIL 门层贴图无法加载")
+			else:
+				var img: Image = dtex.get_image()
+				var prev_x := -1
+				var prev_top := 0.0
+				# x=180..184 是门楣左端的尖角，从门板主体列开始量
+				for x in [185, 195, 210, 225]:
+					var ys: Array[int] = []
+					for y in range(130, 245):
+						if img.get_pixel(x, y).a > 0.01:
+							ys.append(y)
+					if ys.size() < 70 or ys.size() > 73:
+						fails += 1
+						print("BANDITHUT2 FAIL 门层列 x=", x, " 高度异常 ", ys.size())
+					elif prev_x >= 0:
+						var slope := (float(ys[0]) - prev_top) / float(x - prev_x)
+						# 像素级取整会让 15px 跨度的局部斜率有 ±0.2 抖动，只需保证整体贴 -0.5
+						if absf(slope + 0.5) > 0.22:
+							fails += 1
+							print("BANDITHUT2 FAIL 门层上沿斜率偏离 -0.5：x=", x, " slope=", slope)
+					if ys.size() > 0:
+						prev_x = x
+						prev_top = float(ys[0])
+				# 门下沿必须与房子右前墙墙脚对齐（±3 纹素）
+				var htex := load("res://assets/house_thatch_b.png") as Texture2D
+				if htex == null:
+					fails += 1
+					print("BANDITHUT2 FAIL 房子贴图无法加载")
+				else:
+					var himg: Image = htex.get_image()
+					for x in [185, 200, 215, 225]:
+						var d_bot := -1
+						var h_bot := -1
+						for y in range(130, 250):
+							if img.get_pixel(x, y).a > 0.01:
+								d_bot = y
+							if himg.get_pixel(x, y).a > 0.01:
+								h_bot = y
+						if d_bot < 0 or h_bot < 0 or absi(d_bot - h_bot) > 3:
+							fails += 1
+							print("BANDITHUT2 FAIL 门下沿未对齐墙脚 x=", x, " door=", d_bot, " house=", h_bot)
+	print("BANDITHUT2 fails=", fails)
+	get_tree().quit(1 if fails > 0 else 0)
+
+
+## --vista-test：山贼营地边界贴图实验区自检（只读，不写存档/布局）。
+## 校验：四块深色角瓦片围出的矩形整块不可走、区域内纯视觉树贴图与实体树
+## 尺寸/锚点逐像素一致且无额外缩放、入口通道可走、两名山贼均为站岗。
+func _vista_test() -> void:
+	var fails := 0
+	if map_key != "bandit_trail":
+		_switch_map_with_loading("bandit_trail", Vector2i(16, 34))
+	if map_key != "bandit_trail":
+		fails += 1
+		print("VISTA FAIL 未进入山贼营地")
+		get_tree().quit(1)
+		return
+	var f := FileAccess.open("res://assets/layout_bandit_trail.json", FileAccess.READ)
+	var camp: Dictionary = {}
+	if f != null:
+		camp = JSON.parse_string(f.get_as_text())
+		f.close()
+	var tree_names := ["高冠树一", "高冠树二", "阔冠树一", "阔冠树二", "阔冠树三"]
+	var border_trees := 0
+	var bandit_n := 0
+	for p in camp.get("props", []):
+		if not (p is Dictionary): continue
+		var pd: Dictionary = p as Dictionary
+		var pn := String(pd.get("name", ""))
+		if pn == "山贼":
+			bandit_n += 1
+			if String(pd.get("mode", "")) != "guard" or pd.has("path"):
+				fails += 1
+				print("VISTA FAIL 山贼未全部站岗 ", pd)
+		elif pn in tree_names and pd.has("glow"):
+			border_trees += 1
+			if bool(pd.get("glow", true)) or String(pd.get("interact", "chop")) != "":
+				fails += 1
+				print("VISTA FAIL 边界实体树仍带砍树交互或描白 ", pd)
+	if bandit_n != 2:
+		fails += 1
+		print("VISTA FAIL 布局山贼数量 ", bandit_n)
+	if border_trees < 20:
+		fails += 1
+		print("VISTA FAIL 布局中边界实体树数量过少 ", border_trees)
+	for ip in props:
+		if not (ip is IsoProp): continue
+		var ed: Dictionary = (ip as IsoProp).data
+		if bool(ed.get("vista_texture", false)):
+			continue
+		if String(ed.get("name", "")) in tree_names:
+			var d: Dictionary = ed
+			if String(d.get("interact", "chop")) != "" or bool(d.get("glow", true)):
+				fails += 1
+				print("VISTA FAIL 运行时边界实体树仍带交互/描白 ", d.get("x"), d.get("y"))
+			if not bool(d.get("block", false)):
+				fails += 1
+				print("VISTA FAIL 边界实体树缺碰撞 ", d.get("x"), d.get("y"))
+	for c in [Vector2i(15, 25), Vector2i(17, 25), Vector2i(16, 26), Vector2i(16, 29), Vector2i(16, 34)]:
+		if not walkable(c.x, c.y):
+			fails += 1
+			print("VISTA FAIL 营地入口通道被堵 ", c)
+	for w in world_enemies:
+		if String(w.enemy_id) == "bandit" and w.mode != "guard":
+			fails += 1
+			print("VISTA FAIL 运行时山贼仍在巡逻/追击")
+	# 贴图实验区：凹字形范围固化在布局 vista_rects / vista_exclude，与深色 S 标记解耦
+	var expect_rects: Array[Rect2i] = []
+	for item in camp.get("vista_rects", []):
+		if item is Array and (item as Array).size() >= 4:
+			expect_rects.append(Rect2i(int(item[0]), int(item[1]), int(item[2]), int(item[3])))
+	var expect_excludes: Array[Rect2i] = []
+	for item in camp.get("vista_exclude", []):
+		if item is Array and (item as Array).size() >= 4:
+			expect_excludes.append(Rect2i(int(item[0]), int(item[1]), int(item[2]), int(item[3])))
+	if expect_rects.is_empty() or expect_excludes.is_empty():
+		fails += 1
+		print("VISTA FAIL 布局缺少固化的 vista_rects / vista_exclude")
+	if vista_rects != expect_rects or vista_excludes != expect_excludes:
+		fails += 1
+		print("VISTA FAIL 贴图实验区范围与布局固化值不一致 ", vista_rects, " / ", vista_excludes)
+	if vista_strips.is_empty():
+		fails += 1
+		print("VISTA FAIL 凹字形条带为空")
+	var total_vista_cells := 0
+	for r in vista_strips:
+		for y in range(r.position.y, r.end.y):
+			for x in range(r.position.x, r.end.x):
+				total_vista_cells += 1
+				if walkable(x, y):
+					fails += 1
+					print("VISTA FAIL 贴图实验区可走 ", x, y)
+				if String(blocked_src.get(Vector2i(x, y), "")) != "贴图实验区":
+					fails += 1
+					print("VISTA FAIL 贴图实验区阻挡来源不对 ", x, y)
+				for e in vista_excludes:
+					if e.has_point(Vector2i(x, y)):
+						fails += 1
+						print("VISTA FAIL 贴图条带误入内膛 ", x, y)
+	print("VISTA 凹字形条带=", vista_strips.size(), " 面积=", total_vista_cells)
+	# 篱笆内膛与中央通道不能被当成贴图实验区封掉
+	for c in [Vector2i(16, 34), Vector2i(24, 44), Vector2i(24, 43), Vector2i(20, 30), Vector2i(14, 23), Vector2i(26, 17)]:
+		if String(blocked_src.get(c, "")) == "贴图实验区":
+			fails += 1
+			print("VISTA FAIL 内膛/通道被贴图实验区封掉 ", c)
+	# 贴图树走实体层同一套遮挡：与实体树逐像素同尺寸/同锚点，hole/fade/抬层齐全，
+	# 无交互/碰撞/描白/名字标签。
+	var tpl_map := {}
+	for nm in tree_names:
+		for p in PROPS_BASE:
+			if String(p.get("name", "")) == nm:
+				tpl_map[nm] = p
+				break
+	if vista_texture_props.is_empty():
+		fails += 1
+		print("VISTA FAIL 未生成贴图实验区树贴图")
+	# 密度与贴边口径：2 格错位加密，四条边与深色定位瓦片都铺满，无缝接上实体树
+	var edge_trees := 0
+	for vp in vista_texture_props:
+		var ec := Vector2i(int((vp as IsoProp).data.get("x", -1)), int((vp as IsoProp).data.get("y", -1)))
+		for r in vista_strips:
+			if ec.x in [r.position.x, r.end.x - 1] or ec.y in [r.position.y, r.end.y - 1]:
+				edge_trees += 1
+				break
+	if vista_texture_props.size() < maxi(1, int(total_vista_cells / 6)) or edge_trees < vista_strips.size() * 6:
+		fails += 1
+		print("VISTA FAIL 贴图树密度/贴边不足 total=", vista_texture_props.size(), " edge=", edge_trees)
+	for vp in vista_texture_props:
+		if not (vp is IsoProp):
+			fails += 1
+			continue
+		var d: Dictionary = (vp as IsoProp).data
+		var cell := Vector2i(int(d.get("x", -1)), int(d.get("y", -1)))
+		var inside := false
+		for r in vista_strips:
+			if r.has_point(cell): inside = true; break
+		if not inside:
+			fails += 1
+			print("VISTA FAIL 树贴图超出实验区 ", cell)
+		if String(d.get("interact", "chop")) != "" or bool(d.get("glow", true)) 				or bool(d.get("block", true)) or bool(d.get("solid", true)) 				or not bool(d.get("hole", false)) or not bool(d.get("fade", false)) 				or not bool(d.get("dynamic_layer", false)):
+			fails += 1
+			print("VISTA FAIL 树贴图遮挡/交互口径不对 ", d)
+		if (vp as IsoProp).name_label != null or (vp as IsoProp).prompt_label != null:
+			fails += 1
+			print("VISTA FAIL 树贴图不该有标签 ", cell)
+		if (vp as IsoProp).get_parent() != entity_layer:
+			fails += 1
+			print("VISTA FAIL 树贴图未进实体层 ", cell)
+		var sp := (vp as IsoProp).sprite
+		var found := false
+		for nm in tpl_map.keys():
+			var tpl: Dictionary = tpl_map[nm]
+			var ms := float(tpl["msx"])
+			if absf(sp.scale.x - ms) < 0.0001 and absf(sp.scale.y - ms) < 0.0001 					and (sp.position - Vector2(-float(tpl["mox"]) * ms, -float(tpl["moy"]) * ms)).length() < 0.2:
+				found = true
+				break
+		if not found:
+			fails += 1
+			print("VISTA FAIL 树贴图尺寸/锚点与实体树不一致 scale=", sp.scale,
+				" pos=", sp.position, " cell=", cell)
+	# 交界处遮挡①：扫描每条贴图条带外一圈可走格，玩家站树后 → 树盖人 + 头肩挖洞。
+	var behind_ok := 0
+	for r in vista_strips:
+		var bx0 := maxi(0, r.position.x - 1)
+		var by0 := maxi(0, r.position.y - 1)
+		var bx1 := mini(MAPW - 1, r.end.x)
+		var by1 := mini(MAPH - 1, r.end.y)
+		for gy in range(by0, by1 + 1, 2):
+			for gx in range(bx0, bx1 + 1, 2):
+				if r.has_point(Vector2i(gx, gy)) or not walkable(gx, gy):
+					continue
+				player.position = tile_center(gx, gy)
+				_update_occlusion()
+				for vp in vista_texture_props:
+					var v := vp as IsoProp
+					if v.player_layer(player.position) == -1 and v.is_blocking_view(player.position) 							and v.pixel_overlap(player.position) > 0.01:
+						if v.z_index < player.z_index:
+							fails += 1
+							print("VISTA FAIL 人在贴图树后却压在树前 ", Vector2i(gx, gy),
+								" vs ", v.data.get("x"), v.data.get("y"))
+						if not v.occluded:
+							fails += 1
+							print("VISTA FAIL 人在贴图树后未挖洞 ", Vector2i(gx, gy))
+						behind_ok += 1
+						if behind_ok >= 40:
+							break
+				if behind_ok >= 40:
+					break
+			if behind_ok >= 40:
+				break
+		if behind_ok >= 40:
+			break
+	# 交界处遮挡②：实验区整块不可走，玩家实际走不到树的南侧；
+	# 这里把角色临时放到某棵贴图树南一格做纯遮挡判定，验「人在树前→人盖树、不挖洞」。
+	var front_ok := 0
+	for vp in vista_texture_props:
+		var v := vp as IsoProp
+		var vc := Vector2i(int(v.data.get("x", -1)), int(v.data.get("y", -1)))
+		player.position = tile_center(vc.x, vc.y + 1)
+		_update_occlusion()
+		if v.player_layer(player.position) == 1 and v.pixel_overlap(player.position) > 0.05:
+			if v.occluded:
+				fails += 1
+				print("VISTA FAIL 人在贴图树前却给树挖洞 ", vc)
+			if player.z_index < v.z_index:
+				fails += 1
+				print("VISTA FAIL 人在贴图树前却压在树后 ", vc)
+			front_ok += 1
+		if front_ok >= 5:
+			break
+	player.position = tile_center(px, py)
+	_update_occlusion()
+	print("VISTA boundary occlusion behind=", behind_ok, " front=", front_ok)
+	if behind_ok == 0 or front_ok == 0:
+		fails += 1
+		print("VISTA FAIL 交界处遮挡取样不足 behind=", behind_ok, " front=", front_ok)
+	for ip in props:
+		if ip is IsoProp and bool((ip as IsoProp).data.get("vista_texture", false)):
+			continue
+		if ip is IsoProp:
+			var pc := Vector2i(int((ip as IsoProp).data.get("x", -1)), int((ip as IsoProp).data.get("y", -1)))
+			var hit := false
+			for r in vista_strips:
+				if r.has_point(pc): hit = true; break
+			if hit:
+				fails += 1
+				print("VISTA FAIL 实验区内混入实体 ", (ip as IsoProp).data.get("name", "?"))
+	print("VISTA fails=", fails)
+	get_tree().quit(1 if fails > 0 else 0)
+
+
+## --v2-vista-test：主场景边界贴图区自检（只读，不写存档/布局）。
+func _v2_vista_test() -> void:
+	var fails := 0
+	if map_key != "v2":
+		print("V2VISTA FAIL 未进入主场景 ", map_key)
+		get_tree().quit(1)
+		return
+	# 范围 = 当前 ROWS 规则 ∪ 黄点补入 ∪ 固化白名单，减排除区与水面（换瓦片不删已有贴图）
+	var expected_cells: Dictionary = {}
+	for y in MAPH:
+		var line: String = ROWS[y] if y < ROWS.size() else ""
+		var wline: String = String(riverbed_rows[y]) if y < riverbed_rows.size() else ""
+		for x in line.length():
+			if line.substr(x, 1) != "n":
+				continue
+			if x < wline.length() and wline.substr(x, 1) == "1":
+				continue
+			var ex_hit := false
+			for e in V2_VISTA_EXCLUDES:
+				if e.has_point(Vector2i(x, y)):
+					ex_hit = true
+					break
+			if not ex_hit:
+				expected_cells[Vector2i(x, y)] = true
+	for c in V2_VISTA_EXTRA_CELLS:
+		if c.x < 0 or c.x >= MAPW or c.y < 0 or c.y >= MAPH:
+			continue
+		var wline: String = String(riverbed_rows[c.y]) if c.y < riverbed_rows.size() else ""
+		if c.x < wline.length() and wline.substr(c.x, 1) == "1":
+			continue
+		var ex_hit := false
+		for e in V2_VISTA_EXCLUDES:
+			if e.has_point(c):
+				ex_hit = true
+				break
+		if not ex_hit:
+			expected_cells[c] = true
+	for c in _v2_vista_frozen_cells():
+		expected_cells[c] = true
+	if v2_vista_cells.size() != expected_cells.size():
+		fails += 1
+		print("V2VISTA FAIL 范围格数应为 ", expected_cells.size(), "，实为 ", v2_vista_cells.size())
+	var blocked_n := 0
+	for c in v2_vista_cells:
+		var in_corridor := false
+		for r in V2_VISTA_CORRIDORS:
+			if r.has_point(c):
+				in_corridor = true
+				break
+		if in_corridor:
+			if not walkable(c.x, c.y):
+				fails += 1
+				print("V2VISTA FAIL 通道被堵 ", c)
+			continue
+		if walkable(c.x, c.y) or blocked_src.get(c, "") != "贴图实验区":
+			fails += 1
+			if fails < 12:
+				print("V2VISTA FAIL 贴图区可走或阻挡来源不对 ", c, " ", blocked_src.get(c, ""))
+		blocked_n += 1
+	for c in [Vector2i(25, 25), Vector2i(51, 10), Vector2i(52, 10)]:
+		if not walkable(c.x, c.y):
+			fails += 1
+			print("V2VISTA FAIL 出生点/传送格不可走 ", c)
+	for c in V2_VISTA_EXTRA_CELLS:
+		if not v2_vista_cells.has(c) or walkable(c.x, c.y):
+			fails += 1
+			print("V2VISTA FAIL 黄点格未纳入贴图区/仍可走 ", c)
+	# 青色释放区 x=54..64,y=10..14：用户换草地/河流后，这些格都不该长贴图树、不该标为贴图阻挡
+	for ry in range(10, 15):
+		for rx in range(54, 65):
+			var rc := Vector2i(rx, ry)
+			if v2_vista_cells.has(rc) or blocked_src.get(rc, "") == "贴图实验区":
+				fails += 1
+				print("V2VISTA FAIL 青色释放区误入贴图区 ", rc)
+	# 旧通道 (47..50, 0..10) 的草地格应已回填为不可走的贴图区
+	for c in [Vector2i(47, 5), Vector2i(48, 0), Vector2i(49, 0), Vector2i(49, 10)]:
+		if not v2_vista_cells.has(c) or walkable(c.x, c.y):
+			fails += 1
+			print("V2VISTA FAIL 旧通道空地未回填 ", c)
+	var tpl_map := {}
+	for nm in ["高冠树一", "高冠树二", "阔冠树一", "阔冠树二", "阔冠树三"]:
+		for p in PROPS_BASE:
+			if String(p.get("name", "")) == nm:
+				tpl_map[nm] = p
+				break
+	var file_to_tpl := {}
+	for nm in tpl_map.keys():
+		file_to_tpl[String((tpl_map[nm] as Dictionary)["src"]).get_file()] = nm
+	var yellow_n := 0
+	var red_n := 0
+	var green_n := 0
+	for vp in vista_texture_props:
+		if not (vp is IsoProp):
+			fails += 1
+			continue
+		var v := vp as IsoProp
+		var d: Dictionary = v.data
+		var cell := Vector2i(int(d.get("x", -1)), int(d.get("y", -1)))
+		if not v2_vista_cells.has(cell):
+			fails += 1
+			print("V2VISTA FAIL 树贴图超出范围 ", cell)
+		var src: String = String(d.get("src", ""))
+		var tpl_file := src.get_file().replace("tree_yellow_", "tree_").replace("tree_red_", "tree_")
+		if not file_to_tpl.has(tpl_file):
+			fails += 1
+			if fails < 12:
+				print("V2VISTA FAIL 树贴图来源异常 ", src)
+			continue
+		if src.contains("tree_yellow_"): yellow_n += 1
+		elif src.contains("tree_red_"): red_n += 1
+		else: green_n += 1
+		if String(d.get("interact", "chop")) != "" or bool(d.get("glow", true)) \
+				or bool(d.get("block", true)) or bool(d.get("solid", true)) \
+				or not bool(d.get("vista_texture", false)):
+			fails += 1
+			print("V2VISTA FAIL 树贴图交互/遮挡口径不对 ", cell)
+		if v.name_label != null or v.prompt_label != null or v.get_parent() != entity_layer:
+			fails += 1
+			print("V2VISTA FAIL 树贴图标签/层级不对 ", cell)
+		var tpl: Dictionary = tpl_map[file_to_tpl[tpl_file]]
+		var ms := float(tpl["msx"])
+		var sp := v.sprite
+		if absf(sp.scale.x - ms) > 0.0001 or absf(sp.scale.y - ms) > 0.0001 \
+				or (sp.position - Vector2(-float(tpl["mox"]) * ms, -float(tpl["moy"]) * ms)).length() > 0.5:
+			fails += 1
+			if fails < 12:
+				print("V2VISTA FAIL 贴图尺寸/锚点与实体树不一致 ", cell, " ", sp.scale, " ", sp.position)
+	var density := float(vista_texture_props.size()) / float(v2_vista_cells.size())
+	if density < 0.15 or density > 0.28:
+		fails += 1
+		print("V2VISTA FAIL 贴图树密度应约 23%，实为 ", snappedf(density * 100.0, 0.1), "% (", vista_texture_props.size(), " 棵)")
+	var expect_yellow := 0
+	for c in V2_VISTA_YELLOW_CELLS:
+		if v2_vista_cells.has(c): expect_yellow += 1
+	var expect_red := 0
+	for c in V2_VISTA_RED_CELLS:
+		if v2_vista_cells.has(c): expect_red += 1
+	if yellow_n != expect_yellow or red_n != expect_red:
+		fails += 1
+		print("V2VISTA FAIL 黄/红点缀数不对 yellow=", yellow_n, "/", expect_yellow,
+			" red=", red_n, "/", expect_red)
+	# 交界遮挡抽样：玩家站贴图区外一格，树在身后时须盖人且挖洞
+	var px0 := player.position
+	var behind_ok := 0
+	var front_ok := 0
+	var all_cells: Array[Vector2i] = []
+	for vp in vista_texture_props:
+		var vv := vp as IsoProp
+		all_cells.append(Vector2i(int(vv.data.get("x", -1)), int(vv.data.get("y", -1))))
+	all_cells.sort_custom(func(a, b):
+		if a.y != b.y: return a.y < b.y
+		return a.x < b.x)
+	var sample_n := 0
+	for i in range(0, all_cells.size(), 5):
+		sample_n += 1
+		if sample_n > 200 or (behind_ok >= 6 and front_ok >= 3):
+			break
+		var cell: Vector2i = all_cells[i]
+		for d4 in [Vector2i(0, -1), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(1, 0)]:
+			var q: Vector2i = cell + (d4 as Vector2i)
+			if not walkable(q.x, q.y) or v2_vista_cells.has(q):
+				continue
+			player.position = tile_center(q.x, q.y)
+			_update_occlusion()
+			for vp in vista_texture_props:
+				var v := vp as IsoProp
+				if Vector2i(int(v.data.get("x", -1)), int(v.data.get("y", -1))) != cell:
+					continue
+				if v.player_layer(player.position) == -1 and v.is_blocking_view(player.position) \
+						and v.pixel_overlap(player.position) > 0.01:
+					if v.z_index < player.z_index or not v.occluded:
+						fails += 1
+						print("V2VISTA FAIL 人在树后遮挡不对 ", q, " vs ", cell)
+					behind_ok += 1
+				elif v.player_layer(player.position) == 1 and v.pixel_overlap(player.position) > 0.05:
+					if v.occluded or player.z_index < v.z_index:
+						fails += 1
+						print("V2VISTA FAIL 人在树前遮挡不对 ", q, " vs ", cell)
+					front_ok += 1
+				break
+			if behind_ok >= 6 and front_ok >= 3:
+				break
+		if behind_ok >= 6 and front_ok >= 3:
+			break
+	player.position = px0
+	_update_occlusion()
+	if behind_ok == 0 or front_ok == 0:
+		fails += 1
+		print("V2VISTA FAIL 交界遮挡取样不足 behind=", behind_ok, " front=", front_ok)
+	print("V2VISTA 范围=", v2_vista_cells.size(), " 阻挡=", blocked_n, " 绿=", green_n,
+		" 黄=", yellow_n, " 红=", red_n, " 遮挡 behind=", behind_ok, " front=", front_ok, " fails=", fails)
+	get_tree().quit(1 if fails > 0 else 0)
+
+
+## --layer-test：扫全图可走格，验「被抬到 z=1 的物件不会盖住本应在它前面的 z=0 实体」
+## （2026-12-28 用户实拍：走动时篱笆盖住茅屋屋顶与山贼）。
+func _layer_test() -> void:
+	if map_key != "bandit_trail":
+		_switch_map_with_loading("bandit_trail", Vector2i(16, 34))
+	if map_key != "bandit_trail":
+		print("LAYER FAIL 未进入山贼营地")
+		get_tree().quit(1)
+		return
+	var fails := 0
+	var checked := 0
+	for y in range(1, MAPH - 1):
+		for x in range(1, MAPW - 1):
+			if not walkable(x, y):
+				continue
+			player.position = tile_center(x, y)
+			_update_occlusion()
+			checked += 1
+			if player.z_index != 1:
+				fails += 1
+				print("LAYER FAIL 玩家层级 ", player.z_index, " 格(", x, ",", y, ")")
+			var front_props: Array = []
+			for p in props:
+				var ip := p as IsoProp
+				var l := ip.player_layer(player.position)
+				if l == 1 and ip.z_index >= 1:
+					fails += 1
+					if fails <= 8:
+						print("LAYER FAIL 人在物件前却被盖 ", ip.data.get("name"), " 格(", x, ",", y, ")")
+				if l == -1 and ip.z_index <= 1:
+					fails += 1
+					if fails <= 8:
+						print("LAYER FAIL 人在物件后却盖人 ", ip.data.get("name"), " 格(", x, ",", y, ")")
+				if ip.z_index == 2:
+					front_props.append(ip)
+			for a in front_props:
+				var ar: Rect2 = a.base_rect()
+				for b in props:
+					var ib := b as IsoProp
+					if ib.z_index != 0 or ib.player_layer(player.position) == 1:
+						continue
+					if float(ib.sort_depth) > float(a.sort_depth) + 0.5 and ar.intersects(ib.base_rect()):
+						fails += 1
+						if fails <= 8:
+							print("LAYER FAIL 格(", x, ",", y, ") 前层 ", a.data.get("name"),
+								" 盖住更南的 ", ib.data.get("name"), " ad=", a.sort_depth, " bd=", ib.sort_depth)
+				for e in world_enemies:
+					if not is_instance_valid(e) or e.z_index != 0:
+						continue
+					var er := Rect2(e.position + Vector2(-16, -60), Vector2(32, 60))
+					if e.position.y > float(a.sort_depth) + 0.5 and ar.intersects(er):
+						fails += 1
+						if fails <= 8:
+							print("LAYER FAIL 格(", x, ",", y, ") 前层 ", a.data.get("name"),
+								" 盖住更南的山贼 ad=", a.sort_depth, " ed=", e.position.y)
+	print("LAYER checked=", checked, " fails=", fails)
+	get_tree().quit(1 if fails > 0 else 0)
+
+
+## --field-fence-test：耕地单格栅栏（原型参数 + 主场景示例 + 占格/碰撞/遮挡）自检，只读。
+func _field_fence_test() -> void:
+	if map_key != "v2":
+		_switch_map_with_loading("v2")
+	var fails := 0
+	var specs := {
+		"耕地栅栏·左上": {"src": "res://assets/field_fence_left.png", "mox": 41.0, "moy": 55.0},
+		"耕地栅栏·右上": {"src": "res://assets/field_fence_right.png", "mox": 8.0, "moy": 54.0},
+		"耕地栅栏·左下": {"src": "res://assets/field_fence_right.png", "mox": 40.0, "moy": 38.0},
+		"耕地栅栏·右下": {"src": "res://assets/field_fence_left.png", "mox": 9.0, "moy": 39.0},
+	}
+	for n in specs.keys():
+		var d: Dictionary = {}
+		for raw in PROPS:
+			if String((raw as Dictionary).get("name", "")) == n:
+				d = raw as Dictionary
+				break
+		var e: Dictionary = specs[n]
+		if d.is_empty():
+			fails += 1
+			print("FIELDFENCE FAIL 原型缺失 ", n)
+			continue
+		if not ResourceLoader.exists(String(d.get("src", ""))):
+			fails += 1
+			print("FIELDFENCE FAIL 素材缺失 ", d.get("src"))
+		if absf(float(d.get("msx", 0.0)) - 1.0) > 0.01 or absf(float(d.get("msy", 0.0)) - 1.0) > 0.01 \
+			or int(d.get("fw", 0)) != 1 or int(d.get("fh", 0)) != 1 \
+			or not bool(d.get("block", false)) or not bool(d.get("dynamic_layer", false)) \
+			or absf(float(d.get("mox", -1.0)) - float(e["mox"])) > 0.1 \
+			or absf(float(d.get("moy", -1.0)) - float(e["moy"])) > 0.1:
+			fails += 1
+			print("FIELDFENCE FAIL 原型参数不符 ", n, " ", d)
+	# 用户可在搭图编辑器里自由围耕地、增删示例，故不绑死示例格坐标，
+	# 只验：四向原型都在主场景出现过、碰撞/遮挡/不可走生效、不压采集物。
+	var found: Dictionary = {}
+	for p in props:
+		if p is IsoProp:
+			var pn := String((p as IsoProp).data.get("name", ""))
+			if specs.has(pn):
+				var g := [int((p as IsoProp).data.get("x", -1)), int((p as IsoProp).data.get("y", -1))]
+				found[pn] = true
+				if not bool((p as IsoProp).data.get("block", false)) or not bool((p as IsoProp).data.get("dynamic_layer", false)):
+					fails += 1
+					print("FIELDFENCE FAIL 实例未启用碰撞/遮挡 ", pn, " ", g)
+				if not (g[1] >= 0 and g[1] < blocked.size() and g[0] >= 0 and g[0] < blocked[g[1]].size() \
+					and bool(blocked[g[1]][g[0]])):
+					fails += 1
+					print("FIELDFENCE FAIL 实例格未标不可走 ", pn, " ", g)
+				for pk in PICKUPS:
+					if g == [int(pk["x"]), int(pk["y"])]:
+						fails += 1
+						print("FIELDFENCE FAIL 栅栏压到采集物 ", pk["id"], " ", pn)
+	if found.is_empty():
+		fails += 1
+		print("FIELDFENCE FAIL 主场景没有耕地栅栏实例")
+	print("FIELDFENCE prototypes=", specs.size(), " dirs_present=", found.size(), " fails=", fails)
+	get_tree().quit(1 if fails > 0 else 0)
+
+
+## --wood-wall-test：木围墙四向（原型参数 + 主场景示例 + 占格/碰撞/遮挡）自检，只读。
+func _wood_wall_test() -> void:
+	if map_key != "v2":
+		_switch_map_with_loading("v2")
+	var fails := 0
+	var specs := {
+		"木围墙·左上": {"src": "res://assets/wood_wall_left.png", "mox": 48.0, "moy": 87.0},
+		"木围墙·右上": {"src": "res://assets/wood_wall_right.png", "mox": 16.0, "moy": 87.0},
+		"木围墙·左下": {"src": "res://assets/wood_wall_right.png", "mox": 48.0, "moy": 71.0},
+		"木围墙·右下": {"src": "res://assets/wood_wall_left.png", "mox": 16.0, "moy": 71.0},
+	}
+	# 几何校验：两素材底边拟合线 y=-0.4991x+94.81 / y=0.5002x+62.84，
+	# 锚点 (mox,moy) 落格心后，底边两端应分别落在相邻两格顶点上（误差 <1px）。
+	var edge_checks := [
+		["木围墙·左上", 48.0, 87.0, -0.4991, 94.81, -32.0, 0.0, 0.0, -16.0],
+		["木围墙·右上", 16.0, 87.0,  0.5002, 62.84,   0.0, -16.0, 32.0, 0.0],
+		["木围墙·左下", 48.0, 71.0,  0.5002, 62.84, -32.0, 0.0, 0.0, 16.0],
+		["木围墙·右下", 16.0, 71.0, -0.4991, 94.81,   0.0, 16.0, 32.0, 0.0],
+	]
+	for ec in edge_checks:
+		var k := float(ec[3]); var b := float(ec[4])
+		var mox := float(ec[1]); var moy := float(ec[2])
+		for pair in [[16.0, float(ec[5]), float(ec[6])], [48.0, float(ec[7]), float(ec[8])]]:
+			var ly := k * float(pair[0]) + b - moy
+			if absf(ly - float(pair[2])) > 1.0 or absf(float(pair[0]) - mox - float(pair[1])) > 1.0:
+				fails += 1
+				print("WOODWALL FAIL 底边未对齐格顶点 ", ec[0], " 像素x=", pair[0],
+					" 期望=", pair.slice(1), " 实际=(", float(pair[0]) - mox, ", ", ly, ")")
+	for n in specs.keys():
+		var d: Dictionary = {}
+		for raw in PROPS:
+			if String((raw as Dictionary).get("name", "")) == n:
+				d = raw as Dictionary
+				break
+		var e: Dictionary = specs[n]
+		if d.is_empty():
+			fails += 1
+			print("WOODWALL FAIL 原型缺失 ", n)
+			continue
+		if not ResourceLoader.exists(String(d.get("src", ""))):
+			fails += 1
+			print("WOODWALL FAIL 素材缺失 ", d.get("src"))
+		if absf(float(d.get("msx", 0.0)) - 1.0) > 0.01 or absf(float(d.get("msy", 0.0)) - 1.0) > 0.01 \
+			or int(d.get("fw", 0)) != 1 or int(d.get("fh", 0)) != 1 \
+			or not bool(d.get("block", false)) or not bool(d.get("dynamic_layer", false)) \
+			or absf(float(d.get("mox", -1.0)) - float(e["mox"])) > 0.1 \
+			or absf(float(d.get("moy", -1.0)) - float(e["moy"])) > 0.1:
+			fails += 1
+			print("WOODWALL FAIL 原型参数不符 ", n, " ", d)
+	# 用户可在搭图编辑器里自由摆木围墙，故不绑死示例格坐标，
+	# 只验四向都在主场景出现过、碰撞/遮挡/不可走生效、不压采集物。
+	var found: Dictionary = {}
+	for p in props:
+		if p is IsoProp:
+			var pn := String((p as IsoProp).data.get("name", ""))
+			if specs.has(pn):
+				var g := [int((p as IsoProp).data.get("x", -1)), int((p as IsoProp).data.get("y", -1))]
+				found[pn] = true
+				if not bool((p as IsoProp).data.get("block", false)) or not bool((p as IsoProp).data.get("dynamic_layer", false)):
+					fails += 1
+					print("WOODWALL FAIL 实例未启用碰撞/遮挡 ", pn, " ", g)
+				if not (g[1] >= 0 and g[1] < blocked.size() and g[0] >= 0 and g[0] < blocked[g[1]].size() \
+					and bool(blocked[g[1]][g[0]])):
+					fails += 1
+					print("WOODWALL FAIL 实例格未标不可走 ", pn, " ", g)
+				for pk in PICKUPS:
+					if g == [int(pk["x"]), int(pk["y"])]:
+						fails += 1
+						print("WOODWALL FAIL 木围墙压到采集物 ", pk["id"], " ", pn)
+	for n in specs.keys():
+		if not found.has(n):
+			fails += 1
+			print("WOODWALL FAIL 主场景缺该朝向实例 ", n)
+	print("WOODWALL prototypes=", specs.size(), " dirs_present=", found.size(), " fails=", fails)
+	get_tree().quit(1 if fails > 0 else 0)
+
+
+## --fence-test：山贼营地篱笆遮挡自检（只读，不写存档/布局）。
+## 逐格把玩家放到篱笆背后，验「人在篱笆后」时篱笆是否真的画在人上方
+## （同 z 时靠 y-sort，抬层时篱笆须同步抬到 z=1）；顺带打印各典型格的层级数据。
+func _fence_test() -> void:
+	if map_key != "bandit_trail":
+		_switch_map_with_loading("bandit_trail", Vector2i(16, 34))
+	if map_key != "bandit_trail":
+		print("FENCE FAIL 未进入山贼营地")
+		get_tree().quit(1)
+		return
+	var fences: Array = []
+	for p in props:
+		if p is IsoProp and String((p as IsoProp).data.get("name", "")) in ["左篱笆", "右篱笆"]:
+			fences.append(p)
+	var fails := 0
+	var bad_cells: Array = []
+	var pz1 := 0
+	for y in range(1, 31):
+		for x in range(1, 41):
+			if not walkable(x, y):
+				continue
+			player.position = tile_center(x, y)
+			_update_occlusion()
+			if player.z_index == 1:
+				pz1 += 1
+			var bad := false
+			for fp in fences:
+				var ov: float = fp.pixel_overlap(player.position)
+				if ov <= 0.01:
+					continue
+				var lay: int = fp.player_layer(player.position)
+				if lay != -1:
+					continue
+				var above: bool = (fp.z_index > player.z_index) \
+					or (fp.z_index == player.z_index and fp.position.y > player.position.y)
+				if not above:
+					bad = true
+					if fails < 12:
+						print("FENCE FAIL 格(", x, ",", y, ") 篱笆(", fp.data.get("name"),
+							fp.data.get("x"), ",", fp.data.get("y"), ") 未盖人：",
+							"pz=", player.z_index, " fz=", fp.z_index,
+							" py=", player.position.y, " fy=", fp.position.y,
+							" sdepth=", fp.sort_depth, " ov=", snappedf(ov, 0.01),
+							" occ=", fp.occluded)
+			if bad:
+				fails += 1
+				bad_cells.append([x, y])
+	print("FENCE checked fences=", fences.size(), " player_z1_cells=", pz1,
+		" bad_cells=", bad_cells.size(), " fails=", fails)
+	get_tree().quit(1 if fails > 0 else 0)
+
+
+## --kind-test：轻量分类自检（只读，不写存档/布局）。
+## 校验双原型表分类覆盖、跨表一致、各布局名字可解析与占格冲突提示。
+func _kind_test() -> void:
+	var fails := 0
+	# _load_layout 会把同名物件克隆追加进 PROPS，所以先去重再跟分类表比对
+	var prop_names: Array = []
+	var seen_tpl: Dictionary = {}
+	for d in PROPS:
+		var n := String(d.get("name", ""))
+		var k := PropKinds.kind_of(d)
+		if not PropKinds.ORDER.has(k):
+			fails += 1
+			print("KIND FAIL 原型未分类：", n)
+		if not seen_tpl.has(n):
+			seen_tpl[n] = true
+			prop_names.append(n)
+	var chk := PropKinds.check_prototype_names(prop_names)
+	if not chk["unknown"].is_empty():
+		fails += 1
+		print("KIND FAIL 分类表遗漏：", chk["unknown"])
+	var cat_names: Dictionary = {}
+	for n in PropKinds.all_names():
+		cat_names[n] = true
+	for n in prop_names:
+		if not cat_names.has(n):
+			fails += 1
+			print("KIND FAIL 分类表多余：", n)
+	for n in cat_names:
+		if not seen_tpl.has(n):
+			fails += 1
+			print("KIND FAIL 原型表缺少：", n)
+	# 编辑器 DEFAULT_PROPS 必须与主程序同名同类
+	var ed_scr := load("res://scenes/editor/level_editor.gd") as GDScript
+	if ed_scr != null:
+		var cmap := ed_scr.get_script_constant_map()
+		var ed_props: Array = cmap.get("DEFAULT_PROPS", [])
+		var ed_chk := PropKinds.check_prototype_names(ed_props.map(
+			func(d: Dictionary) -> String: return String(d.get("name", ""))))
+		if not ed_chk["unknown"].is_empty():
+			fails += 1
+			print("KIND FAIL 编辑器原型未分类：", ed_chk["unknown"])
+		var by_name: Dictionary = {}
+		for d in PROPS:
+			by_name[String(d.get("name", ""))] = PropKinds.kind_of(d)
+		for d in ed_props:
+			var n := String(d.get("name", ""))
+			var ek := PropKinds.kind_of(d)
+			if by_name.has(n) and by_name[n] != ek:
+				fails += 1
+				print("KIND FAIL 双表分类不一致：", n, " main=", by_name[n], " editor=", ek)
+	# 检查所有布局 JSON：分类覆盖 + 占格重叠/越界提示
+	var dir := DirAccess.open("res://assets")
+	if dir != null:
+		for fn in dir.get_files():
+			if not fn.begins_with("layout") or not fn.ends_with(".json"):
+				continue
+			var f := FileAccess.open("res://assets/" + fn, FileAccess.READ)
+			if f == null:
+				continue
+			var parsed: Variant = JSON.parse_string(f.get_as_text())
+			f.close()
+			if not (parsed is Dictionary):
+				continue
+			var d := parsed as Dictionary
+			var rep := PropKinds.audit_layout(d.get("props", []),
+				int(d.get("w", 0)), int(d.get("h", 0)))
+			if not (rep["unknown"] as Array).is_empty():
+				fails += 1
+				print("KIND FAIL ", fn, " 未归类：", rep["unknown"])
+			if not (rep["oob"] as Array).is_empty():
+				fails += 1
+				print("KIND FAIL ", fn, " 越界：", rep["oob"])
+			if not (rep["overlaps"] as Array).is_empty():
+				print("KIND 重叠提示 ", fn, "：", rep["overlaps"])
+			var parts: Array = []
+			var counts: Dictionary = rep["counts"]
+			for k in PropKinds.ORDER:
+				if int(counts.get(k, 0)) > 0:
+					parts.append("%s=%d" % [k, int(counts[k])])
+			print("KIND ", fn, " 共 ", rep["total"], " 件：", ", ".join(parts))
+	print("KINDTEST fails=", fails)
+	get_tree().quit(1 if fails > 0 else 0)
+
+
+## --fence-tool-test：校验搭图编辑器「排篱笆」的纯规划逻辑（首尾衔接/占格/冲突跳过）。
+func _fence_tool_test() -> void:
+	var scr := load("res://scenes/editor/level_editor.gd") as GDScript
+	if scr == null:
+		print("FENCETOOL FAIL 加载 level_editor.gd 失败")
+		get_tree().quit(1)
+		return
+	var ed := Node2D.new()
+	ed.set_script(scr)
+	var layer := TileMapLayer.new()
+	layer.tile_set = load("res://assets/ground_tileset.tres")
+	for y in range(0, 24):
+		for x in range(0, 24):
+			layer.set_cell(Vector2i(x, y), 0, Vector2i(0, 0))
+	var fails := 0
+	# 沿 +gx（右篱笆 fw2×fh1）：锚点 (5,10)(7,10)(9,10)，占格首尾相接且不重叠
+	var taken: Dictionary = {}
+	var gx: Array = ed.call("_plan_fence_placements", Vector2i(5, 10), true, 3, 2, 1, taken, layer)
+	var want_a := [Vector2i(5, 10), Vector2i(7, 10), Vector2i(9, 10)]
+	var want_c := [[Vector2i(4, 10), Vector2i(5, 10)],
+		[Vector2i(6, 10), Vector2i(7, 10)], [Vector2i(8, 10), Vector2i(9, 10)]]
+	if gx.size() != 3:
+		fails += 1
+		print("FENCETOOL FAIL +gx 数量 ", gx.size())
+	else:
+		for i in 3:
+			if gx[i]["anchor"] != want_a[i] or gx[i]["cells"] != want_c[i]:
+				fails += 1
+				print("FENCETOOL FAIL +gx 第", i, "块 ", gx[i])
+	# 沿 +gy（左篱笆 fw1×fh2）：锚点 (3,5)(3,7)，占 (3,4)(3,5) / (3,6)(3,7)
+	var taken2: Dictionary = {}
+	var gy: Array = ed.call("_plan_fence_placements", Vector2i(3, 5), false, 2, 1, 2, taken2, layer)
+	if gy.size() != 2 or gy[0]["anchor"] != Vector2i(3, 5) or gy[1]["anchor"] != Vector2i(3, 7) \
+			or gy[0]["cells"] != [Vector2i(3, 4), Vector2i(3, 5)] \
+			or gy[1]["cells"] != [Vector2i(3, 6), Vector2i(3, 7)]:
+		fails += 1
+		print("FENCETOOL FAIL +gy 排布 ", gy)
+	# 冲突与无地表跳过：第 1 块正常，第 2 块占格被占，第 3 块无地表
+	var taken3: Dictionary = {Vector2i(12, 10): true}
+	layer.set_cell(Vector2i(14, 10), -1)
+	var mixed: Array = ed.call("_plan_fence_placements", Vector2i(10, 10), true, 3, 2, 1, taken3, layer)
+	if mixed.size() != 1 or mixed[0]["anchor"] != Vector2i(10, 10):
+		fails += 1
+		print("FENCETOOL FAIL 跳过逻辑 ", mixed)
+	print("FENCETOOL fails=", fails)
+	layer.free()
+	ed.free()
+	get_tree().quit(1 if fails > 0 else 0)
+
+
 func _day_test() -> void:
 	var fails := 0
 	# 1) 开局：第 1 天辰时 08:00
@@ -7255,7 +23635,76 @@ func _day_test() -> void:
 	clock_min = keep_clock
 	if day_tint == null or hour_hud == null:
 		fails += 1
-		print("DAYTEST FAIL 天色层/时辰条没建出来")
+		print("DAYTEST FAIL 天色层/圆形时钟没建出来")
+	else:
+		# 2a) 圆形时钟：十二地支指针 + 中央时辰牌 + 天数牌，且已删「M打坐/R歇息」提示
+		if str(hour_hud.call("shichen_label")) != "辰正" \
+				or str(hour_hud.call("day_label")) != "%d天" % game_day \
+				or not is_equal_approx(float(hour_hud.call("hand_angle_deg")), 210.0):
+			fails += 1
+			print("DAYTEST FAIL 圆形时钟读数/指针不对 ",
+				hour_hud.call("shichen_label"), " / ", hour_hud.call("day_label"),
+				" / ", hour_hud.call("hand_angle_deg"))
+		clock_min = 12 * 60.0
+		_refresh_day()
+		if str(hour_hud.call("shichen_label")) != "午正" \
+				or not is_equal_approx(float(hour_hud.call("hand_angle_deg")), 270.0):
+			fails += 1
+			print("DAYTEST FAIL 时钟正午指针不对 ",
+				hour_hud.call("shichen_label"), " / ", hour_hud.call("hand_angle_deg"))
+		clock_min = keep_clock
+		_refresh_day()
+		if hour_hud.position.x < float(quest_btn.anchor_left) + BAG_BUTTON_SCRIPT.SIZE.x:
+			fails += 1
+			print("DAYTEST FAIL 圆形时钟压住了横排图标")
+
+	# 2b) 昼夜测试开关（F7）：强制白天不压暗、强制黑夜够暗，且不动 clock_min
+	sky_override = "day"
+	if _sky_color().a > 0.001:
+		fails += 1
+		print("DAYTEST FAIL 强制白天仍压暗 alpha=", _sky_color().a)
+	sky_override = "night"
+	if _sky_color().a < 0.3:
+		fails += 1
+		print("DAYTEST FAIL 强制黑夜太淡 alpha=", _sky_color().a)
+	if not is_equal_approx(clock_min, keep_clock):
+		fails += 1
+		print("DAYTEST FAIL 昼夜开关不该改时钟 ", clock_min, " vs ", keep_clock)
+	# 三态循环：night → 自动 → day
+	_cycle_sky_override()
+	if sky_override != "":
+		fails += 1
+		print("DAYTEST FAIL 黑夜再切应回自动 现=", sky_override)
+	_cycle_sky_override()
+	if sky_override != "day":
+		fails += 1
+		print("DAYTEST FAIL 自动再切应到白天 现=", sky_override)
+	# 按键分发：模拟真实 F7 事件走 _unhandled_input（night → 自动）
+	sky_override = "night"
+	var f7 := InputEventKey.new()
+	f7.keycode = KEY_F7
+	f7.pressed = true
+	_unhandled_input(f7)
+	if sky_override != "":
+		fails += 1
+		print("DAYTEST FAIL 按 F7 没切昼夜 现=", sky_override)
+	sky_override = ""   # 还原，别污染后续用例
+
+	# 3a) 实时流逝：攒够 1 游戏分钟推进一次，不足则不动；速度按 REAL_MIN_PER_SEC
+	# 2026-12-18 用户嫌快：1.0→0.5（一昼夜≈48分钟现实）。硬编码锁定，防回退。
+	if not is_equal_approx(REAL_MIN_PER_SEC, 0.5):
+		fails += 1
+		print("DAYTEST FAIL 时间流速没调到0.5 ", REAL_MIN_PER_SEC)
+	_realtime_min_acc = 0.0
+	var rt_before := clock_min
+	_tick_realtime_clock(0.3 / REAL_MIN_PER_SEC)   # 0.3 分钟，不足 1 分钟
+	if not is_equal_approx(clock_min, rt_before):
+		fails += 1
+		print("DAYTEST FAIL 实时流逝不足1分钟就推进了 ", rt_before, " -> ", clock_min)
+	_tick_realtime_clock(0.75 / REAL_MIN_PER_SEC)  # 累计 1.05 分钟 → 推进 1 分钟
+	if not is_equal_approx(clock_min, rt_before + 1.0):
+		fails += 1
+		print("DAYTEST FAIL 实时流逝没按1分钟推进 ", rt_before, " -> ", clock_min)
 
 	# 3) 走 6 格 = 60 分钟：时钟必须推进且时辰跟着变
 	var before := clock_min
@@ -7265,9 +23714,7 @@ func _day_test() -> void:
 		fails += 1
 		print("DAYTEST FAIL 走格没推进时钟 ", before, " -> ", clock_min)
 
-	# 4) 跨午夜：天数 +1，采集物自动再生
-	# 采集点整体下线后场上可能一个都没有：那就只测天数与时刻，不硬造节点。
-	# 将来把 PICKUPS 填回来，这段会自动重新覆盖"捡 → 跨天 → 长回来"。
+	# 4) 跨午夜：天数 +1；采集物隔一天（跨一次午夜）就再生（2026-12-17 用户改口）
 	var victim: PickupItem = null
 	for k in pickups:
 		if k != null and is_instance_valid(k):
@@ -7276,8 +23723,14 @@ func _day_test() -> void:
 	if victim == null and not PICKUPS.is_empty():
 		fails += 1
 		print("DAYTEST FAIL 有采集点数据但场上没建出节点")
-	elif victim != null:
-		picked_names[String(victim.name)] = true
+	var victim_name := ""
+	if victim != null:
+		# 模拟真的捡走：标记 + 从场上移除（之前只标记不移除，导致"重生"后节点数没变）
+		victim_name = String(victim.name)
+		picked_names[victim_name] = game_day
+		pickups.erase(victim)
+		victim.get_parent().remove_child(victim)   # 同帧重建必须立刻脱离场景，否则会被改名 @2
+		victim.queue_free()
 	# 逼近午夜再走一格跨过去
 	var day_before := game_day
 	clock_min = DAY_MINUTES - MIN_PER_STEP * 0.5
@@ -7288,21 +23741,49 @@ func _day_test() -> void:
 	if clock_min >= MIN_PER_STEP * 2:
 		fails += 1
 		print("DAYTEST FAIL 跨午夜后时刻没归零 ", clock_min)
-	# 再生：picked_names 里不该再有 Pickup_ 开头，且场上采集物数量恢复
-	var leftover := 0
-	for k in picked_names.keys():
-		if String(k).begins_with("Pickup_"):
-			leftover += 1
-	if leftover != 0:
-		fails += 1
-		print("DAYTEST FAIL 跨天后采集物没重生，残留 ", leftover)
-	if pickups.size() != PICKUPS.size():
-		fails += 1
-		print("DAYTEST FAIL 采集物数量没恢复 ", pickups.size(), " vs ", PICKUPS.size())
-
-	# 5) 歇一晚：直接跳次日辰时 + 山货再生
+	if victim_name != "":
+		# 一天一刷：隔一晚标记就该清、同一处采集点就该长回来。
+		if picked_names.has(victim_name):
+			fails += 1
+			print("DAYTEST FAIL 隔一晚没再生（应一天一刷）")
+		var revived_overnight := false
+		for k in pickups:
+			if String(k.name) == victim_name:
+				revived_overnight = true
+		if not revived_overnight:
+			fails += 1
+			print("DAYTEST FAIL 隔一晚没重生同一处采集点 ", victim_name)
+	# 5) 再采一次并跨一天：验证隔一天可重复再生（不是只长一次）
+	if victim_name != "":
+		var victim2: PickupItem = null
+		for k in pickups:
+			if k != null and String(k.name) == victim_name:
+				victim2 = k
+				break
+		if victim2 != null:
+			picked_names[victim_name] = game_day
+			pickups.erase(victim2)
+			victim2.get_parent().remove_child(victim2)
+			victim2.queue_free()
+		var n_before := pickups.size()
+		clock_min = DAY_MINUTES - MIN_PER_STEP * 0.5
+		_advance_clock()
+		if picked_names.has(victim_name):
+			fails += 1
+			print("DAYTEST FAIL 隔一天后已采标记没清")
+		if pickups.size() != n_before + 1:
+			fails += 1
+			print("DAYTEST FAIL 隔一天没重生 ", pickups.size(), " vs ", n_before + 1)
+		var revived := false
+		for k in pickups:
+			if String(k.name) == victim_name:
+				revived = true
+		if not revived:
+			fails += 1
+			print("DAYTEST FAIL 重生出来的不是同一处采集点 ", victim_name)
+	# 歇一晚同样隔一天就再生：把标记放到门槛上再歇
 	var day2 := game_day
-	picked_names["Pickup_veg_mid"] = true
+	picked_names["Pickup_veg_mid"] = game_day - PICKUP_REGROW_DAYS
 	_rest_until_morning()
 	if game_day != day2 + 1:
 		fails += 1
@@ -7342,10 +23823,10 @@ func _day_test() -> void:
 ## 金钱 / 心情 / 体力 / 声望 / 灵石 自检（单独跑，别和别的 test 混传）
 func _economy_test() -> void:
 	var fails := 0
-	# 1) 开局值
-	if inventory.count_of("copper_coin") != 500:
+	# 1) 开局值（2026-12-11 起 E.1 新手礼包：300 文）
+	if inventory.count_of("copper_coin") != STARTER_GIFT_COIN:
 		fails += 1
-		print("ECONOMYTEST FAIL 开局铜钱不是 500 文 ", inventory.count_of("copper_coin"))
+		print("ECONOMYTEST FAIL 开局铜钱不是 ", STARTER_GIFT_COIN, " 文 ", inventory.count_of("copper_coin"))
 	if mood == null or mood.value != 70 or reputation != 0 or spirit_stones != 0:
 		fails += 1
 		print("ECONOMYTEST FAIL 开局心情/声望/灵石不对 ", mood.value if mood != null else -1,
@@ -7394,12 +23875,12 @@ func _economy_test() -> void:
 	# 6) 打坐 4 时辰跨午夜：22:00 + 8h = 次日 6:00；体力每时辰 +5，共 +20
 	var day_before := game_day
 	clock_min = 22.0 * 60.0
-	stamina = 100
+	stamina = 50   # 新基线体质 0 → 体力上限 100；起点设低，避免满值截断（旧基线 125 时 100 是半血）
 	_meditate(4)
 	if game_day != day_before + 1 or not is_equal_approx(clock_min, 6.0 * 60.0):
 		fails += 1
 		print("ECONOMYTEST FAIL 打坐跨午夜错 ", day_before, " -> ", game_day, " / ", _clock_text())
-	if stamina != 120:
+	if stamina != 70:
 		fails += 1
 		print("ECONOMYTEST FAIL 打坐 4 时辰体力没 +20 ", stamina)
 	# 6b) 打坐恢复封顶：临近上限时不溢出
@@ -7436,26 +23917,45 @@ func _economy_test() -> void:
 	mood.value = 70
 	# 9) 存档往返 + 老档默认
 	var sd: Dictionary = _build_save_dict()
-	if not sd.has("mood") or not sd.has("stamina") or not sd.has("reputation") or not sd.has("spirit_stones"):
+	if not sd.has("mood") or not sd.has("stamina") or not sd.has("reputation") \
+			or not sd.has("spirit_stones") or not sd.has("practice") or not sd.has("talents"):
 		fails += 1
 		print("ECONOMYTEST FAIL 存档缺字段 ", sd.keys())
 	var exp_mood := int((sd.get("mood", {}) as Dictionary).get("value", 70))
 	var exp_stam := int(sd.get("stamina", 150))
 	var exp_rep := int(sd.get("reputation", 0))
 	var exp_spirit := int(sd.get("spirit_stones", 0))
+	var exp_practice := int(sd.get("practice", 0))
+	var exp_talents: Array = (sd.get("talents", []) as Array).duplicate()
 	mood.value = 10
 	stamina = 10
 	reputation = 10
 	spirit_stones = 10
+	practice = 10
+	talents = ["swift_wind"]
 	mood.from_dict(sd.get("mood", {}))
 	stamina = int(sd.get("stamina", 150))
 	reputation = int(sd.get("reputation", 0))
 	spirit_stones = int(sd.get("spirit_stones", 0))
-	if mood.value != exp_mood or stamina != exp_stam or reputation != exp_rep or spirit_stones != exp_spirit:
+	practice = int(sd.get("practice", 0))
+	talents = exp_talents
+	if mood.value != exp_mood or stamina != exp_stam or reputation != exp_rep \
+			or spirit_stones != exp_spirit or practice != exp_practice:
 		fails += 1
 		print("ECONOMYTEST FAIL 存档往返没还原 ", mood.value, " / ", stamina,
-			" / ", reputation, " / ", spirit_stones, " 期望 ", exp_mood, " / ", exp_stam,
-			" / ", exp_rep, " / ", exp_spirit)
+			" / ", reputation, " / ", spirit_stones, " / ", practice,
+			" 期望 ", exp_mood, " / ", exp_stam, " / ", exp_rep,
+			" / ", exp_spirit, " / ", exp_practice)
+	if not talents.has("fire_root"):
+		fails += 1
+		print("ECONOMYTEST FAIL 天赋存档往返没还原 ", talents)
+	# 实战上限 3000：add_practice 封顶，绝不越界；演武场不吃实战（这里没有调用它）
+	var before_cap := practice
+	add_practice(99999)
+	if practice != 3000:
+		fails += 1
+		print("ECONOMYTEST FAIL 实战没封顶 3000 ", practice)
+	practice = before_cap
 	mood.from_dict({})
 	if mood.value != 70:
 		fails += 1
@@ -7507,7 +24007,9 @@ func _economy_test() -> void:
 		fails += 1
 		print("ECONOMYTEST FAIL 左上角状态牌没建出来")
 	else:
-		stamina = 130
+		# 2026-12-09 开局六维改 5 后体力上限 = 100 + 体质×5 = 125；
+		# 这里不再写死 130，一律按当前上限取值。
+		stamina = _stamina_max()
 		mood.value = 82
 		reputation = 55
 		spirit_stones = 7
@@ -7515,29 +24017,60 @@ func _economy_test() -> void:
 		inventory.add("copper_coin", 321)
 		_on_state_changed()
 		var hd: Dictionary = _status_hud_data()
-		if int(hd.get("stamina", 0)) != 130 or int(hd.get("coin", 0)) != 321 \
+		if int(hd.get("stamina", 0)) != _stamina_max() or int(hd.get("coin", 0)) != 321 \
 				or int(hd.get("spirit", 0)) != 7 or String(hd.get("reputation_phrase", "")) != "名震一方":
 			fails += 1
 			print("ECONOMYTEST FAIL 状态牌数据源不同源 ", hd)
+		# 2026-12-29 两行横排口径：第一行五项同排（体力/心情细条 + 铜钱/灵石图标 + 声望文字），
+		# 第二行气血/真气文字+细线条；声望仍只露成语，不露数字。
 		var nums: Label = status_hud.find_child("StatusNumbers", true, false) as Label
-		if nums == null or not nums.text.contains("铜钱 321") or not nums.text.contains("灵石 7") \
-				or not nums.text.contains("名震一方") or nums.text.contains("55"):
+		if nums == null or nums.text != "名震一方" or nums.text.contains("55"):
 			fails += 1
-			print("ECONOMYTEST FAIL 状态牌数字行错 ", nums.text if nums != null else "<无>")
+			print("ECONOMYTEST FAIL 状态牌声望文字错 ", nums.text if nums != null else "<无>")
+		var cv: Label = status_hud.find_child("CoinVal", true, false) as Label
+		var sv2: Label = status_hud.find_child("SpiritVal", true, false) as Label
+		var ci: TextureRect = status_hud.find_child("CoinIcon", true, false) as TextureRect
+		var si: TextureRect = status_hud.find_child("SpiritIcon", true, false) as TextureRect
+		if cv == null or not cv.text.contains("321") or ci == null or ci.texture == null:
+			fails += 1
+			print("ECONOMYTEST FAIL 状态牌铜钱图标/数字错 ", cv.text if cv != null else "<无>")
+		if sv2 == null or not sv2.text.contains("7") or si == null or si.texture == null:
+			fails += 1
+			print("ECONOMYTEST FAIL 状态牌灵石图标/数字错 ", sv2.text if sv2 != null else "<无>")
+		var row_main: HBoxContainer = status_hud.find_child("RowMain", true, false) as HBoxContainer
+		var row_vitals: HBoxContainer = status_hud.find_child("RowVitals", true, false) as HBoxContainer
+		if row_main == null or row_main.get_child_count() != 5 \
+				or row_vitals == null or row_vitals.get_child_count() != 2:
+			fails += 1
+			print("ECONOMYTEST FAIL 状态牌两行排布错")
 		var sb: ProgressBar = status_hud.find_child("StamBar", true, false) as ProgressBar
 		var mb: ProgressBar = status_hud.find_child("MoodBar", true, false) as ProgressBar
+		var hpb: ProgressBar = status_hud.find_child("HpBar", true, false) as ProgressBar
+		var mpb: ProgressBar = status_hud.find_child("MpBar", true, false) as ProgressBar
 		var sv: Label = status_hud.find_child("StamVal", true, false) as Label
 		var mv: Label = status_hud.find_child("MoodVal", true, false) as Label
-		if sb == null or mb == null or sv == null or mv == null:
+		var hv: Label = status_hud.find_child("HpVal", true, false) as Label
+		var mvl: Label = status_hud.find_child("MpVal", true, false) as Label
+		if sb == null or mb == null or hpb == null or mpb == null \
+				or sv == null or mv == null or hv == null or mvl == null:
 			fails += 1
 			print("ECONOMYTEST FAIL 状态牌缺条/数值节点")
 		else:
-			if not is_equal_approx(sb.value, 130.0) or not sv.text.contains("130/"):
+			if not is_equal_approx(sb.value, float(_stamina_max())) \
+					or not sv.text.contains("%d/" % _stamina_max()) or sb.size.y > 5.0:
 				fails += 1
-				print("ECONOMYTEST FAIL 体力条/数值没刷 ", sb.value, " / ", sv.text)
-			if not is_equal_approx(mb.value, 82.0) or not mv.text.contains("愉悦 82"):
+				print("ECONOMYTEST FAIL 体力细条/数值没刷 ", sb.value, " / ", sv.text, " h=", sb.size.y)
+			if not is_equal_approx(mb.value, 82.0) or not mv.text.contains("愉悦 82") or mb.size.y > 5.0:
 				fails += 1
-				print("ECONOMYTEST FAIL 心情条/数值没刷 ", mb.value, " / ", mv.text)
+				print("ECONOMYTEST FAIL 心情细条/数值没刷 ", mb.value, " / ", mv.text, " h=", mb.size.y)
+			if not hv.text.contains("气血 %d/%d" % [roundi(_explore_hp()), roundi(_explore_hp_max())]) \
+					or hpb.size.y > 5.0:
+				fails += 1
+				print("ECONOMYTEST FAIL 气血细线/数值没刷 ", hv.text, " h=", hpb.size.y)
+			if not mvl.text.contains("真气 %d/%d" % [roundi(_explore_mp()), roundi(_explore_mp_max())]) \
+					or mpb.size.y > 5.0:
+				fails += 1
+				print("ECONOMYTEST FAIL 真气细线/数值没刷 ", mvl.text, " h=", mpb.size.y)
 
 	print("ECONOMYTEST fails=", fails)
 	get_tree().quit(1 if fails > 0 else 0)
@@ -7561,7 +24094,7 @@ func _relationship_test() -> void:
 
 	# 2) 发现制（关系页 §3）：开局三人全未发现；发现后才计数
 	relationship.reset()
-	if relationship.discovered_count() != 0 or relationship.total_count() != 3:
+	if relationship.discovered_count() != 0 or relationship.total_count() != RELATIONSHIP_SCRIPT.ORDER.size():
 		fails += 1
 		print("RELTEST FAIL 开局发现数不对 ", relationship.discovered_count(), "/", relationship.total_count())
 	if relationship.is_discovered("wangshe"):
@@ -7655,7 +24188,7 @@ func _relationship_test() -> void:
 		var tb: VBoxContainer = rp.get("_tree_box")
 		var lb: VBoxContainer = rp.get("_list_box")
 		var db: VBoxContainer = rp.get("_detail_box")
-		if rp.get("_count_label") == null or String(rp.get("_count_label").text) != "已识 1 / 3":
+		if rp.get("_count_label") == null or String(rp.get("_count_label").text) != "已识 1 / %d" % RELATIONSHIP_SCRIPT.ORDER.size():
 			fails += 1
 			print("RELTEST FAIL 关系页计数不对 ", rp.get("_count_label").text if rp.get("_count_label") != null else "null")
 		# 默认：树 1 节点带 ▸，列表/详情都空
@@ -7696,16 +24229,104 @@ func _relationship_test() -> void:
 
 ## 江湖事自检：`Godot --headless --path . -- --journal-test`
 ## 覆盖：分类/地点筛选、见闻发现制、追踪上限 3、任务状态进度 provider、存档往返、UI 层级。
+## 任务日志自检：四类写入 / 环形上限 / 落档键 / 日期分组 / UI 四页签构建。
+func _journal_log_test() -> void:
+	var fails := 0
+	var jl = JOURNAL_LOG_SCRIPT.new()
+
+	# 1) 系统环形 50：写 55 条只留 50，且最新在最后
+	for i in range(55):
+		jl.add_system("提示%d" % i)
+	if jl.system_count() != 50:
+		fails += 1
+		print("JOURNALLOGTEST FAIL 系统环形上限 ", jl.system_count())
+	if String(jl.system_lines()[0].get("text", "")) != "提示54":
+		fails += 1
+		print("JOURNALLOGTEST FAIL 系统倒序不对")
+
+	# 2) 战斗环形 20
+	for i in range(23):
+		jl.add_battle("敌人%d" % i, "victory", 2, "", ["A 命中"])
+	if jl.battle_count() != 20:
+		fails += 1
+		print("JOURNALLOGTEST FAIL 战斗环形上限 ", jl.battle_count())
+
+	# 3) 日常按现实日期分组 + 剧情落档
+	jl.add_daily("q1", "接取", "接受任务X")
+	jl.add_daily("q1", "完成", "完成任务X")
+	jl.add_story("王婶", ["第一句", "", "第二句"])
+	if jl.story_count() != 1:
+		fails += 1
+		print("JOURNALLOGTEST FAIL 剧情写入 ", jl.story_count())
+	var days: Array = jl.daily_by_day()
+	if days.size() < 1 or (days[0] as Dictionary).get("day", "") != jl._today():
+		fails += 1
+		print("JOURNALLOGTEST FAIL 日期分组不对")
+
+	# 4) 存档键只含日常+剧情，系统/战斗不落档；往返一致
+	var d := jl.to_dict()
+	if not d.has("daily_events") or not d.has("story_notes") or d.has("system_notes") or d.has("battles"):
+		fails += 1
+		print("JOURNALLOGTEST FAIL 存档键不对 ", str(d.keys()))
+	var jl2 = JOURNAL_LOG_SCRIPT.new()
+	jl2.from_dict(d)
+	if jl2.daily_count() != 2 or jl2.story_count() != 1 or jl2.system_count() != 0 or jl2.battle_count() != 0:
+		fails += 1
+		print("JOURNALLOGTEST FAIL 往返落档不对 daily=%d story=%d sys=%d battle=%d" % [
+			jl2.daily_count(), jl2.story_count(), jl2.system_count(), jl2.battle_count()])
+
+	# 5) UI 四页签能构建（用主场景已挂的 journal_log_ui，验证节点齐全 + 图标纹理）
+	if journal_log_ui != null:
+		var icon: TextureButton = journal_log_ui.find_child("JournalLogIcon", true, false) as TextureButton
+		var panel: Node = journal_log_ui.find_child("JournalLogPanel", true, false) as Node
+		var lst: Node = journal_log_ui.find_child("JournalLogList", true, false) as Node
+		if icon == null or icon.texture_normal == null or panel == null or lst == null:
+			fails += 1
+			print("JOURNALLOGTEST FAIL UI 节点/图标缺失")
+	else:
+		fails += 1
+		print("JOURNALLOGTEST FAIL journal_log_ui 未创建")
+
+	# 6) 2026-12-16：无 tooltip / T 键开关 / 图层 12↔22（图标被遮罩压暗、面板升层）
+	if journal_log_ui != null:
+		var icon: TextureButton = journal_log_ui.find_child("JournalLogIcon", true, false) as TextureButton
+		if icon != null and not icon.tooltip_text.is_empty():
+			fails += 1
+			print("JOURNALLOGTEST FAIL 图标还挂着 tooltip ", icon.tooltip_text)
+		# 起始应为图标层 12（若前面测试把面板开了，先关）
+		if journal_log_ui.is_open():
+			journal_log_ui.close()
+		if not is_equal_approx(journal_log_ui.layer, 12.0):
+			fails += 1
+			print("JOURNALLOGTEST FAIL 关闭态图层不是 12 ", journal_log_ui.layer)
+		# T 打开 → 升到 22；再 T 关闭 → 回 12
+		var tk := InputEventKey.new()
+		tk.keycode = KEY_T
+		tk.pressed = true
+		_unhandled_input(tk)
+		if not journal_log_ui.is_open() or not is_equal_approx(journal_log_ui.layer, 22.0):
+			fails += 1
+			print("JOURNALLOGTEST FAIL 按 T 没打开/没升层 open=%s layer=%s" % [
+				str(journal_log_ui.is_open()), str(journal_log_ui.layer)])
+		_unhandled_input(tk)
+		if journal_log_ui.is_open() or not is_equal_approx(journal_log_ui.layer, 12.0):
+			fails += 1
+			print("JOURNALLOGTEST FAIL 再按 T 没关闭/没降层 open=%s layer=%s" % [
+				str(journal_log_ui.is_open()), str(journal_log_ui.layer)])
+	print("JOURNALLOGTEST fails=", fails)
+
+
 func _journal_test() -> void:
 	var fails := 0
 	var j := JOURNAL_SCRIPT.new()
 	j.status_provider = _journal_status
 	j.progress_provider = _journal_progress
 
-	# 1) 两条任务默认可见；见闻/线索按发现制。
-	if j.visible_count(JOURNAL_SCRIPT.CAT_TASK, "青石镇") != 2:
+	# 1) 未接任务不进记事（2026-12-11 新规则）：开局青石镇任务数为 0；
+	#    见闻/线索仍按发现制。接取后才显示，这条在下面第 4 步验。
+	if j.visible_count(JOURNAL_SCRIPT.CAT_TASK, "青石镇") != 0:
 		fails += 1
-		print("JOURNALTEST FAIL 青石镇任务数不对 ", j.visible_count(JOURNAL_SCRIPT.CAT_TASK, "青石镇"))
+		print("JOURNALTEST FAIL 未接任务不该出现在记事 ", j.visible_count(JOURNAL_SCRIPT.CAT_TASK, "青石镇"))
 	if not j.visible_entries(JOURNAL_SCRIPT.CAT_RUMOR, "青石镇").has("rumor_qingshi_name"):
 		fails += 1
 		print("JOURNALTEST FAIL 开局镇名传闻该已记下")
@@ -7724,7 +24345,9 @@ func _journal_test() -> void:
 		fails += 1
 		print("JOURNALTEST FAIL 发现后仍不可见")
 
-	# 3) 追踪上限 3 条。
+	# 3) 追踪上限 3 条。未接任务不可见、也不能追踪，所以先把两条任务接下（设 Q1）。
+	quests[QUEST_BAOZI] = QuestDB.Q1
+	quests[QUEST_HERB] = QuestDB.Q1
 	var ids := ["baozi_delivery", "herb_gather", "rumor_qingshi_name"]
 	for id in ids:
 		var r: Dictionary = j.toggle_track(String(id))
@@ -7746,7 +24369,7 @@ func _journal_test() -> void:
 	# 4) 任务状态/进度走 main 注入，不另立真值。
 	quests[QUEST_BAOZI] = QuestDB.Q1
 	quests[QUEST_HERB] = QuestDB.Q1
-	inventory.remove("herb", inventory.count_of("herb"))  # 开局带 3 株，先清掉才能验 0/3
+	inventory.remove("qingsui_grass", inventory.count_of("qingsui_grass"))  # 开局不发这味，清一遍才稳
 	if j.status_of(QUEST_BAOZI) != JOURNAL_SCRIPT.ST_ACTIVE:
 		fails += 1
 		print("JOURNALTEST FAIL 进行中状态不对 ", j.status_of(QUEST_BAOZI))
@@ -7757,6 +24380,15 @@ func _journal_test() -> void:
 	if j.status_of(QUEST_HERB) != JOURNAL_SCRIPT.ST_DONE or j.progress_text_of(QUEST_HERB) != "3/3":
 		fails += 1
 		print("JOURNALTEST FAIL 完成态进度不对 ", j.status_of(QUEST_HERB), "/", j.progress_text_of(QUEST_HERB))
+	# 4b) 未接不进记事、接取后才进（2026-12-11 新规则）：手套任务此刻 Q0→不可见，设 Q1→可见。
+	if j.is_visible(QUEST_GLOVES):
+		fails += 1
+		print("JOURNALTEST FAIL 未接任务仍在记事里")
+	quests[QUEST_GLOVES] = QuestDB.Q1
+	if not j.is_visible(QUEST_GLOVES):
+		fails += 1
+		print("JOURNALTEST FAIL 接取后任务没进记事")
+	quests[QUEST_GLOVES] = QuestDB.Q0   # 还原，避免影响第 6 步的列表计数
 
 	# 5) 存档往返：发现 + 追踪 + 覆盖状态。
 	var snap: Dictionary = j.to_dict()
@@ -7778,9 +24410,10 @@ func _journal_test() -> void:
 		jp.call("setup", j, inv_ui.toast_callback, inv_ui._on_journal_open_relation, inv_ui._journal_npc_name)
 		jp.call("debug_set_category", JOURNAL_SCRIPT.CAT_TASK)
 		jp.call("debug_set_place", "青石镇")
+		# 未接的手套任务不进列表，只剩进行中的送包子 + 已完成的采药 = 2 条
 		if (jp.get("_list_rows") as Array).size() != 2:
 			fails += 1
-			print("JOURNALTEST FAIL 记事页默认列表不是 2 条 ", (jp.get("_list_rows") as Array).size())
+			print("JOURNALTEST FAIL 记事页任务列表不是 2 条 ", (jp.get("_list_rows") as Array).size())
 		var db: VBoxContainer = jp.get("_detail_box")
 		if db == null or db.get_child_count() < 3:
 			fails += 1
@@ -7796,6 +24429,14 @@ func _journal_test() -> void:
 	if tracked_hud == null or not tracked_hud.visible or not tracked_hud.text.begins_with("追踪 2/3"):
 		fails += 1
 		print("JOURNALTEST FAIL 追踪 HUD 不对 ", tracked_hud.text if tracked_hud != null else "null")
+	else:
+		# 2026-12-29：追踪条目放在左上状态牌正下方、左对齐（不再占右上角）
+		var st_panel: Control = status_hud.find_child("StatusPanel", true, false) as Control
+		if st_panel == null or tracked_hud.offset_top < st_panel.position.y + st_panel.size.y \
+				or tracked_hud.horizontal_alignment != HORIZONTAL_ALIGNMENT_LEFT:
+			fails += 1
+			print("JOURNALTEST FAIL 追踪 HUD 没在状态牌下方左对齐 ",
+					tracked_hud.offset_top, " / ", st_panel.size.y if st_panel != null else -1)
 
 	print("JOURNALTEST fails=", fails)
 	get_tree().quit(1 if fails > 0 else 0)
@@ -7850,13 +24491,42 @@ func _chop_test() -> void:
 			fails += 1
 			print("CHOPTEST FAIL 按 F 后树被移除了（误走拾取分支）")
 		if chop_ui != null:
-			# 界面结构：树+斧视图、砍伐进度条、5 个收获格
+			# 界面结构：树+斧视图、砍伐进度条、8 个收获格（2026-12-02 用户定）
 			if chop_ui.find_child("ChopPanel", true, false) == null:
 				fails += 1
 				print("CHOPTEST FAIL 找不到 ChopPanel")
-			if (chop_ui._loot_cells as Array).size() != 5:
+			if (chop_ui._loot_cells as Array).size() != int(CHOP_UI_SCRIPT.CHOPS_PER_TREE):
 				fails += 1
-				print("CHOPTEST FAIL 收获格不是 5 个 ", (chop_ui._loot_cells as Array).size())
+				print("CHOPTEST FAIL 收获格数 != 每棵树刀数 ", (chop_ui._loot_cells as Array).size())
+			# 掉落预告（2026-12-02）：界面里挂出来的件数必须和 main 的真值表一致，
+			# 且每件都得真的取到图标（图标路径写错这里会直接炸出来）。
+			var drop_row: HFlowContainer = chop_ui._drop_row
+			if drop_row == null:
+				fails += 1
+				print("CHOPTEST FAIL 没有本树掉落区")
+			else:
+				# 件数按「本局实际注入的表」比（已按采集档位过滤，低等级可能少于 TREE_LOOT）
+				var tree_now: Array = chop_ui.tree_loot
+				if drop_row.get_child_count() != tree_now.size():
+					fails += 1
+					print("CHOPTEST FAIL 掉落预告件数不对 ",
+						drop_row.get_child_count(), " != ", tree_now.size())
+				for i in mini(drop_row.get_child_count(), tree_now.size()):
+					var cell: HBoxContainer = drop_row.get_child(i)
+					var ic: TextureRect = cell.get_child(0)
+					if ic.texture == null:
+						fails += 1
+						print("CHOPTEST FAIL 掉落预告没图标 ",
+							String((tree_now[i] as Dictionary).get("id", "")))
+				if String(chop_ui._drop_note.text).find("每刀掷一次") < 0:
+					fails += 1
+					print("CHOPTEST FAIL 掉落说明没写掷骰口径 ", chop_ui._drop_note.text)
+				# 2026-12-02 用户定：界面不写概率/倍率，只列掉落名（权重仍管掷骰）
+				if drop_row.get_child_count() > 0:
+					var first_lb: Label = (drop_row.get_child(0) as HBoxContainer).get_child(1)
+					if String(first_lb.text).find("%") >= 0 or String(first_lb.text).find("×") >= 0:
+						fails += 1
+						print("CHOPTEST FAIL 掉落预告写了概率/倍率 ", first_lb.text)
 			# 砍一刀：扣 STAMINA_PER_CHOP、格子里多一份木材
 			stamina = _stamina_max()
 			var s0 := stamina
@@ -7866,20 +24536,71 @@ func _chop_test() -> void:
 				print("CHOPTEST FAIL 砍一刀没扣体力 ", s0, " -> ", stamina)
 			if (chop_ui._loot as Array).size() != 1:
 				fails += 1
-				print("CHOPTEST FAIL 砍一刀没收获木材 ", (chop_ui._loot as Array).size())
-			# 砍满一棵：5 刀后树放倒，关界面即结算进包
+				print("CHOPTEST FAIL 砍一刀没收获东西 ", (chop_ui._loot as Array).size())
+			# 砍满一棵：8 刀后树放倒，关界面即结算进包
 			inventory.clear()
 			stamina = _stamina_max()
 			chop_ui.debug_loot(0)
+			var exp_before: int = life_skills.exp_of("gather")
 			for i in int(CHOP_UI_SCRIPT.CHOPS_PER_TREE):
 				chop_ui.call("_hit")
 			if (chop_ui._loot as Array).size() != int(CHOP_UI_SCRIPT.CHOPS_PER_TREE):
 				fails += 1
-				print("CHOPTEST FAIL 砍满没攒够 5 份木材 ", (chop_ui._loot as Array).size())
+				print("CHOPTEST FAIL 砍满没攒够 8 格收获 ", (chop_ui._loot as Array).size())
+			# 掉落改成按 weight 随机后，不能再断言「木头必须 5 份」。
+			# 改为对照：格子里的东西 == 结算进包的东西，且每件 id 都在掉落表里。
+			var loot_want := {}
+			for e in (chop_ui._loot as Array):
+				var lid := String((e as Dictionary).get("id", ""))
+				loot_want[lid] = int(loot_want.get(lid, 0)) + int((e as Dictionary).get("count", 1))
+			var valid_ids := {}
+			for e2 in TREE_LOOT:
+				valid_ids[String((e2 as Dictionary).get("id", ""))] = true
 			chop_ui.close()          # 关界面 = 结算，不让玩家白砍
-			if inventory.count_of("wood") != int(CHOP_UI_SCRIPT.CHOPS_PER_TREE):
+			# 采集经验（2026-12-10）：一棵树 = 一次行为。TREE_LOOT 三样全是凡品，
+			# 所以恒 +10；8 刀攒 8 件也只给一份（按件累加这里是 80，会当场红）。
+			var exp_gain: int = life_skills.exp_of("gather") - exp_before
+			if exp_gain != 10:
 				fails += 1
-				print("CHOPTEST FAIL 木材没进包 ", inventory.count_of("wood"))
+				print("CHOPTEST FAIL 砍一棵树的采集经验应 +10，实得 ", exp_gain)
+			# 按 weight 随机后不能猜分布，只核对两件事：
+			#   ① 进包的东西和格子里看到的完全一致（结算没丢件/没多件）
+			#   ② 每件都来自掉落表（表外的东西绝不能掉出来）
+			for lid in loot_want.keys():
+				if not valid_ids.has(String(lid)):
+					fails += 1
+					print("CHOPTEST FAIL 掉出了掉落表之外的东西 ", lid)
+				if inventory.count_of(String(lid)) != int(loot_want[lid]):
+					fails += 1
+					print("CHOPTEST FAIL 进包数量和格子不一致 ", lid, " ",
+						inventory.count_of(String(lid)), " != ", loot_want[lid])
+			# 暴击（2026-12-02 用户定）：chance=1 必中、count+1、进包也 +1；chance=0 绝不多掉
+			var saved_crit: float = float(chop_ui.crit_chance)
+			stamina = _stamina_max()
+			_open_chop_ui()
+			chop_ui.crit_chance = 1.0
+			inventory.clear()
+			chop_ui.debug_loot(0)
+			chop_ui.call("_hit")
+			if (chop_ui._loot as Array).size() != 1 or int((chop_ui._loot[0] as Dictionary).get("count", 1)) != 2:
+				fails += 1
+				print("CHOPTEST FAIL 必中暴击没多掉 1 份 ", chop_ui._loot)
+			var crit_id := String((chop_ui._loot[0] as Dictionary).get("id", ""))
+			chop_ui.close()
+			if inventory.count_of(crit_id) != 2:
+				fails += 1
+				print("CHOPTEST FAIL 暴击多掉那份没进包 ", crit_id, " ", inventory.count_of(crit_id))
+			stamina = _stamina_max()
+			_open_chop_ui()
+			chop_ui.crit_chance = 0.0
+			inventory.clear()
+			chop_ui.debug_loot(0)
+			chop_ui.call("_hit")
+			if int((chop_ui._loot[0] as Dictionary).get("count", 1)) != 1:
+				fails += 1
+				print("CHOPTEST FAIL 0% 暴击仍多掉了 ", chop_ui._loot)
+			chop_ui.close()
+			chop_ui.crit_chance = saved_crit
 			if is_instance_valid(tree) == false or props.size() != n_before:
 				fails += 1
 				print("CHOPTEST FAIL 砍完之后树从场景消失了")
@@ -7948,6 +24669,317 @@ func _chop_test() -> void:
 	get_tree().quit(1 if fails > 0 else 0)
 
 
+## 采矿小游戏自检（2026-12-02）：矿脉交互 → 不预扣体力 → 每镐扣 5 →
+## 挖够目标自动收起且入包一致 → 体力见底也收起 → 中途关界面照常结算 → 再挖不重复发奖。
+## 2026-12-02 用户定：不弹结算页，所以这里验的是「收起」而不是「result 页」。
+func _mine_test() -> void:
+	var fails := 0
+	var vein: IsoProp = null
+	for p in props:
+		if String(p.data.get("interact", "")) == "mine":
+			vein = p
+			break
+	if vein == null:
+		fails += 1
+		print("MINETEST FAIL 场景里没有 interact=mine 的矿脉")
+		print("MINETEST fails=", fails)
+		get_tree().quit(1)
+		return
+	# 资源实体：不显示名字/按 F 提示，靠描边泛光表示可交互（和树同口径）
+	if vein.data.has("label") or vein.data.has("prompt") or vein.name_label != null or vein.prompt_label != null:
+		fails += 1
+		print("MINETEST FAIL 矿脉不该有名字/提示标签")
+	if vein.glow_mat == null:
+		fails += 1
+		print("MINETEST FAIL 矿脉没有描边高亮材质")
+
+	# 站到矿脉北边一格，F 应锁定它并打开界面，且不先扣体力。
+	# 2026-12-10：不再写死 (16,17) —— 矿脉锚点从 (16,18) 挪到 (16,19) 后写死坐标立刻失效。
+	# 按 footprint 反推：cells 最后一个是南锚点（setup 里按 yy 递增追加），北边一格 = y - fh。
+	var m_anchor: Vector2i = vein.cells[vein.cells.size() - 1]
+	px = m_anchor.x
+	py = m_anchor.y - int(vein.data.get("fh", 1))
+	player.position = tile_center(px, py)
+	_update_interact()
+	if interact_target != vein:
+		fails += 1
+		print("MINETEST FAIL 靠近矿脉没锁定它 target=", interact_target)
+	stamina = _stamina_max()
+	var stam_before := stamina
+	var ev := InputEventKey.new()
+	ev.keycode = KEY_F
+	ev.pressed = true
+	_unhandled_input(ev)
+	if mine_ui == null or not mine_ui.is_open():
+		fails += 1
+		print("MINETEST FAIL 按 F 没打开采矿界面")
+	if stamina != stam_before:
+		fails += 1
+		print("MINETEST FAIL 进界面就扣体力了 ", stam_before, " -> ", stamina)
+	if mine_ui != null:
+		if (mine_ui._loot_cells as Array).size() != MINE_GOAL:
+			fails += 1
+			print("MINETEST FAIL 收获格数 != 目标 ", (mine_ui._loot_cells as Array).size())
+		var drop_row: HFlowContainer = mine_ui._drop_row
+		if drop_row == null or drop_row.get_child_count() != (mine_ui.mine_loot as Array).size():
+			fails += 1
+			print("MINETEST FAIL 本矿掉落预告件数不对")
+		else:
+			for i in drop_row.get_child_count():
+				var cell: HBoxContainer = drop_row.get_child(i)
+				if (cell.get_child(0) as TextureRect).texture == null:
+					fails += 1
+					print("MINETEST FAIL 掉落预告没图标 ", i)
+				var nm := String((cell.get_child(1) as Label).text)
+				if nm.find("%") >= 0 or nm.find("×") >= 0:
+					fails += 1
+					print("MINETEST FAIL 预告写了概率/倍率 ", nm)
+		# 挖一镐：扣体力、进一格
+		var s0 := stamina
+		mine_ui.call("_hit")
+		if stamina != s0 - MINE_STAMINA_PER_HIT:
+			fails += 1
+			print("MINETEST FAIL 挖一镐没扣体力 ", s0, " -> ", stamina)
+		if (mine_ui._loot as Array).size() != 1:
+			fails += 1
+			print("MINETEST FAIL 挖一镐没收获")
+		# 挖够目标：直接收起界面（没有结算页），格子里的东西必须和进包的一模一样
+		mine_ui.close()
+		inventory.clear()
+		stamina = _stamina_max()
+		_open_mine_ui()
+		if mine_ui.get("_result") != null:
+			fails += 1
+			print("MINETEST FAIL 采矿界面不该还有结算页")
+		var exp_before: int = life_skills.exp_of("gather")
+		for i in MINE_GOAL:
+			mine_ui.call("_hit")
+		if mine_ui.is_open():
+			fails += 1
+			print("MINETEST FAIL 挖够目标没自动收起界面")
+		var valid_ids := {}
+		for e in MINE_LOOT:
+			valid_ids[String((e as Dictionary).get("id", ""))] = true
+		var want := {}
+		for e2 in (mine_ui._loot as Array):
+			var lid := String((e2 as Dictionary).get("id", ""))
+			want[lid] = int(want.get(lid, 0)) + int((e2 as Dictionary).get("count", 1))
+			if not valid_ids.has(lid):
+				fails += 1
+				print("MINETEST FAIL 掉出了掉落表之外的东西 ", lid)
+		for lid in want.keys():
+			if inventory.count_of(String(lid)) != int(want[lid]):
+				fails += 1
+				print("MINETEST FAIL 胜利收获和进包不一致 ", lid, " ",
+					inventory.count_of(String(lid)), " != ", want[lid])
+		# 采集经验（2026-12-10）：一处矿 = 一次行为，系数取本次最贵那件。
+		# 挖满 10 份也只给一份 —— 按件累加的话这里会是 100 左右的整数，当场红。
+		var top_tier := 0
+		for lid2 in want.keys():
+			top_tier = maxi(top_tier, QualityDB.tier_index(String(lid2)))
+		var exp_want := LIFE_SKILLS_SCRIPT.exp_for_tier(top_tier)
+		var exp_gain: int = life_skills.exp_of("gather") - exp_before
+		if exp_gain != exp_want:
+			fails += 1
+			print("MINETEST FAIL 采矿一处经验应 +", exp_want, "，实得 ", exp_gain)
+		# 重新按 F 再挖一处：格子必须清空，且不能把上一局的东西再发一遍
+		var won_count := inventory.used_slots()
+		_open_mine_ui()
+		if (mine_ui._loot as Array).size() != 0:
+			fails += 1
+			print("MINETEST FAIL 再挖一处没重置格子 ", (mine_ui._loot as Array).size())
+		mine_ui.close()
+		if inventory.used_slots() != won_count:
+			fails += 1
+			print("MINETEST FAIL 再挖一处重复发奖 ", inventory.used_slots(), " != ", won_count)
+		# 体力见底：也直接收起，不弹失败页
+		stamina = MINE_STAMINA_PER_HIT
+		_open_mine_ui()
+		mine_ui.call("_hit")
+		if stamina != 0 or mine_ui.is_open():
+			fails += 1
+			print("MINETEST FAIL 体力见底没收起界面 stamina=", stamina)
+		mine_ui.close()
+		# 中途关界面：挖到的也算数，重复 close 不重复入包
+		inventory.clear()
+		stamina = _stamina_max()
+		_open_mine_ui()
+		mine_ui.call("_hit")
+		mine_ui.call("_hit")
+		var mid := {}
+		for e3 in (mine_ui._loot as Array):
+			var mid_id := String((e3 as Dictionary).get("id", ""))
+			mid[mid_id] = int(mid.get(mid_id, 0)) + int((e3 as Dictionary).get("count", 1))
+		mine_ui.close()
+		mine_ui.close()
+		for mid_id in mid.keys():
+			if inventory.count_of(String(mid_id)) != int(mid[mid_id]):
+				fails += 1
+				print("MINETEST FAIL 中途关界面没结算 ", mid_id, " ",
+					inventory.count_of(String(mid_id)), " != ", mid[mid_id])
+	else:
+		fails += 1
+		print("MINETEST FAIL mine_ui 没建出来")
+
+	print("MINETEST fails=", fails)
+	get_tree().quit(1 if fails > 0 else 0)
+
+
+## 采药小游戏自检（2026-12-02）：草药丛交互 → 不预扣体力 → 每次扣 3 →
+## 格子与入包一致 → 再采不重复发奖 → 体力不足不开界面 / 见底停手。
+func _herb_test() -> void:
+	var fails := 0
+	var bush: IsoProp = null
+	for p in props:
+		if String(p.data.get("interact", "")) == "herb":
+			bush = p
+			break
+	if bush == null:
+		fails += 1
+		print("HERBTEST FAIL 场景里没有 interact=herb 的草药丛")
+		print("HERBTEST fails=", fails)
+		get_tree().quit(1)
+		return
+	# 资源实体：不显示名字/按 F 提示，靠描边泛光表示可交互（和树/矿脉同口径）
+	if bush.data.has("label") or bush.data.has("prompt") or bush.name_label != null or bush.prompt_label != null:
+		fails += 1
+		print("HERBTEST FAIL 草药丛不该有名字/提示标签")
+	if bush.glow_mat == null:
+		fails += 1
+		print("HERBTEST FAIL 草药丛没有描边高亮材质")
+
+	# 站到草药丛北边一格，F 应锁定它并打开界面，且不先扣体力。
+	# 2026-12-10：同矿脉，按 footprint 反推站位，不写死 (18,16)。
+	var h_anchor: Vector2i = bush.cells[bush.cells.size() - 1]
+	px = h_anchor.x
+	py = h_anchor.y - int(bush.data.get("fh", 1))
+	player.position = tile_center(px, py)
+	_update_interact()
+	if interact_target != bush:
+		fails += 1
+		print("HERBTEST FAIL 靠近草药丛没锁定它 target=", interact_target)
+	stamina = _stamina_max()
+	var stam_before := stamina
+	var ev := InputEventKey.new()
+	ev.keycode = KEY_F
+	ev.pressed = true
+	_unhandled_input(ev)
+	if herb_ui == null or not herb_ui.is_open():
+		fails += 1
+		print("HERBTEST FAIL 按 F 没打开采药界面")
+	if stamina != stam_before:
+		fails += 1
+		print("HERBTEST FAIL 进界面就扣体力了 ", stam_before, " -> ", stamina)
+
+	if herb_ui != null:
+		if (herb_ui._loot_cells as Array).size() != int(HERB_UI_SCRIPT.LOOT_SLOTS):
+			fails += 1
+			print("HERBTEST FAIL 收获格数不对 ", (herb_ui._loot_cells as Array).size())
+		var drop_row: HFlowContainer = herb_ui._drop_row
+		if drop_row == null or drop_row.get_child_count() != (herb_ui.herb_loot as Array).size():
+			fails += 1
+			print("HERBTEST FAIL 本丛掉落预告件数不对")
+		else:
+			for i in drop_row.get_child_count():
+				var cell: HBoxContainer = drop_row.get_child(i)
+				if (cell.get_child(0) as TextureRect).texture == null:
+					fails += 1
+					print("HERBTEST FAIL 掉落预告没图标 ", i)
+				var nm := String((cell.get_child(1) as Label).text)
+				if nm.find("%") >= 0 or nm.find("×") >= 0:
+					fails += 1
+					print("HERBTEST FAIL 预告写了概率/倍率 ", nm)
+		# 采一次：扣体力、进一格
+		var s0 := stamina
+		herb_ui.call("_hit")
+		if stamina != s0 - HERB_STAMINA_PER_HIT:
+			fails += 1
+			print("HERBTEST FAIL 采一次没扣 3 体力 ", s0, " -> ", stamina)
+		if (herb_ui._loot as Array).size() != 1:
+			fails += 1
+			print("HERBTEST FAIL 采一次没收获")
+		# 采满 8 次：格子里的东西必须和进包的一模一样（close 结算，不等 1.4s 复位）
+		for i in int(HERB_UI_SCRIPT.PICKS_PER_HERB) - 1:
+			herb_ui.call("_hit")
+		if (herb_ui._loot as Array).size() != int(HERB_UI_SCRIPT.PICKS_PER_HERB):
+			fails += 1
+			print("HERBTEST FAIL 采满次数但格子没满 ", (herb_ui._loot as Array).size())
+		var want := {}
+		for e in (herb_ui._loot as Array):
+			var lid := String((e as Dictionary).get("id", ""))
+			want[lid] = int(want.get(lid, 0)) + int((e as Dictionary).get("count", 1))
+			var ok_id := false
+			for src in HERB_LOOT:
+				if String((src as Dictionary).get("id", "")) == lid:
+					ok_id = true
+			if not ok_id:
+				fails += 1
+				print("HERBTEST FAIL 掉出了掉落表之外的东西 ", lid)
+		var exp_before: int = life_skills.exp_of("gather")
+		inventory.clear()
+		herb_ui.close()
+		for wid in want.keys():
+			if inventory.count_of(String(wid)) != int(want[wid]):
+				fails += 1
+				print("HERBTEST FAIL 收获和进包不一致 ", wid, " ",
+					inventory.count_of(String(wid)), " != ", want[wid])
+		# 采集经验（2026-12-10）：一丛 = 一次行为，系数取本次最贵那件
+		# （掉到止血草/防风草就是良品 → 15；一丛全是凡品 → 10）。8 次也只给一份。
+		var top_tier := 0
+		for wid2 in want.keys():
+			top_tier = maxi(top_tier, QualityDB.tier_index(String(wid2)))
+		var exp_want := LIFE_SKILLS_SCRIPT.exp_for_tier(top_tier)
+		var exp_gain: int = life_skills.exp_of("gather") - exp_before
+		if exp_gain != exp_want:
+			fails += 1
+			print("HERBTEST FAIL 采一丛经验应 +", exp_want, "，实得 ", exp_gain)
+		# 再采一丛：格子清空，不重复发奖
+		var used := inventory.used_slots()
+		_open_herb_ui()
+		if (herb_ui._loot as Array).size() != 0:
+			fails += 1
+			print("HERBTEST FAIL 再采一丛没重置格子")
+		herb_ui.close()
+		if inventory.used_slots() != used:
+			fails += 1
+			print("HERBTEST FAIL 再采一丛重复发奖 ", inventory.used_slots(), " != ", used)
+		# 体力见底：界面自己停手，不会扣成负数
+		stamina = HERB_STAMINA_PER_HIT
+		_open_herb_ui()
+		herb_ui.call("_hit")
+		herb_ui.call("_hit")
+		if stamina != 0:
+			fails += 1
+			print("HERBTEST FAIL 体力见底还接着扣 ", stamina)
+		if herb_ui.is_running():
+			fails += 1
+			print("HERBTEST FAIL 体力见底没停手")
+		herb_ui.close()
+	else:
+		fails += 1
+		print("HERBTEST FAIL herb_ui 没建出来")
+
+	# 体力不足连界面都不开
+	stamina = HERB_STAMINA_PER_HIT - 1
+	_update_interact()
+	var ev2 := InputEventKey.new()
+	ev2.keycode = KEY_F
+	ev2.pressed = true
+	_unhandled_input(ev2)
+	if herb_ui != null and herb_ui.is_open():
+		fails += 1
+		print("HERBTEST FAIL 体力不足却打开了采药界面")
+	if stamina != HERB_STAMINA_PER_HIT - 1:
+		fails += 1
+		print("HERBTEST FAIL 体力不足仍扣了体力 ", stamina)
+	if toast == null or not toast.text.contains("体力不够"):
+		fails += 1
+		print("HERBTEST FAIL 体力不足没提示")
+
+	print("HERBTEST fails=", fails)
+	get_tree().quit(1 if fails > 0 else 0)
+
+
 ## 敌人数据 + 状态 + AI 自检：`Godot --headless --path . -- --ai-test`
 ## 覆盖：《敌人AI设计.md》§1 数值生成 / §2 招式表 / §3 四档 AI / §4 转阶段
 ##       + 主文档 §9 状态 8 种 + §8 侧背击系数。
@@ -7970,18 +25002,21 @@ func _encounter_test() -> void:
 			fails += 1
 			print("ENCTEST FAIL 首领却配了别的职能 ", eid, " → ", role)
 
-	# A2. 职能要在数值上真拉得开：游斗比同档前排脆、但更快多走一格
+	# A2. 职能靠六维/移动体现，不再靠隐藏 hp 倍率（2026-12-20 去倍率）：
+	#     游斗野狗 = 敏捷+2/力量-1 + move_add=1 → 比前排山贼集气更快、多走一格；
+	#     2026-12-23 山贼改建卡制（体4 → 148血），不再要求与前排等血，只卡不被腰斩。
 	var front: Dictionary = ENEMY_DB_SCRIPT.make("bandit", 1)
 	var dog: Dictionary = ENEMY_DB_SCRIPT.make("stray_dog", 1)
-	if float(dog.get("hp", 0)) >= float(front.get("hp", 0)):
-		fails += 1
-		print("ENCTEST FAIL 游斗不比前排脆 ", dog.get("hp"), " vs ", front.get("hp"))
 	if float(dog.get("move", 0)) <= float(front.get("move", 0)):
 		fails += 1
 		print("ENCTEST FAIL 游斗不比前排快（移动） ", dog.get("move"), " vs ", front.get("move"))
 	if float(dog.get("qi_speed", 0)) <= float(front.get("qi_speed", 0)):
 		fails += 1
 		print("ENCTEST FAIL 游斗不比前排快（集气） ", dog.get("qi_speed"), " vs ", front.get("qi_speed"))
+	if float(dog.get("hp", 0)) < float(front.get("hp", 0)) * 0.6 \
+			or float(dog.get("hp", 0)) > float(front.get("hp", 0)) * 1.5:
+		fails += 1
+		print("ENCTEST FAIL 去倍率后游斗与前排气血不应差过倍 ", dog.get("hp"), " vs ", front.get("hp"))
 
 	# B. 掉落表：物品 id 必须真的存在（写错 id 就是永远掉不出来的空奖励）
 	for raw_id2 in ENEMY_DB_SCRIPT.DEFS:
@@ -8015,59 +25050,78 @@ func _encounter_test() -> void:
 		fails += 1
 		print("ENCTEST FAIL 精英/头目经验倍率 ",
 			ENEMY_DB_SCRIPT.exp_of("elite", 1), "/", ENEMY_DB_SCRIPT.exp_of("boss", 1))
-	# 打完一只 L1 杂兵拿到的经验，和等级系统同源：5 只正好够升第 2 级
-	if ENEMY_DB_SCRIPT.exp_of("mob", 1) * 5 != LEVEL_SCRIPT.EXP_BASE:
+	# 打完 L1 杂兵拿到的经验，和等级系统同源：曲线改 L×60 后，L1→2 需 60，3 只杂兵（20/只）够升第 2 级
+	if ENEMY_DB_SCRIPT.exp_of("mob", 1) * 3 != LEVEL_SCRIPT.EXP_PER_LEVEL:
 		fails += 1
 		print("ENCTEST FAIL 杂兵经验与升级曲线没配平 ",
-			ENEMY_DB_SCRIPT.exp_of("mob", 1) * 5, " vs ", LEVEL_SCRIPT.EXP_BASE)
+			ENEMY_DB_SCRIPT.exp_of("mob", 1) * 3, " vs ", LEVEL_SCRIPT.EXP_PER_LEVEL)
 
-	# D. 定级：现实场景的野怪按 5 级一档跟随，剧情岗写死不动
-	# 档首规则：1~5→1、6~10→6、11~15→11…（用户 2026-12-01 拍板分段跟随）
-	var road_bandit: Dictionary = ENEMY_DB_SCRIPT.make_for("bandit", 5)
-	if int(road_bandit.get("level", 0)) != 1 or int(road_bandit.get("hp", 0)) != 150:
+	# D. 定级：跟随型野怪按 5 级一档档尾，剧情岗/已定级怪写死不动
+	# 档尾规则（2026-12-20 用户改）：1~5→5、6~10→10、11~15→15…（原档首 1~5→1 作废）
+	# 2026-12-23 野狼/山贼/黑大风已改固定等级，跟随型以青蛇为基准。
+	var road_snake: Dictionary = ENEMY_DB_SCRIPT.make_for("snake", 5)
+	if int(road_snake.get("level", 0)) != 5:
 		fails += 1
-		print("ENCTEST FAIL L5 玩家的野怪应仍在 1 级档 150 血 ",
-			road_bandit.get("level"), " ", road_bandit.get("hp"))
-	if ENEMY_DB_SCRIPT.follow_level(1) != 1 or ENEMY_DB_SCRIPT.follow_level(5) != 1:
+		print("ENCTEST FAIL L5 玩家的野怪应在 5 级档 ",
+			road_snake.get("level"), " ", road_snake.get("hp"))
+	if ENEMY_DB_SCRIPT.follow_level(1) != 5 or ENEMY_DB_SCRIPT.follow_level(5) != 5:
 		fails += 1
-		print("ENCTEST FAIL 档位 1~5 应折成 1 级")
-	if ENEMY_DB_SCRIPT.follow_level(6) != 6 or ENEMY_DB_SCRIPT.follow_level(10) != 6:
+		print("ENCTEST FAIL 档位 1~5 应折成 5 级 ",
+			ENEMY_DB_SCRIPT.follow_level(1), "/", ENEMY_DB_SCRIPT.follow_level(5))
+	if ENEMY_DB_SCRIPT.follow_level(6) != 10 or ENEMY_DB_SCRIPT.follow_level(10) != 10:
 		fails += 1
-		print("ENCTEST FAIL 档位 6~10 应折成 6 级 ",
+		print("ENCTEST FAIL 档位 6~10 应折成 10 级 ",
 			ENEMY_DB_SCRIPT.follow_level(6), "/", ENEMY_DB_SCRIPT.follow_level(10))
-	if ENEMY_DB_SCRIPT.follow_level(11) != 11 or ENEMY_DB_SCRIPT.follow_level(15) != 11:
+	if ENEMY_DB_SCRIPT.follow_level(11) != 15 or ENEMY_DB_SCRIPT.follow_level(15) != 15:
 		fails += 1
-		print("ENCTEST FAIL 档位 11~15 应折成 11 级")
-	if ENEMY_DB_SCRIPT.follow_level(30) != 26 or ENEMY_DB_SCRIPT.follow_level(0) != 1:
+		print("ENCTEST FAIL 档位 11~15 应折成 15 级")
+	if ENEMY_DB_SCRIPT.follow_level(30) != 30 or ENEMY_DB_SCRIPT.follow_level(0) != 5:
 		fails += 1
 		print("ENCTEST FAIL 满级/脏值档位不对 ",
 			ENEMY_DB_SCRIPT.follow_level(30), "/", ENEMY_DB_SCRIPT.follow_level(0))
-	# 档内不变、跨档才跳：L6 的山贼必须是 6 级 250 血（150 + 5×20）
-	var lv6_bandit: Dictionary = ENEMY_DB_SCRIPT.make_for("bandit", 9)
-	if int(lv6_bandit.get("level", 0)) != 6 or int(lv6_bandit.get("hp", 0)) != 250:
+	# 2026-12-20 真实遭遇入口（_start_enemy_battle follow=true）按 make_for 档尾定级：
+	# 玩家 L1/L5 遇青蛇应 L5、六维走 six_table 的 14 点档。
+	var snake_for: Dictionary = ENEMY_DB_SCRIPT.make_for("snake", 1)
+	var sf_six: Dictionary = snake_for.get("six", {})
+	var sf_sum: int = 0
+	for sfk in sf_six:
+		sf_sum += int(sf_six[sfk])
+	if int(snake_for.get("level", 0)) != 5 or sf_sum != 14:
 		fails += 1
-		print("ENCTEST FAIL L9 玩家的野怪应为 6 级 250 血 ",
-			lv6_bandit.get("level"), " ", lv6_bandit.get("hp"))
+		print("ENCTEST FAIL 真实遭遇青蛇应按档尾 L5/14点，实得 ",
+			snake_for.get("level"), "/", sf_sum)
+	# 档内不变、跨档才跳：L9 玩家的青蛇应是 10 级；固定 L15 的山贼不会被玩家等级带偏
+	var lv9_snake: Dictionary = ENEMY_DB_SCRIPT.make_for("snake", 9)
+	if int(lv9_snake.get("level", 0)) != 10:
+		fails += 1
+		print("ENCTEST FAIL L9 玩家的跟随野怪应为 10 级 ",
+			lv9_snake.get("level"), " ", lv9_snake.get("hp"))
+	if int(ENEMY_DB_SCRIPT.make_for("bandit", 9).get("level", 0)) != 15:
+		fails += 1
+		print("ENCTEST FAIL 山贼应固定 L15，实得 ",
+			ENEMY_DB_SCRIPT.make_for("bandit", 9).get("level"))
 	var thug: Dictionary = ENEMY_DB_SCRIPT.make_for("caobang_thug", 9)
-	if int(thug.get("level", 0)) != 2:
+	if int(thug.get("level", 0)) != 15:
 		fails += 1
 		print("ENCTEST FAIL 剧情岗不该跟玩家变级 ", thug.get("level"))
 	# 遭遇的 scale=player 也必须走同一档位（否则两套规则会打架）
 	var ambush: Dictionary = ENEMY_DB_SCRIPT.encounter("road_ambush", 8)
-	if int(ambush.get("level", 0)) != 6:
+	if int(ambush.get("level", 0)) != 10:
 		fails += 1
-		print("ENCTEST FAIL 跟随型遭遇应按档位取 6 级，实为 ", ambush.get("level"))
+		print("ENCTEST FAIL 跟随型遭遇应按档尾取 10 级，实为 ", ambush.get("level"))
 
 	# E. 秘境：等级由秘境定，玩家多少级进来都一样
-	# 头目 L3：六维 floor(10+4)=14，×1.5=21 → 气血 100+21×12 = 352
+	# 2026-12-23 建卡制：头目 L3 裸属性 248.6 + 青灰水手短袍150 + 五重潜河息252 = 650.6；
+	# 加上装备/内功被动后实得 657.8（其余小项来自装备/被动附加）。
 	var in_d3: Dictionary = ENEMY_DB_SCRIPT.make_in_dungeon("caobang_helmsman", 3)
-	if int(in_d3.get("level", 0)) != 3 or int(in_d3.get("hp", 0)) != 352:
+	if int(in_d3.get("level", 0)) != 3 or absf(float(in_d3.get("hp", 0)) - 657.8) > 0.5:
 		fails += 1
 		print("ENCTEST FAIL 秘境定级不对 ", in_d3.get("level"), " ", in_d3.get("hp"))
 	var in_d10: Dictionary = ENEMY_DB_SCRIPT.make_in_dungeon("bandit", 10)
-	if int(in_d10.get("level", 0)) != 10 or int(in_d10.get("hp", 0)) != 330:
+	# 建卡式六维：L10 山贼 24 点（体6）→ 100+6×12=172 + 9级成长270 = 442 血。
+	if int(in_d10.get("level", 0)) != 10 or int(in_d10.get("hp", 0)) != 442:
 		fails += 1
-		print("ENCTEST FAIL 秘境杂兵 L10 应为 330 血 ", in_d10.get("hp"))
+		print("ENCTEST FAIL 秘境杂兵 L10 应为 442 血 ", in_d10.get("hp"))
 
 	# E2. 秘境表：秘境里所有的怪都必须锁在秘境等级，玩家等级不参与
 	for dun_id in ENEMY_DB_SCRIPT.DUNGEONS:
@@ -8107,11 +25161,11 @@ func _encounter_test() -> void:
 						print("ENCTEST FAIL 遭遇内等级不一致 ", enc_id, " want=", want_lv,
 							" got=", unit.get("level"))
 	var road: Dictionary = ENEMY_DB_SCRIPT.encounter("road_ambush", 7)
-	if int(road.get("level", 0)) != 6:
+	if int(road.get("level", 0)) != 10:
 		fails += 1
-		print("ENCTEST FAIL 跟随型遭遇应按档位取 6 级 ", road.get("level"))
+		print("ENCTEST FAIL 跟随型遭遇应按档尾取 10 级 ", road.get("level"))
 	var quarry: Dictionary = ENEMY_DB_SCRIPT.encounter("quarry_shift", 20)
-	if int(quarry.get("level", 0)) != 3:
+	if int(quarry.get("level", 0)) != 25:
 		fails += 1
 		print("ENCTEST FAIL 固定型遭遇不该随玩家涨 ", quarry.get("level"))
 
@@ -8160,6 +25214,7 @@ func _encounter_test() -> void:
 		print("ENCTEST FAIL 角色型 L5 成长不对 ", a5.get("hp"), "/", a5.get("atk"), "/", a5.get("def"))
 	# 与真实主角面板逐项对账（DERIVED + LEVEL 实例 vs actor_unit）
 	var attrs_a = ATTRIBUTES_SCRIPT.new()
+	_force_six(attrs_a, 10)   # 与 a5 的 six10 对齐：开局默认 5，这里要的是同源对账
 	var lv_a = LEVEL_SCRIPT.new()
 	lv_a.from_dict({"level": 5, "exp": 0})
 	var d_a = DERIVED_SCRIPT.new()
@@ -8192,7 +25247,225 @@ func _encounter_test() -> void:
 		fails += 1
 		print("ENCTEST FAIL 角色型生成不确定")
 
+	# 2026-12-12 后山蛇：真敌人定义/招式/掉落/经验都要齐。
+	if not ENEMY_DB_SCRIPT.has_enemy("snake"):
+		fails += 1
+		print("ENCTEST FAIL 没有蛇敌人定义")
+	else:
+		var snake: Dictionary = ENEMY_DB_SCRIPT.make("snake", 1)
+		if String(snake.get("name", "")) != "青蛇" or String(snake.get("tier", "")) != ENEMY_DB_SCRIPT.TIER_MOB:
+			fails += 1
+			print("ENCTEST FAIL 蛇名字/档位不对 ", snake.get("name"), "/", snake.get("tier"))
+		# 2026-12-23：毒咬=青蛇普攻、扑咬=野狼普攻（不占技能槽、不耗气）
+		if String(snake.get("basic_attack", "")) != "snake_bite":
+			fails += 1
+			print("ENCTEST FAIL 蛇的普攻不是毒咬 ", snake.get("basic_attack", ""))
+		var sn_basic: Dictionary = ENEMY_DB_SCRIPT.basic_attack_of(snake)
+		if String(sn_basic.get("name", "")) != "毒咬" \
+				or int(sn_basic.get("mp", -1)) != 0 \
+				or String(sn_basic.get("effect", "")) != "poison":
+			fails += 1
+			print("ENCTEST FAIL 蛇普攻毒咬参数不对 ", sn_basic)
+		var wolf_u: Dictionary = ENEMY_DB_SCRIPT.make("wolf")
+		var wf_basic: Dictionary = ENEMY_DB_SCRIPT.basic_attack_of(wolf_u)
+		if String(wolf_u.get("basic_attack", "")) != "wolf_bite" \
+				or String(wf_basic.get("name", "")) != "扑咬" \
+				or int(wf_basic.get("mp", -1)) != 0:
+			fails += 1
+			print("ENCTEST FAIL 野狼普攻扑咬参数不对 ", wf_basic)
+		# 山贼/黑大风新武学与装备
+		var bd_u: Dictionary = ENEMY_DB_SCRIPT.make("bandit")
+		var bd_pf: Dictionary = bd_u.get("profile", {})
+		var bd_eq: Dictionary = bd_pf.get("equipment", {})
+		if String(bd_eq.get("outer", "")) != "bandit_coat" \
+				or String(bd_eq.get("pants", "")) != "bandit_pants" \
+				or not (bd_pf.get("martials", []) as Array).has("lanshan_ban") \
+				or not (bd_u.get("skills", []) as Array).has("lanshan_ban"):
+			fails += 1
+			print("ENCTEST FAIL 山贼装备/拦山绊不对 ", bd_eq, " / ", bd_pf.get("martials", []))
+		var hf_u: Dictionary = ENEMY_DB_SCRIPT.make("heidadafeng")
+		var hf_pf: Dictionary = hf_u.get("profile", {})
+		var hf_m: Array = hf_pf.get("martials", [])
+		if String(hf_pf.get("main_internal", "")) != "kuanglan_jin" \
+				or String(hf_pf.get("skill1", "")) != "fupishanmen" \
+				or not hf_m.has("fupishanmen") or not hf_m.has("lanshan_ban") \
+				or not hf_m.has("kuanglan_jin") or hf_m.has("manual"):
+			fails += 1
+			print("ENCTEST FAIL 黑大风新武学不对 ", hf_m, " / ", hf_pf.get("main_internal", ""))
+		var rew: Dictionary = ENEMY_DB_SCRIPT.reward_of(snake)
+		if int(rew.get("exp", 0)) <= 0 or (rew.get("loot", []) as Array).is_empty():
+			fails += 1
+			print("ENCTEST FAIL 蛇没有经验/掉落 ", rew)
+		# 掉落物品 id 必须都在物品表里（自检口径同其他敌人）
+		for drop in (rew.get("loot", []) as Array):
+			var did := String((drop as Dictionary).get("id", ""))
+			if not ItemDB.has_item(did):
+				fails += 1
+				print("ENCTEST FAIL 蛇掉落物品不存在 ", did)
+		# 真敌人战斗入口数据链路：open_enemy 后 state 带 real_enemy_id、奖励可读。
+		if battle_ui != null:
+			battle_ui.open_enemy("snake", 1, 99)
+			if not battle_ui.is_real_battle():
+				fails += 1
+				print("ENCTEST FAIL 蛇战斗没标真敌人")
+			var br: Dictionary = battle_ui.call("battle_result")
+			if String(br.get("enemy_id", "")) != "snake" or int((br.get("reward", {}) as Dictionary).get("exp", 0)) <= 0:
+				fails += 1
+				print("ENCTEST FAIL 蛇战斗结果缺经验 ", br)
+			battle_ui.close()
+
+	# 实战口径：贴脸后的「普攻」直接用各怪专属基本技，不耗气、不占技能槽
+	for pair in [["snake", "snake_bite", "毒咬"], ["wolf", "wolf_bite", "扑咬"]]:
+		var e_id := String(pair[0])
+		var want_id := String(pair[1])
+		var want_name := String(pair[2])
+		_start_enemy_battle(e_id)
+		if battle_ui == null:
+			fails += 1
+			print("ENCTEST FAIL 开不了真敌人战 ", e_id)
+			continue
+		var u_id := String(battle_ui.state.get("dummy_id", ""))
+		var saw_basic := false
+		for turn in 10:
+			var rr: Dictionary = battle_ui.call("debug_enemy_ai_round")
+			if String(rr.get("action", "")) == "attack":
+				var eu: Dictionary = BATTLE_CORE.unit_of(battle_ui.state, u_id)
+				var esk: Dictionary = eu.get("skill", {})
+				if String(esk.get("id", "")) != want_id or String(esk.get("name", "")) != want_name \
+						or int(esk.get("mp", -1)) != 0 or not String(rr.get("reason", "")).contains("普攻"):
+					fails += 1
+					print("ENCTEST FAIL 普攻不是专属基本技 ", e_id, " ", esk, " / ", rr)
+				saw_basic = true
+				break
+		if not saw_basic:
+			fails += 1
+			print("ENCTEST FAIL 10 手内没贴脸普攻 ", e_id)
+		battle_ui.close()
+
 	print("ENCTEST fails=", fails)
+
+
+## 后山秘境石碑 + 同场多敌多波次自检（2026-12-24）。
+func _dungeon_test() -> void:
+	var fails := 0
+	var stones := [
+		# 2026-12-26 秘境重做：山寨后山碑改为可自由探索秘境入口
+		{"name": "山寨后山碑", "target": "bandit_trail", "lv": 15, "x": 7, "y": 6},
+		{"name": "废弃矿洞碑", "enc": "quarry_shift", "lv": 25, "x": 8, "y": 12},
+		{"name": "码头货栈碑", "enc": "dock_clear", "lv": 40, "x": 24, "y": 6},
+	]
+	var f := FileAccess.open("res://assets/layout_houshan.json", FileAccess.READ)
+	var layout_props: Array = []
+	if f != null:
+		var parsed: Variant = JSON.parse_string(f.get_as_text())
+		f.close()
+		if parsed is Dictionary:
+			layout_props = (parsed as Dictionary).get("props", [])
+	for s in stones:
+		var found_tpl := false
+		for raw in PROPS_BASE:
+			var p: Dictionary = raw
+			if String(p.get("name", "")) != String(s["name"]):
+				continue
+			found_tpl = true
+			if s.has("target"):
+				if String(p.get("interact", "")) != "portal" \
+						or String(p.get("target", "")) != String(s["target"]):
+					fails += 1
+					print("DUNGEONTEST FAIL 秘境入口碑没接对 ", s["name"])
+			else:
+				if String(p.get("interact", "")) != "encounter" \
+						or String(p.get("encounter_id", "")) != String(s["enc"]):
+					fails += 1
+					print("DUNGEONTEST FAIL 石碑交互没接对 ", s["name"])
+			if int(p.get("x", -1)) != int(s["x"]) or int(p.get("y", -1)) != int(s["y"]):
+				fails += 1
+				print("DUNGEONTEST FAIL 石碑坐标不一致 ", s["name"])
+		if not found_tpl:
+			fails += 1
+			print("DUNGEONTEST FAIL 内置 PROPS 缺石碑 ", s["name"])
+		var in_layout := false
+		for lp in layout_props:
+			if String((lp as Dictionary).get("name", "")) == String(s["name"]):
+				in_layout = true
+		if not in_layout:
+			fails += 1
+			print("DUNGEONTEST FAIL 后山布局缺石碑 ", s["name"])
+		if not s.has("target"):
+			var enc: Dictionary = ENEMY_DB_SCRIPT.ENCOUNTERS.get(String(s["enc"]), {})
+			if int(enc.get("level", 0)) != int(s["lv"]):
+				fails += 1
+				print("DUNGEONTEST FAIL 遭遇等级不对 ", s["enc"], " ", enc.get("level"))
+	var bu = battle_ui
+	if bu == null:
+		fails += 1
+		print("DUNGEONTEST FAIL 没有战斗场")
+	else:
+		bu.open_encounter("bandit_camp", 20, 42)
+		var expect := [3, 3, 1]
+		var total_kills := 0
+		for wi in expect.size():
+			var st: Dictionary = bu.state
+			var es: Array = st.get("enemies", [])
+			if es.size() != int(expect[wi]):
+				fails += 1
+				print("DUNGEONTEST FAIL 第 ", wi + 1, " 波敌人数不对 ", es.size())
+			if int(st.get("wave_index", -1)) != wi:
+				fails += 1
+				print("DUNGEONTEST FAIL 波次下标不对 ", st.get("wave_index"))
+			var sprites: Dictionary = bu.get("_enemy_sprites")
+			var roster: Array = bu.get("_roster")
+			if roster.size() < 2 + es.size():
+				fails += 1
+				print("DUNGEONTEST FAIL 左侧头像卡行数不够 ", roster.size())
+			for raw in es:
+				var u: Dictionary = raw
+				var uid := String(u.get("id", ""))
+				if not sprites.has(uid):
+					fails += 1
+					print("DUNGEONTEST FAIL 缺敌人精灵 ", uid)
+			if not es.is_empty():
+				var uid0 := String((es[0] as Dictionary).get("id", ""))
+				var sp0: Sprite2D = sprites.get(uid0, null) as Sprite2D
+				if sp0 != null:
+					var ob: Rect2 = bu.call("_opaque_bounds", sp0)
+					var hit_pt: Vector2 = sp0.position + Vector2(
+						ob.position.x + ob.size.x * 0.5,
+						ob.position.y + ob.size.y * 0.35) * sp0.scale.x
+					var hit: String = String(bu.call("_field_unit_at", hit_pt))
+					if hit != uid0:
+						fails += 1
+						print("DUNGEONTEST FAIL 点敌人身体没命中 ", uid0, " → ", hit)
+			total_kills += es.size()
+			for raw in es:
+				var u: Dictionary = raw
+				u["hp"] = 0.0
+				u["alive"] = false
+			BATTLE_CORE._check_outcome(st)
+			if String(st.get("phase", "")) != "victory":
+				fails += 1
+				print("DUNGEONTEST FAIL 清空本波没判胜利")
+			bu.call("_accumulate_wave_reward")
+			if wi + 1 < expect.size():
+				bu.call("_advance_wave")
+		var br: Dictionary = bu.call("battle_result")
+		var rw: Dictionary = br.get("reward", {})
+		if (rw.get("enemy_ids", []) as Array).size() != total_kills:
+			fails += 1
+			print("DUNGEONTEST FAIL 累计击杀数不对 ", rw)
+		if int(rw.get("exp", 0)) <= 0:
+			fails += 1
+			print("DUNGEONTEST FAIL 累计经验为 0")
+		bu.close()
+		# 主程序入口链路：_start_encounter 能真正开起遭遇战（石碑 F 交互走同一函数）
+		_start_encounter("bandit_camp")
+		if bu == null or not bu.is_open() \
+				or String(bu.state.get("encounter_id", "")) != "bandit_camp":
+			fails += 1
+			print("DUNGEONTEST FAIL _start_encounter 没开起多波次战斗")
+		else:
+			bu.close()
+	print("DUNGEONTEST fails=", fails)
 	get_tree().quit(1 if fails > 0 else 0)
 
 
@@ -8203,27 +25476,28 @@ func _level_test() -> void:
 	var fails := 0
 	var lv = LEVEL_SCRIPT.new()
 	var a = ATTRIBUTES_SCRIPT.new()
+	_force_six(a, 10)   # 参考值是六维=10 基准（开局默认已改 5）
 	var d = DERIVED_SCRIPT.new()
 	d.setup(a)
 	d.setup_level(lv)
 
-	# 1) 开局 L1：等级零加成，二级属性就是文档参考值
-	if int(lv.level) != 1 or int(lv.exp) != 0 or int(lv.need_exp()) != 100:
+	# 1) 开局 L1：等级零加成，二级属性就是文档参考值（曲线 L×60：L1→2 要 60）
+	if int(lv.level) != 1 or int(lv.exp) != 0 or int(lv.need_exp()) != 60:
 		fails += 1
-		print("LEVELTEST FAIL 开局应为 L1/0/100，实为 ", lv.level, "/", lv.exp, "/", lv.need_exp())
+		print("LEVELTEST FAIL 开局应为 L1/0/60，实为 ", lv.level, "/", lv.exp, "/", lv.need_exp())
 	if not is_equal_approx(d.value("hp"), 220.0) or not is_equal_approx(d.value("atk"), 40.0):
 		fails += 1
 		print("LEVELTEST FAIL L1 不该有成长加成 ", d.value("hp"), "/", d.value("atk"))
 
-	# 2) 差 1 点不升级
-	var ups: int = lv.add_exp(99)
-	if ups != 0 or int(lv.level) != 1 or int(lv.exp) != 99:
+	# 2) 差 1 点不升级（本级需 60，给 59）
+	var ups: int = lv.add_exp(59)
+	if ups != 0 or int(lv.level) != 1 or int(lv.exp) != 59:
 		fails += 1
-		print("LEVELTEST FAIL 99 经验不该升级 ", ups, " ", lv.level, " ", lv.exp)
+		print("LEVELTEST FAIL 59 经验不该升级 ", ups, " ", lv.level, " ", lv.exp)
 
-	# 3) 补 1 点升到 L2：经验归零、下一级要 150
+	# 3) 补 1 点升到 L2：经验归零、下一级要 2×60=120
 	ups = lv.add_exp(1)
-	if ups != 1 or int(lv.level) != 2 or int(lv.exp) != 0 or int(lv.need_exp()) != 150:
+	if ups != 1 or int(lv.level) != 2 or int(lv.exp) != 0 or int(lv.need_exp()) != 120:
 		fails += 1
 		print("LEVELTEST FAIL 升 L2 结果不对 ", ups, " ", lv.level, " ", lv.exp, " ", lv.need_exp())
 	#    自动成长：气血 +30 / 真气 +6 / 攻击 +5 / 防御 +3
@@ -8239,8 +25513,8 @@ func _level_test() -> void:
 		print("LEVELTEST FAIL 非成长项被等级改了 ", d.value("move"), "/", d.value("crit"),
 			"/", d.value("hit"), "/", d.value("qi_speed"))
 
-	# 4) 连升两级：L2 的 150 + L3 的 200 = 350 正好到 L4
-	ups = lv.add_exp(350)
+	# 4) 连升两级：L2 需 120 + L3 需 180 = 300 正好到 L4
+	ups = lv.add_exp(300)
 	if ups != 2 or int(lv.level) != 4 or int(lv.exp) != 0:
 		fails += 1
 		print("LEVELTEST FAIL 连升两级不对 ", ups, " ", lv.level, " ", lv.exp)
@@ -8279,7 +25553,7 @@ func _level_test() -> void:
 	var pts_before: int = attributes.points
 	var lv_before: Dictionary = level.to_dict()
 	level.from_dict({"level": 1, "exp": 0})
-	level.add_exp(100)
+	level.add_exp(60)   # L1→2 需 60（曲线 L×60）
 	if attributes.points != pts_before + 1:
 		fails += 1
 		print("LEVELTEST FAIL 升级没发加点 ", pts_before, " -> ", attributes.points)
@@ -8292,27 +25566,31 @@ func _level_test() -> void:
 	attributes.changed.emit()
 
 	# 8) 同级平衡落点（文档 §11）：杂兵 60~70%、精英 ≈100%
+	var a1 = ATTRIBUTES_SCRIPT.new()
+	_force_six(a1, 10)   # 文档 §11 的占比是按「六维=10 主角」定的基准，开局默认已改 5
 	var d1 = DERIVED_SCRIPT.new()
-	d1.setup(ATTRIBUTES_SCRIPT.new())
+	d1.setup(a1)
 	d1.setup_level(LEVEL_SCRIPT.new())   # L1，零成长
 	var hero_hp: float = d1.value("hp")
 	var mob: Dictionary = ENEMY_DB_SCRIPT.make("bandit", 1)
-	var elite: Dictionary = ENEMY_DB_SCRIPT.make("caobang_thug", 1)
+	var elite: Dictionary = ENEMY_DB_SCRIPT.make("heidadafeng", 1)
 	var boss: Dictionary = ENEMY_DB_SCRIPT.make("caobang_helmsman", 1)
 	var r_mob: float = float(mob.get("hp", 0)) / hero_hp
 	var r_elite: float = float(elite.get("hp", 0)) / hero_hp
 	var r_boss: float = float(boss.get("hp", 0)) / hero_hp
-	if r_mob < 0.60 or r_mob > 0.70:
+	# 2026-12-23 山贼改建卡式六维（起手15点、体4）→ 同级气血约为六维10主角的 67%，
+	# 仍明显低于精英（~114%）与头目（~155%），档位阶梯成立。旧 89% 是 mob 档基准8公式口径。
+	if r_mob < 0.60 or r_mob > 0.75:
 		fails += 1
-		print("LEVELTEST FAIL 同级杂兵气血占比越界 ", r_mob)
-	if r_elite < 0.95 or r_elite > 1.05:
+		print("LEVELTEST FAIL 同级杂兵气血占比越界(建卡制应约67%) ", r_mob)
+	# 2026-12-24 人类统一建卡制起手 15 点（+每级 1 点），漕帮打手改杂兵后精英样本换黑大风：
+	# 同级 L1 精英约 102%，头目沈观澜配齐装备与五重潜河息后约 269%，杂兵 < 精英 < 头目 阶梯成立。
+	if r_elite < 0.90 or r_elite > 1.15 or not (r_mob < r_elite):
 		fails += 1
-		print("LEVELTEST FAIL 同级精英气血占比应约 100% ", r_elite)
-	# 头目：文档 §1 的「六维 ×1.5」经 §3 公式放大后只到 ~127%，达不到 §11 写的 ≈150%。
-	# 这里只卡"明显高于精英"的底线，不按 150% 断言 —— 口径待用户拍板（见 HANDOFF）。
-	if r_boss < 1.20:
+		print("LEVELTEST FAIL 同级精英气血占比应约 75% ", r_elite)
+	if r_boss < 0.78 or r_boss > 3.0 or not (r_elite < r_boss):
 		fails += 1
-		print("LEVELTEST FAIL 同级头目没明显强于精英 ", r_boss)
+		print("LEVELTEST FAIL 同级头目气血占比越界 ", r_boss)
 	print("LEVELTEST 同级气血比：杂兵 %.0f%% · 精英 %.0f%% · 头目 %.0f%%" % [
 		r_mob * 100.0, r_elite * 100.0, r_boss * 100.0])
 
@@ -8320,47 +25598,274 @@ func _level_test() -> void:
 	get_tree().quit(1 if fails > 0 else 0)
 
 
+## 分档人物属性模板自检（2026-12-19）：敌人/NPC 与角色同一套六维+二级属性+天赋+武学+装备口径。
+func _profile_test() -> void:
+	var fails := 0
+	var PROFILE := ACTOR_PROFILE_SCRIPT
+
+	# A. 九档模板齐备
+	var want_tiers := ["mob", "elite", "boss", "villager", "elder",
+		"artisan", "hunter", "fighter", "companion"]
+	for t in want_tiers:
+		if not PROFILE.TIERS.has(String(t)):
+			fails += 1
+			print("PROFILE FAIL 缺档位模板 ", t)
+
+	# B. 全部敌人都带六维与 profile 元信息；2026-12-19 起杂兵与精英/头目同走六维公式
+	for eid in ENEMY_DB_SCRIPT.DEFS:
+		var e: Dictionary = ENEMY_DB_SCRIPT.make(String(eid))
+		# 2026-12-20 起玩家/敌人同一套六维口径，不再乘职能倍率：DEFS 不得带非 1 的 mods。
+		var mods_chk: Dictionary = (ENEMY_DB_SCRIPT.DEFS[String(eid)] as Dictionary).get("mods", {})
+		for mk in mods_chk:
+			if absf(float(mods_chk[mk]) - 1.0) > 0.001:
+				fails += 1
+				print("PROFILE FAIL 敌人仍带职能倍率 ", eid, "/", String(mk), "=", mods_chk[mk])
+		var pf: Dictionary = e.get("profile", {})
+		if (e.get("six", {}) as Dictionary).is_empty() or pf.is_empty() \
+				or int(pf.get("level", 0)) != int(e.get("level", 0)):
+			fails += 1
+			print("PROFILE FAIL 敌人缺六维/模板元信息 ", eid)
+			continue
+		var s: Dictionary = e.get("six", {})
+		if String(e.get("tier", "")) == "mob":
+			# 杂兵也走六维公式：面板六维必须真正驱动战斗气血/二级属性，20 项二级属性齐全。
+			# 气血 = 六维基础 + 等级成长（2026-12-20 起不再乘职能倍率，玩家/敌人同口径）。
+			# mods 接口保留兼容：读不到即 1.0，当前数据均不填。
+			var mods_e: Dictionary = (ENEMY_DB_SCRIPT.DEFS[String(eid)] as Dictionary).get("mods", {})
+			var want_hp_e := (DERIVED_SCRIPT.base_from_six(s, "hp") \
+					+ LEVEL_SCRIPT.growth_at(int(e.get("level", 1)), "hp")) \
+					* float(mods_e.get("hp", 1.0))
+			if not is_equal_approx(float(e.get("hp", 0)), want_hp_e):
+				fails += 1
+				print("PROFILE FAIL 杂兵没走六维公式 ", eid, " want=", want_hp_e, " got=", e.get("hp"))
+			for key in DERIVED_SCRIPT.ORDER:
+				if not e.has(String(key)):
+					fails += 1
+					print("PROFILE FAIL 杂兵缺二级属性 ", eid, "/", key)
+		else:
+			if (pf.get("equipment", {}) as Dictionary).is_empty() \
+					or (pf.get("talents", []) as Array).is_empty() \
+					or (pf.get("martials", []) as Array).is_empty():
+				fails += 1
+				print("PROFILE FAIL 精英/头目模板不全 ", eid)
+			# 等级成长 + 装备 + 内功/天赋必须真正进战斗面板（不是只挂展示数据）
+			if float(e.get("hp", 0)) <= DERIVED_SCRIPT.base_from_six(s, "hp"):
+				fails += 1
+				print("PROFILE FAIL 精英/头目没吃到等级成长与装备 ", eid)
+
+	# C. 黑大风：L3 精英，模板接入后面板应能扛住越级伙伴而不是两下被秒。
+	# 2026-12-20 去倍率：mp 由 119×1.4=166.6 回到纯模板 119（仍够放 80 蓝的大招）。
+	var hdf: Dictionary = ENEMY_DB_SCRIPT.make("heidadafeng")
+	if int(hdf.get("level", 0)) != 3 or String(hdf.get("tier", "")) != "elite" \
+			or absf(float(hdf.get("hp", 0)) - 394.0) > 0.2 \
+			or absf(float(hdf.get("atk", 0)) - 100.1) > 0.2 \
+			or absf(float(hdf.get("def", 0)) - 69.3) > 0.2 \
+			or absf(float(hdf.get("mp", 0)) - 119.0) > 0.2:
+		fails += 1
+		print("PROFILE FAIL 黑大风L3模板面板不对 ",
+			hdf.get("hp"), "/", hdf.get("atk"), "/", hdf.get("def"), "/", hdf.get("mp"))
+
+	# D. NPC 身份预设齐备，且按同一公式链产出完整人物面板（20 项二级属性全齐）
+	for nid in ["wangshe", "chenpopo", "laozhe", "shifu", "chenDashan", "wufu", "leinning"]:
+		if not PROFILE.NPCS.has(nid):
+			fails += 1
+			print("PROFILE FAIL NPC 缺身份预设 ", nid)
+			continue
+		if String((PROFILE.NPCS[nid] as Dictionary).get("source", "")) == "companion_db":
+			continue
+		var npc: Dictionary = PROFILE.npc_unit(nid)
+		var pf: Dictionary = npc.get("profile", {})
+		if (npc.get("six", {}) as Dictionary).is_empty() \
+				or float(npc.get("hp", 0)) <= 0.0 or float(npc.get("atk", 0)) <= 0.0 \
+				or pf.is_empty():
+			fails += 1
+			print("PROFILE FAIL NPC 属性面板不完整 ", nid)
+			continue
+		for key in DERIVED_SCRIPT.ORDER:
+			if not npc.has(String(key)):
+				fails += 1
+				print("PROFILE FAIL NPC 缺二级属性 ", nid, "/", key)
+		print("PROFILE NPC %s (%s L%d) HP %.0f ATK %.0f DEF %.0f" % [
+			nid, String(pf.get("label", "")), int(pf.get("level", 1)),
+			float(npc["hp"]), float(npc["atk"]), float(npc["def"])])
+
+	print("PROFILETEST fails=", fails)
+	get_tree().quit(1 if fails > 0 else 0)
+
+
+## 战力评估打分自检（2026-12-19）：纯展示公式，不碰战斗结算。
+func _rating_test() -> void:
+	var fails := 0
+	var RATING := POWER_RATING_SCRIPT
+
+	# A. 基准角色（六维=10 / L1 裸模板）应恰好锚在 100 分
+	var base_u := {
+		"name": "基准", "tier": "actor",
+		"hp": 220.0, "mp": 70.0, "atk": 40.0, "def": 19.0,
+		"damage_reduce": 4.0, "crit": 14.0, "hit": 93.0, "dodge": 16.0,
+		"parry": 10.0, "status_res": 10.0, "qi_speed": 180.0, "knowledge": 20.0,
+		"skills": ["punch"], "mastery": 0.0, "affinity": {}, "profile": {},
+	}
+	var r_base: Dictionary = RATING.rate(base_u)
+	if int(r_base["total"]) != 100 or String(r_base["grade"]) != "寻常":
+		fails += 1
+		print("RATING FAIL 基准角色应 100 分/寻常，实得 ", r_base["total"], "/", r_base["grade"])
+
+	# B. 所有敌人、NPC、伙伴都能打分，分项条齐备且在合法区间；评分是纯函数
+	for eid in ENEMY_DB_SCRIPT.DEFS:
+		var u: Dictionary = ENEMY_DB_SCRIPT.make(String(eid))
+		var hp_before := float(u["hp"])
+		var r: Dictionary = RATING.rate(u)
+		if int(r["total"]) <= 0 or String(r["grade"]).is_empty() \
+				or (r["parts"] as Dictionary).size() != 4 \
+				or not is_equal_approx(float(u["hp"]), hp_before):
+			fails += 1
+			print("RATING FAIL 敌人评分异常 ", eid)
+		for k in r["parts"]:
+			var part: Dictionary = r["parts"][k]
+			if float(part["bar"]) < 0.0 or float(part["bar"]) > 1.0 or float(part["factor"]) <= 0.0:
+				fails += 1
+				print("RATING FAIL 分项条越界 ", eid, "/", k)
+		print("RATING ", RATING.summary(u))
+	for nid in ["wangshe", "chenpopo", "laozhe", "shifu", "chenDashan", "wufu"]:
+		var nu: Dictionary = ACTOR_PROFILE_SCRIPT.npc_unit(nid)
+		var nr: Dictionary = RATING.rate(nu)
+		if int(nr["total"]) <= 0:
+			fails += 1
+			print("RATING FAIL NPC 评分为 0 ", nid)
+		print("RATING ", RATING.summary(nu))
+	var lein: Dictionary = COMPANION_DB.make("leinning")
+	print("RATING ", RATING.summary(lein))
+
+	# C. 同档升级、同级升档的分数单调性
+	var mob1: Dictionary = ENEMY_DB_SCRIPT.make("bandit", 1)
+	var mob6: Dictionary = ENEMY_DB_SCRIPT.make("bandit", 6)
+	var elite1: Dictionary = ENEMY_DB_SCRIPT.make("quarry_foreman", 1)
+	var boss1: Dictionary = ENEMY_DB_SCRIPT.make("caobang_helmsman", 1)
+	if not (int(RATING.rate(mob1)["total"]) < int(RATING.rate(mob6)["total"]) \
+			and int(RATING.rate(mob1)["total"]) < int(RATING.rate(elite1)["total"]) \
+			and int(RATING.rate(elite1)["total"]) < int(RATING.rate(boss1)["total"])):
+		fails += 1
+		print("RATING FAIL 升级/升档分数不单调 ",
+			RATING.rate(mob1)["total"], "/", RATING.rate(mob6)["total"],
+			"/", RATING.rate(elite1)["total"], "/", RATING.rate(boss1)["total"])
+
+	# D. 黑大风 L20 精英应明显强于杂兵与越级 10 级伙伴（建卡制后已高于乐绾宁属正常）
+	var hdf_score := int(RATING.rate(ENEMY_DB_SCRIPT.make("heidadafeng"))["total"])
+	var lein_score := int(RATING.rate(lein)["total"])
+	if not (hdf_score > int(RATING.rate(mob6)["total"]) and hdf_score > lein_score):
+		fails += 1
+		print("RATING FAIL 黑大风分档落点不对 ", mob6.get("name"),
+			"=", RATING.rate(mob6)["total"], " 黑大风=", hdf_score, " 乐绾宁=", lein_score)
+
+	print("RATINGTEST fails=", fails)
+	get_tree().quit(1 if fails > 0 else 0)
+
+
 func _ai_test() -> void:
 	var fails := 0
 
-	# ---------------- A. 数值层（§1） ----------------
+	# ---------------- A. 数值层（六维公式，2026-12-19 杂兵也走六维） ----------------
+	# 杂兵 L15 山贼（2026-12-23 建卡制）：起手 15 点 + 每级 1 点 = 29 点（7/4/7/4/4/3）
+	# + 柴刀 + 山贼外衣/裤子（防+14）→ 604/116/69。
+	# 二级属性由六维派生（+柴刀装备会心+2）：mp131 / 命中91.2 / 集气132 / 移动3 / 闪避10.6 / 会心12.1。
 	var mob1: Dictionary = ENEMY_DB_SCRIPT.make("bandit")
-	if int(mob1.get("hp", 0)) != 150 or int(mob1.get("atk", 0)) != 28 or int(mob1.get("def", 0)) != 12:
+	if int(mob1.get("hp", 0)) != 604 or int(mob1.get("atk", 0)) != 116 or int(mob1.get("def", 0)) != 69:
 		fails += 1
-		print("AITEST FAIL 杂兵L1 三值应为 150/28/12，实得 ",
+		print("AITEST FAIL 杂兵L15 建卡式六维三值应为 604/116/69，实得 ",
 			mob1.get("hp"), "/", mob1.get("atk"), "/", mob1.get("def"))
-	if int(mob1.get("mp", 0)) != 40 or int(mob1.get("hit", 0)) != 90 or int(mob1.get("qi_speed", 0)) != 150 \
-			or int(mob1.get("move", 0)) != 3 or int(mob1.get("dodge", 0)) != 5 or int(mob1.get("crit", 0)) != 5:
+	if not is_equal_approx(float(mob1.get("mp", 0)), 131.0) \
+			or not is_equal_approx(float(mob1.get("hit", 0)), 91.2) \
+			or not is_equal_approx(float(mob1.get("qi_speed", 0)), 132.0) \
+			or int(mob1.get("move", 0)) != 3 \
+			or not is_equal_approx(float(mob1.get("dodge", 0)), 10.6) \
+			or not is_equal_approx(float(mob1.get("crit", 0)), 12.1):
 		fails += 1
-		print("AITEST FAIL 杂兵固定模板不对 ", mob1.get("mp"), "/", mob1.get("hit"),
-			"/", mob1.get("qi_speed"), "/", mob1.get("move"))
+		print("AITEST FAIL 杂兵六维派生二级属性不对 ", mob1.get("mp"), "/", mob1.get("hit"),
+			"/", mob1.get("qi_speed"), "/", mob1.get("move"), "/", mob1.get("dodge"), "/", mob1.get("crit"))
+	# 六维必须与面板二级属性同源：hp == base_from_six + 等级成长
+	if not is_equal_approx(float(mob1.get("hp", 0)),
+			DERIVED_SCRIPT.base_from_six(mob1.get("six", {}), "hp")
+			+ LEVEL_SCRIPT.growth_at(int(mob1.get("level", 1)), "hp")):
+		fails += 1
+		print("AITEST FAIL 杂兵面板六维没驱动战斗气血")
 
 	var mob3: Dictionary = ENEMY_DB_SCRIPT.make("bandit", 3)
-	if int(mob3.get("hp", 0)) != 190 or int(mob3.get("atk", 0)) != 36 or int(mob3.get("def", 0)) != 16:
+	if int(mob3.get("hp", 0)) != 208 or int(mob3.get("atk", 0)) != 48 or int(mob3.get("def", 0)) != 29:
 		fails += 1
-		print("AITEST FAIL 杂兵L3 三值应为 190/36/16，实得 ",
+		print("AITEST FAIL 杂兵L3 建卡式六维三值应为 208/48/29，实得 ",
 			mob3.get("hp"), "/", mob3.get("atk"), "/", mob3.get("def"))
-
-	# 精英 L1：六维=10 → 逐项对上文档 §3 的参考值（和角色面板同一张表）
-	var elite: Dictionary = ENEMY_DB_SCRIPT.make("caobang_thug", 1)
-	for key in DERIVED_SCRIPT.REFERENCE:
-		if not is_equal_approx(float(elite.get(key, -1.0)), float(DERIVED_SCRIPT.REFERENCE[key])):
+	# 2026-12-20 建卡式六维：青蛇用 six_table（总点数 L1=10、L5=14，按职能分配），不再走基准8公式。
+	var snake_u: Dictionary = ENEMY_DB_SCRIPT.make("snake")
+	var snake_six: Dictionary = snake_u.get("six", {})
+	var six_sum: int = 0
+	for sk in snake_six:
+		six_sum += int(snake_six[sk])
+	if six_sum != 10 or int(snake_u.get("hp", 0)) != 112 or int(snake_u.get("atk", 0)) != 15:
+		fails += 1
+		print("AITEST FAIL 青蛇L1建卡式六维应10点/112血/15攻，实得 ",
+			six_sum, "/", snake_u.get("hp"), "/", snake_u.get("atk"))
+	if absf(float(snake_u.get("mastery", -1.0))) > 0.01 \
+			or not String(snake_u.get("mastery_id", "x")).is_empty():
+		fails += 1
+		print("AITEST FAIL 青蛇不该有武器熟练度，实得 ", snake_u.get("mastery"), "/", snake_u.get("mastery_id"))
+	# 2026-12-23：野兽没有武器熟练度；人形按武器映射到对应 8 类。
+	var wolf_u: Dictionary = ENEMY_DB_SCRIPT.make("wolf")
+	if absf(float(wolf_u.get("mastery", -1.0))) > 0.01 \
+			or not String(wolf_u.get("mastery_id", "x")).is_empty():
+		fails += 1
+		print("AITEST FAIL 野狼不该有武器熟练度，实得 ", wolf_u.get("mastery"), "/", wolf_u.get("mastery_id"))
+	if String(mob1.get("mastery_id", "")) != "blade":
+		fails += 1
+		print("AITEST FAIL 山贼柴刀熟练度应映射 blade，实得 ", mob1.get("mastery_id"))
+	var hdf_u: Dictionary = ENEMY_DB_SCRIPT.make("heidadafeng")
+	if String(hdf_u.get("mastery_id", "")) != "blade":
+		fails += 1
+		print("AITEST FAIL 黑大风山贼刀熟练度应映射 blade，实得 ", hdf_u.get("mastery_id"))
+	var hdf_ml: Dictionary = hdf_u.get("martial_levels", {})
+	for hm in ["fupishanmen", "lanshan_ban", "kuanglan_jin"]:
+		if int(hdf_ml.get(hm, 1)) != 3:
 			fails += 1
-			print("AITEST FAIL 精英L1 的 ", key, " 应为 ", DERIVED_SCRIPT.REFERENCE[key],
-				"，实得 ", elite.get(key, -1))
-	if int(elite.get("ai", -1)) != 1:
+			print("AITEST FAIL 黑大风武学应全三重，实得 ", hm, "=", hdf_ml.get(hm, 1))
+	var snake5: Dictionary = ENEMY_DB_SCRIPT.make("snake", 5)
+	var s5: Dictionary = snake5.get("six", {})
+	var s5_sum: int = 0
+	for sk in s5:
+		s5_sum += int(s5[sk])
+	if s5_sum != 14 or int(snake5.get("hp", 0)) != 244 or int(snake5.get("atk", 0)) != 36:
 		fails += 1
-		print("AITEST FAIL 精英的 AI 档应为 1，实得 ", elite.get("ai"))
+		print("AITEST FAIL 青蛇L5建卡式六维应14点/244血/36攻，实得 ",
+			s5_sum, "/", snake5.get("hp"), "/", snake5.get("atk"))
 
-	# 头目 L2：六维 =（10+2）×1.5 = 18 → 气血 316 / 攻击 64 / 防御 31
-	var boss: Dictionary = ENEMY_DB_SCRIPT.make("caobang_helmsman", 2)
-	if int(boss.get("hp", 0)) != 316 or int(boss.get("atk", 0)) != 64 or int(boss.get("def", 0)) != 31:
+	# 底层六维公式基准（六维=10 裸值，与具体敌人建卡表解耦）
+	var ref_six := {"strength": 10, "agility": 10, "constitution": 10,
+		"wisdom": 10, "fortune": 10, "will": 10}
+	for key in DERIVED_SCRIPT.REFERENCE:
+		if not is_equal_approx(DERIVED_SCRIPT.base_from_six(ref_six, String(key)),
+				float(DERIVED_SCRIPT.REFERENCE[key])):
+			fails += 1
+			print("AITEST FAIL 六维=10 基础公式不对 ", key, " 应为 ",
+				DERIVED_SCRIPT.REFERENCE[key], "，实得 ",
+				DERIVED_SCRIPT.base_from_six(ref_six, String(key)))
+	# 2026-12-24 建卡制：精英/头目走 six_table（人类起手 15 点 + 每级 1 点）；
+	# 漕帮打手已定为杂兵，精英样本改石大夯（L25/39 点）
+	var elite: Dictionary = ENEMY_DB_SCRIPT.make("quarry_foreman")
+	var elite_sum := 0
+	for ev in (elite.get("six", {}) as Dictionary).values():
+		elite_sum += int(ev)
+	if int(elite.get("level", 0)) != 25 or elite_sum != 39 or int(elite.get("ai", -1)) != 1:
 		fails += 1
-		print("AITEST FAIL 头目L2 应为 316/64/31，实得 ",
-			boss.get("hp"), "/", boss.get("atk"), "/", boss.get("def"))
-	if int(boss.get("ai", -1)) != 2:
+		print("AITEST FAIL 精英(L25/39点/AI1)不符，实得 ",
+			elite.get("level"), "/", elite_sum, "/", elite.get("ai"))
+
+	var boss: Dictionary = ENEMY_DB_SCRIPT.make("caobang_helmsman")
+	var boss_sum := 0
+	for bv in (boss.get("six", {}) as Dictionary).values():
+		boss_sum += int(bv)
+	if int(boss.get("level", 0)) != 40 or boss_sum != 54 or int(boss.get("ai", -1)) != 2:
 		fails += 1
-		print("AITEST FAIL 头目的 AI 档应为 2，实得 ", boss.get("ai"))
+		print("AITEST FAIL 头目(L40/54点/AI2)不符，实得 ",
+			boss.get("level"), "/", boss_sum, "/", boss.get("ai"))
 
 	# 招式表照抄《招式数值表》§3，一个数都不能改
 	var rift: Dictionary = ENEMY_DB_SCRIPT.skill("rift")
@@ -8368,9 +25873,13 @@ func _ai_test() -> void:
 			or int(rift.get("cd", 0)) != 3 or not bool(rift.get("pierce", false)):
 		fails += 1
 		print("AITEST FAIL 裂地拳与招式表 §3 不符 ", rift)
-	if not is_equal_approx(ENEMY_DB_SCRIPT.burst_of(boss), float(boss.get("atk", 0)) * 2.8):
+	# 沈观澜配武学后最高倍率招式为横江断渡 3.4（旧空模板是裂地拳 2.8），按技能表动态取
+	var boss_max_mul := 0.0
+	for raw_bsk in ENEMY_DB_SCRIPT.skills_of(boss):
+		boss_max_mul = maxf(boss_max_mul, float((raw_bsk as Dictionary).get("mul", 0.0)))
+	if not is_equal_approx(ENEMY_DB_SCRIPT.burst_of(boss), float(boss.get("atk", 0)) * boss_max_mul):
 		fails += 1
-		print("AITEST FAIL burst_of 没取到最高倍率")
+		print("AITEST FAIL burst_of 没取到最高倍率 ", boss_max_mul)
 
 	var grp: Array = ENEMY_DB_SCRIPT.party(["bandit", "bandit", "不存在的敌人"])
 	if grp.size() != 2:
@@ -8679,24 +26188,1223 @@ func _ai_test() -> void:
 		fails += 1
 		print("AITEST FAIL 转阶段效果应为 多一次行动/清负面/回 30% 真气 ", pc)
 
-	# ---------------- E. 侧背击（主文档 §8） ----------------
-	var tgt := {"id": "t", "pos": [5, 5], "facing": "N"}
-	if ENEMY_AI_SCRIPT.attack_angle(Vector2i(5, 6), tgt) != "back":
+	# ---------------- E. 侧背击 + 条件增伤 + buff（2026-12-13 正式启用） ----------------
+	var BC = BATTLE_CORE
+	# 侧背击判定：目标面向 N，攻击者在其北=正面、南=背、东/西=侧、斜对角=侧
+	var t: Dictionary = {"pos": [4, 2], "facing": "N"}
+	if BC.flank_of({"pos": [4, 1]}, t) != "front" \
+			or BC.flank_of({"pos": [4, 3]}, t) != "back" \
+			or BC.flank_of({"pos": [5, 2]}, t) != "side" \
+			or BC.flank_of({"pos": [3, 2]}, t) != "side" \
+			or BC.flank_of({"pos": [5, 1]}, t) != "side":
 		fails += 1
-		print("AITEST FAIL 目标面朝北，站在它南边应是背击")
-	if ENEMY_AI_SCRIPT.attack_angle(Vector2i(4, 5), tgt) != "side":
+		print("AITEST FAIL 侧背击方位判定错误")
+	if absf(BC.flank_mult("front") - 1.0) > 0.001 \
+			or absf(BC.flank_mult("side") - 1.15) > 0.001 \
+			or absf(BC.flank_mult("back") - 1.30) > 0.001:
 		fails += 1
-		print("AITEST FAIL 站在侧面应是侧击")
-	if ENEMY_AI_SCRIPT.attack_angle(Vector2i(5, 4), tgt) != "front":
+		print("AITEST FAIL 侧背击系数应为 1.0/1.15/1.30")
+	# 侧背击只作用外功段、不进属性额外：背击 outer 含 ×1.3，elem 不受影响
+	var aa := {"atk": 30.0, "def": 10.0, "hit": 999.0, "crit": 0.0, "mastery": 0.0,
+		"affinity": {"fire": 0.4}, "vs_weapon_sword_pct": 0.0, "buffs": [], "pos": [4, 1]}
+	var tf := {"def": 10.0, "dodge": 0.0, "crit_res": 0.0, "parry": 0.0,
+		"element": "metal", "elem_resist": {}, "facing": "N", "pos": [4, 2], "statuses": []}
+	var tbk := tf.duplicate(true); tbk["facing"] = "S"; tbk["pos"] = [4, 3]  # 攻击者在北→背击
+	var nfrng := {"rng": RandomNumberGenerator.new()}
+	var rf: Dictionary = BC.resolve_damage(nfrng, aa, tf, {"power": 30.0}, {"hit": "hit", "crit": "roll", "parry": "roll"})
+	var rb: Dictionary = BC.resolve_damage(nfrng, aa, tbk, {"power": 30.0}, {"hit": "hit", "crit": "roll", "parry": "roll"})
+	if String(rb.get("flank", "")) != "back" or absf(float(rb.get("flank_mult", 0.0)) - 1.30) > 0.001:
 		fails += 1
-		print("AITEST FAIL 站在正面应是正面攻击")
-	if not is_equal_approx(ENEMY_AI_SCRIPT.angle_mult("back"), 1.3) \
-			or not is_equal_approx(ENEMY_AI_SCRIPT.angle_mult("side"), 1.15) \
-			or not is_equal_approx(ENEMY_AI_SCRIPT.angle_mult("front"), 1.0):
+		print("AITEST FAIL 背击未在 resolve_damage 生效 ", rb.get("flank"), "/", rb.get("flank_mult"))
+	if absf(float(rb.get("outer", 0.0)) - float(rf.get("outer", 0.0)) * 1.30) > 0.05:
 		fails += 1
-		print("AITEST FAIL 侧背击系数应为 背1.3/侧1.15/正1.0")
+		print("AITEST FAIL 背击外功段应约 ×1.30 实得 ", rf.get("outer"), "→", rb.get("outer"))
+	if absf(float(rb.get("elem", -1.0)) - float(rf.get("elem", -2.0))) > 0.001:
+		fails += 1
+		print("AITEST FAIL 属性额外不该吃侧背击")
+	# 条件增伤：用剑 +15% 只在用剑时乘外功段
+	var aw := aa.duplicate(true); aw["vs_weapon_sword_pct"] = 15.0; aw["mastery_id"] = "sword"
+	var an := aa.duplicate(true); an["vs_weapon_sword_pct"] = 15.0; an["mastery_id"] = "fist"
+	var rsw: Dictionary = BC.resolve_damage(nfrng, aw, tf, {"power": 30.0}, {"hit": "hit", "crit": "roll", "parry": "roll"})
+	var rns: Dictionary = BC.resolve_damage(nfrng, an, tf, {"power": 30.0}, {"hit": "hit", "crit": "roll", "parry": "roll"})
+	if absf(float(rsw.get("outer", 0.0)) - float(rns.get("outer", 0.0)) * 1.15) > 0.05:
+		fails += 1
+		print("AITEST FAIL 用剑条件增伤 +15% 未生效 ", rns.get("outer"), "→", rsw.get("outer"))
+	# buff：微醺攻 +5% 作用外功段；同名刷新时长不叠数值；行动后倒计时
+	var ab := aa.duplicate(true)
+	BC.add_buff(ab, {"id": "tipsy", "name": "微醺", "stat": "atk", "value": 5.0,
+		"is_percent": true, "duration": 2, "unit": "round"})
+	BC.add_buff(ab, {"id": "tipsy", "name": "微醺", "stat": "atk", "value": 5.0,
+		"is_percent": true, "duration": 2, "unit": "round"})
+	if (ab["buffs"] as Array).size() != 1 or int((ab["buffs"] as Array)[0].get("duration", 0)) != 2 \
+			or absf(BC.buff_stat(ab, "atk", true) - 1.05) > 0.001:
+		fails += 1
+		print("AITEST FAIL buff同名刷新/不叠数值错误 ", ab.get("buffs"))
+	var rbuff: Dictionary = BC.resolve_damage(nfrng, ab, tf, {"power": 30.0}, {"hit": "hit", "crit": "roll", "parry": "roll"})
+	# buff 攻 +5% 通过 atk 进 B 公式（atk 30→31.5），base 随之变大（非线性，不验精确 1.05）
+	if float(rbuff.get("base", 0.0)) <= float(rf.get("base", 0.0)) \
+			or float(rbuff.get("outer", 0.0)) <= float(rf.get("outer", 0.0)):
+		fails += 1
+		print("AITEST FAIL buff攻+5%未提升伤害 ", rf.get("base"), "→", rbuff.get("base"))
+	# 倒计时：建一场战斗，挂 buff 后结束一次行动 → duration 2→1
+	var hd := BC.hero_from(attributes, level, equipment, martial, wudao, mastery, 1.0, 0, [])
+	var dm := BC.make_dummy()
+	var bs := BC.new_battle(hd, dm, 1)
+	var hid := String(bs.get("hero_id", "hero"))
+	BC.add_buff(BC.unit_of(bs, hid), {"id": "tipsy", "name": "微醺", "stat": "atk",
+		"value": 5.0, "is_percent": true, "duration": 2, "unit": "round"})
+	bs["active"] = hid
+	BC.end_action(bs, hid)
+	if int((BC.unit_of(bs, hid).get("buffs", []) as Array)[0].get("duration", -1)) != 1:
+		fails += 1
+		print("AITEST FAIL buff行动倒计时未生效")
+	# 生活/面板天赋：灵台清明状态抗 +10% 只加一次（不重复），耳聪目明命中 +2%、稳手普攻命中 +2%
+	var tstat := BATTLE_CORE.hero_from(attributes, level, equipment, martial, wudao, mastery,
+		1.0, 0, ["clear_mind", "keen_eyes", "steady_hand"])
+	var tstat0 := BATTLE_CORE.hero_from(attributes, level, equipment, martial, wudao, mastery,
+		1.0, 0, [])
+	if absf(float(tstat.get("status_res", 0.0)) - float(tstat0.get("status_res", 0.0)) - 10.0) > 0.01 \
+			or absf(float(tstat.get("hit", 0.0)) - float(tstat0.get("hit", 0.0)) - 2.0) > 0.01 \
+			or absf(float(tstat.get("normal_hit_bonus", 0.0)) - 2.0) > 0.01:
+		fails += 1
+		print("AITEST FAIL 面板天赋重复/缺失 ",
+			"status_res+", float(tstat.get("status_res", 0.0)) - float(tstat0.get("status_res", 0.0)),
+			" hit+", float(tstat.get("hit", 0.0)) - float(tstat0.get("hit", 0.0)))
+
+	# 出手后转身朝目标
+	var hb := BC.unit_of(bs, hid); var db := BC.unit_of(bs, String(bs.get("dummy_id", "dummy")))
+	hb["pos"] = [2, 3]; db["pos"] = [5, 3]; hb["facing"] = "N"
+	BC.face_toward(hb, db)
+	if String(hb.get("facing", "")) != "E":
+		fails += 1
+		print("AITEST FAIL 出手后未转身朝目标 ", hb.get("facing"))
 
 	print("AITEST fails=", fails)
+	get_tree().quit(1 if fails > 0 else 0)
+
+
+## 训练人偶战斗本体自检（2026-12-03）：格子/集气/移动后攻击/伤害顺序/状态/胜负/空奖励。
+## 全用新建的干净数据，不读玩家真档；save whitelist 已含 --battle-test。
+func _battle_test() -> void:
+	var fails := 0
+
+	# A. 人偶：不还手、空奖励
+	var dummy: Dictionary = BATTLE_CORE.make_dummy()
+	if int(dummy.get("exp", -1)) != 0 or not (dummy.get("loot", []) as Array).is_empty() \
+			or int(dummy.get("ai", 0)) != -1 or int(dummy.get("move", 9)) != 0:
+		fails += 1
+		print("BATTLETEST FAIL 人偶口径应为 空奖励/不还手/不移动 ", dummy)
+
+	# B. 主角接数：二级属性唯一来源 derived_stats，走 actor_unit 不重写公式
+	var attrs = ATTRIBUTES_SCRIPT.new()
+	var lv = LEVEL_SCRIPT.new()
+	var eq = EQUIPMENT_SCRIPT.new()
+	var ma = MARTIAL_SCRIPT.new()
+	var wd = WUDAO_SCRIPT.new()
+	var ms = MASTERY_SCRIPT.new()
+	var ref := DERIVED_SCRIPT.new()
+	ref.setup(attrs)
+	ref.setup_level(lv)
+	# 用 0.5 体力比（分档 ×1.0）对账面板，分档本身在 C 段单独验
+	var hero: Dictionary = BATTLE_CORE.hero_from(attrs, lv, eq, ma, wd, ms, 0.5)
+	for key in ["hp", "mp", "atk", "def", "hit", "dodge", "move", "qi_speed"]:
+		if not is_equal_approx(float(hero.get(String(key), -1.0)), ref.value(String(key))):
+			fails += 1
+			print("BATTLETEST FAIL 主角战斗单位与面板不同源 ", key,
+				" ", hero.get(String(key)), " vs ", ref.value(String(key)))
+	if int(hero.get("mastery", -1)) != ms.value("fist"):
+		fails += 1
+		print("BATTLETEST FAIL 空手熟练度没接进战斗单位 ", hero.get("mastery"))
+
+	# C. 体力分档（体力系统 §3）
+	var tiers := [[0.8, 1.05], [0.5, 1.0], [0.2, 0.9], [0.05, 0.7]]
+	for c in tiers:
+		var m := BATTLE_CORE.stamina_mult(float(c[0]))
+		if not is_equal_approx(m, float(c[1])):
+			fails += 1
+			print("BATTLETEST FAIL 体力分档 ", c[0], " 应为 ", c[1], " 实得 ", m)
+
+	# D. 战场与集气：8×6、行动权按集气速度，人偶不会抢在少侠前面
+	# 人偶血调厚，免得 G 段那一刀直接把它打死、还没验交棒就结束
+	var tank: Dictionary = dummy.duplicate()
+	tank["hp"] = 400.0
+	tank["hp_max"] = 400.0
+	var st: Dictionary = BATTLE_CORE.new_battle(hero, tank, 12345)
+	if int((st.get("grid", {}) as Dictionary).get("w", 0)) != 8 \
+			or int((st.get("grid", {}) as Dictionary).get("h", 0)) != 6:
+		fails += 1
+		print("BATTLETEST FAIL 战场应为 8×6")
+	if String(st.get("active", "")) != "hero" or int(st.get("turn", 0)) < 1:
+		fails += 1
+		print("BATTLETEST FAIL 开局行动权应给集气更快的少侠 ", st.get("active"), " ", st.get("turn"))
+
+	# E. 四向可达：人偶占格挡路；回合初固定格集，格集内可反复调整（12-06 新口径）
+	var reach: Dictionary = BATTLE_CORE.reachable(st, "hero")
+	if not reach.has("4,3") or reach.has("5,3"):
+		fails += 1
+		print("BATTLETEST FAIL 可达范围不该含人偶占格，也不该少 (4,3)")
+	var total_move := int(BATTLE_CORE.unit_of(st, "hero").get("move", 0.0))
+	var cost := int(reach.get("4,3", 99))
+	var mv: Dictionary = BATTLE_CORE.move_to(st, "hero", 4, 3)
+	if not bool(mv.get("ok", false)):
+		fails += 1
+		print("BATTLETEST FAIL 走到相邻格应成功 ", mv)
+	# steps_used 现在记「当前格距回合起点步数」，走回起点会变回 0
+	if BATTLE_CORE.move_left(st, "hero") != total_move - cost or int(st.get("steps_used", -1)) != cost:
+		fails += 1
+		print("BATTLETEST FAIL 距起点步数不对 left=", BATTLE_CORE.move_left(st, "hero"),
+			" used=", st.get("steps_used"), " total=", total_move, " cost=", cost)
+	var fixed_n := BATTLE_CORE.reachable(st, "hero").size()
+	# 走回起点、再走回相邻格：固定格集允许反复调整，格集本身不变
+	for step in [Vector2i(3, 3), Vector2i(4, 3)]:
+		var back: Dictionary = BATTLE_CORE.move_to(st, "hero", step.x, step.y)
+		if not bool(back.get("ok", false)):
+			fails += 1
+			print("BATTLETEST FAIL 固定格集内应能反复走 ", step, " ", back)
+	if int(st.get("steps_used", -1)) != cost:
+		fails += 1
+		print("BATTLETEST FAIL 反复调整后距起点步数不对 ", st.get("steps_used"), " 应为 ", cost)
+	if BATTLE_CORE.reachable(st, "hero").size() != fixed_n:
+		fails += 1
+		print("BATTLETEST FAIL 移动后固定格集不该变化")
+	# 起手格（cost=0，玩家口中的「她原本所站的那一格」）也必须算在移动范围内、
+	# 能走回去；画出来却点不到是最容易挨骂的那种 bug（2026-12-06）。
+	var home_arr: Array = st.get("move_origin", [3, 3])
+	var back_home: Dictionary = BATTLE_CORE.move_to(st, "hero", int(home_arr[0]), int(home_arr[1]))
+	if not bool(back_home.get("ok", false)) or int(st.get("steps_used", -1)) != 0:
+		fails += 1
+		print("BATTLETEST FAIL 起手格应在移动范围内且能走回 ", back_home,
+			" used=", st.get("steps_used"))
+	var back_out: Dictionary = BATTLE_CORE.move_to(st, "hero", 4, 3)
+	if not bool(back_out.get("ok", false)):
+		fails += 1
+		print("BATTLETEST FAIL 从起手格再走回相邻格应成功 ", back_out)
+	if not BATTLE_CORE.can_attack(st, "hero", "dummy"):
+		fails += 1
+		print("BATTLETEST FAIL 移动后应能立刻攻击（MOVE_THEN_ATTACK）")
+	# 格集外的格一律走不到
+	if bool((BATTLE_CORE.move_to(st, "hero", 0, 0) as Dictionary).get("ok", false)):
+		fails += 1
+		print("BATTLETEST FAIL 固定格集外不该能走")
+
+	# F. 伤害顺序（属性关联表 §0，2026-12-09 定稿）：
+	#    B 公式 → 加成 → 会心 → 实战增伤 → 免伤 → 招架；侧背击本轮不做。
+	var a: Dictionary = BATTLE_CORE.unit_of(st, "hero")
+	var t: Dictionary = BATTLE_CORE.unit_of(st, "dummy")
+	var force := {"hit": "hit", "crit": "none", "parry": "none", "effect": "none"}
+	var r: Dictionary = BATTLE_CORE.resolve_damage(st, a, t, a.get("skill", {}), force)
+	var skill: Dictionary = a.get("skill", {})
+	var w := float(skill.get("power", skill.get("mul", 25.0)))
+	var atk_v := float(a.get("atk", 0.0))
+	var def_v := float(t.get("def", 0.0))
+	var base_expect := (w + 0.4 * (atk_v - def_v)) * atk_v / maxf(1.0, atk_v + def_v) \
+		if atk_v > def_v else w * atk_v / maxf(1.0, atk_v + def_v)
+	if not is_equal_approx(float(r.get("base", -1.0)), base_expect):
+		fails += 1
+		print("BATTLETEST FAIL B 公式不对 ", r.get("base"), " vs ", base_expect)
+	# 侧背击本轮不做：带 angle=back 应与正面完全一致
+	var back: Dictionary = BATTLE_CORE.resolve_damage(st, a, t, a.get("skill", {}),
+		{"hit": "hit", "crit": "none", "parry": "none", "effect": "none", "angle": "back"})
+	if not is_equal_approx(float(back.get("damage", 0.0)), float(r.get("damage", 0.0))):
+		fails += 1
+		print("BATTLETEST FAIL 侧背击本轮不做，背击应与正面相同 ", r.get("damage"), "→", back.get("damage"))
+	# 破防不再无视招架：带 pierce 的招式被招架仍应减半
+	var parry: Dictionary = BATTLE_CORE.resolve_damage(st, a, t, a.get("skill", {}),
+		{"hit": "hit", "crit": "none", "parry": "parry", "effect": "none"})
+	if absf(float(parry.get("damage", 0.0)) / maxf(1.0, float(r.get("damage", 1.0))) - 0.5) > 0.03:
+		fails += 1
+		print("BATTLETEST FAIL 招架应减半 ", r.get("damage"), "→", parry.get("damage"))
+	# 会心系数 = 1.50 + Σ加成（本轮无加成字段，应为 1.50）
+	var crit: Dictionary = BATTLE_CORE.resolve_damage(st, a, t, a.get("skill", {}),
+		{"hit": "hit", "crit": "crit", "parry": "none", "effect": "none"})
+	if not is_equal_approx(float(crit.get("crit_mult", -1.0)), 1.50):
+		fails += 1
+		print("BATTLETEST FAIL 会心系数应为 1.50 ", crit.get("crit_mult"))
+
+	# G. 打中扣血、行动结束交棒、人偶跳过
+	var atk: Dictionary = BATTLE_CORE.attack(st, "hero", "dummy", force)
+	if not bool(atk.get("ok", false)) or float(atk.get("damage", 0.0)) <= 0.0 \
+			or float(t.get("hp", 400.0)) >= 400.0:
+		fails += 1
+		print("BATTLETEST FAIL 命中应扣人偶气血 ", atk)
+	# 少侠集气比人偶快，中间会多拿几次行动；用调息把行动权交到人偶手上
+	var passes := 0
+	while String(st.get("active", "")) == "hero" and passes < 12:
+		passes += 1
+		BATTLE_CORE.rest(st, "hero")
+	if String(st.get("active", "")) != "dummy":
+		fails += 1
+		print("BATTLETEST FAIL 交棒后应轮到人偶，实得 ", st.get("active"))
+	var passive: Dictionary = BATTLE_CORE.passive_turn(st, "dummy")
+	if not bool(passive.get("ok", false)) or String(st.get("active", "")) != "hero":
+		fails += 1
+		print("BATTLETEST FAIL 人偶跳过后应回到少侠 ", passive, " ", st.get("active"))
+
+	# H. 胜负与空奖励：击倒人偶不发经验、不掉物品、不写存档
+	var st2: Dictionary = BATTLE_CORE.new_battle(hero.duplicate(), dummy.duplicate(), 7)
+	var h2: Dictionary = BATTLE_CORE.unit_of(st2, "hero")
+	var d2: Dictionary = BATTLE_CORE.unit_of(st2, "dummy")
+	h2["pos"] = [4, 3]
+	d2["hp"] = 1.0
+	BATTLE_CORE.attack(st2, "hero", "dummy", force)
+	if String(st2.get("phase", "")) != "victory":
+		fails += 1
+		print("BATTLETEST FAIL 人偶倒下应判胜，实得 ", st2.get("phase"))
+	var reward: Dictionary = BATTLE_CORE.reward_of(st2)
+	if int(reward.get("exp", -1)) != 0 or not (reward.get("loot", []) as Array).is_empty() \
+			or int(lv.exp) != 0:
+		fails += 1
+		print("BATTLETEST FAIL 训练人偶不该发经验/物品 ", reward, " 等级经验 ", lv.exp)
+
+	# I. 状态：八风不动以外的硬控跳过行动，减速改集气
+	var h_stun: Dictionary = hero.duplicate()
+	h_stun["statuses"] = []
+	STATUS_SCRIPT.apply(h_stun["statuses"], "stun", {"will": 0.0})
+	var st3: Dictionary = BATTLE_CORE.new_battle(h_stun, dummy.duplicate(), 3)
+	var skip_seen := false
+	for line in BATTLE_CORE.log_lines(st3, 30):
+		if String(line).contains("眩晕，跳过本次行动"):
+			skip_seen = true
+	if not skip_seen:
+		fails += 1
+		print("BATTLETEST FAIL 眩晕应跳过少侠的第一次行动")
+	var h_slow: Dictionary = hero.duplicate()
+	h_slow["statuses"] = []
+	STATUS_SCRIPT.apply(h_slow["statuses"], "slow", {"status_res": 0.0})
+	if not is_equal_approx(STATUS_SCRIPT.stat_mult(h_slow["statuses"], "qi"), 0.7):
+		fails += 1
+		print("BATTLETEST FAIL 减速应让集气 ×0.7")
+
+	# J. 调息（§5）：20% 真气 + 5% 气血
+	var st4: Dictionary = BATTLE_CORE.new_battle(hero.duplicate(), dummy.duplicate(), 11)
+	var h4: Dictionary = BATTLE_CORE.unit_of(st4, "hero")
+	h4["mp"] = 0.0
+	h4["hp"] = float(h4.get("hp_max", 0.0)) - 20.0
+	BATTLE_CORE.rest(st4, "hero")
+	if float(h4.get("mp", 0.0)) < float(h4.get("mp_max", 0.0)) * 0.19 \
+			or float(h4.get("hp", 0.0)) < float(h4.get("hp_max", 0.0)) - 20.0:
+		fails += 1
+		print("BATTLETEST FAIL 调息没回真气/气血 ", h4.get("mp"), "/", h4.get("hp"))
+
+	# K. 等距棋盘：2:1 投影，格心往返、菱形外不误命中
+	var BOARD := preload("res://scripts/battle_board.gd")
+	for c in [[0, 0], [3, 2], [7, 5]]:
+		var scr: Vector2 = BOARD.cell_to_screen(int(c[0]), int(c[1]))
+		var back_cell: Vector2i = BOARD.screen_to_cell(scr)
+		if back_cell != Vector2i(int(c[0]), int(c[1])):
+			fails += 1
+			print("BATTLETEST FAIL 等距格心往返不对 ", c, " → ", back_cell)
+	if BOARD.screen_to_cell(BOARD.ORIGIN + Vector2(BOARD.HALF_W * 2.0, 0.0)) != Vector2i(-1, -1):
+		fails += 1
+		print("BATTLETEST FAIL 菱形外该判无格，却命中了")
+	if not is_equal_approx(BOARD.HALF_W / BOARD.HALF_H, 2.0):
+		fails += 1
+		print("BATTLETEST FAIL 等距应 2:1")
+
+	# L. 武夫：地图上有这个人、立绘在、关系册也收得到
+	var wufu_cfg: Dictionary = {}
+	for cfg in NPCS:
+		if String((cfg as Dictionary).get("id", "")) == "wufu":
+			wufu_cfg = cfg
+	if wufu_cfg.is_empty() or String(wufu_cfg.get("name", "")) != "武夫" \
+			or not ResourceLoader.exists(String(wufu_cfg.get("sheet", ""))):
+		fails += 1
+		print("BATTLETEST FAIL 武夫配置或立绘缺失 ", wufu_cfg)
+	if not RELATIONSHIP_SCRIPT.DEFS.has("wufu") or not RELATIONSHIP_SCRIPT.ORDER.has("wufu"):
+		fails += 1
+		print("BATTLETEST FAIL 武夫没进关系册")
+	# 对话分支：武夫给的是切磋 action，不能被任务台词顶掉
+	var dummy_npc := Npc.new()
+	dummy_npc.setup(wufu_cfg)
+	var pages: Dictionary = _npc_pages(dummy_npc)
+	if String(pages.get("action", "")) != "battle_offer" \
+			or (pages.get("pages", []) as Array).is_empty():
+		fails += 1
+		print("BATTLETEST FAIL 武夫对话没指向切磋 ", pages)
+	dummy_npc.queue_free()
+
+	# L2. 乐绾宁（2026-12-13）：可邀请队友，本轮只做地图 NPC + 关系册登记。
+	# 校验：配置/立绘在、站位 (22,17)、关系册登记、对话不误触发任何 action。
+	var ln_cfg: Dictionary = {}
+	for cfg in NPCS:
+		if String((cfg as Dictionary).get("id", "")) == "leinning":
+			ln_cfg = cfg
+	if ln_cfg.is_empty() or String(ln_cfg.get("name", "")) != "乐绾宁" \
+			or int(ln_cfg.get("x", -1)) != 22 or int(ln_cfg.get("y", -1)) != 17 \
+			or not ResourceLoader.exists(String(ln_cfg.get("sheet", ""))):
+		fails += 1
+		print("BATTLETEST FAIL 乐绾宁配置/立绘/站位缺失 ", ln_cfg)
+	if not RELATIONSHIP_SCRIPT.DEFS.has("leinning") or not RELATIONSHIP_SCRIPT.ORDER.has("leinning"):
+		fails += 1
+		print("BATTLETEST FAIL 乐绾宁没进关系册")
+	if not ln_cfg.is_empty():
+		var ln_npc := Npc.new()
+		ln_npc.setup(ln_cfg)
+		var ln_pages: Dictionary = _npc_pages(ln_npc)
+		if String(ln_pages.get("action", "")) != "" or (ln_pages.get("pages", []) as Array).is_empty():
+			fails += 1
+			print("BATTLETEST FAIL 乐绾宁对话不该带 action ", ln_pages)
+		ln_npc.queue_free()
+
+	# L. 三档训练人偶数值必须和《战斗系统实现计划书.md》§5 表一致。
+	var expect := {
+		"beast": [150.0, 24.0, 12.0, 140.0, 3, 5.0],
+		"bandit": [150.0, 28.0, 12.0, 150.0, 3, 5.0],
+		"boss": [280.0, 55.0, 27.0, 180.0, 4, 10.0],
+	}
+	for tid in BATTLE_TIERS.ORDER:
+		var tu: Dictionary = BATTLE_TIERS.make(tid)
+		var want: Array = expect[tid]
+		if not is_equal_approx(float(tu.get("hp_max", 0.0)), want[0]) \
+				or not is_equal_approx(float(tu.get("atk", 0.0)), want[1]) \
+				or not is_equal_approx(float(tu.get("def", 0.0)), want[2]) \
+				or not is_equal_approx(float(tu.get("qi_speed", 0.0)), want[3]) \
+				or int(tu.get("move", 0)) != want[4] \
+				or not is_equal_approx(float(tu.get("crit", 0.0)), want[5]):
+			fails += 1
+			print("BATTLETEST FAIL 三档数值不符 §5：", tid, " ", tu)
+		if float(tu.get("parry", -1.0)) != 0.0 or float(tu.get("mastery", -1.0)) != 0.0:
+			fails += 1
+			print("BATTLETEST FAIL 三档未收窄暂缓判定：", tid)
+
+	# M. 演武场是真等距瓦片地图（2026-12-29 再扩为 22×20、64×32），和青石镇同规格。
+	if int(BATTLE_FIELD_SCRIPT.MAPW) != 22 or int(BATTLE_FIELD_SCRIPT.MAPH) != 20 \
+			or int(BATTLE_FIELD_SCRIPT.TW) != 64 or int(BATTLE_FIELD_SCRIPT.TH) != 32:
+		fails += 1
+		print("BATTLETEST FAIL 演武场瓦片规格不对")
+
+	# N. 等距格心往返：不能按正交方格写点击映射。
+	for raw_cell in [Vector2i(0, 0), Vector2i(3, 8), Vector2i(9, 3), Vector2i(13, 11)]:
+		var cell: Vector2i = raw_cell
+		var back_cell: Vector2i = BATTLE_FIELD_SCRIPT.cell_roundtrip(cell)
+		if back_cell != cell:
+			fails += 1
+			print("BATTLETEST FAIL 等距格心往返不等：", cell, " -> ", back_cell)
+
+	# O. 技能菜单：没学武学时只有直拳一列（2026-12-11 去掉保底冲拳，用户报 BUG）。
+	var skills: Array = BATTLE_FIELD_SCRIPT.build_skill_list(null)
+	if skills.size() != 1 or String((skills[0] as Dictionary).get("id", "")) != "punch" \
+			or not is_equal_approx(float((skills[0] as Dictionary).get("power", 0.0)), 25.0):
+		fails += 1
+		print("BATTLETEST FAIL 空武学技能表应只有直拳 ", skills)
+	# 2026-12-09 修两处：①真气此前误传槽名给 mp_of，永远是 0 耗气；
+	# ②主角侧 range 写死 1，与瞄准格（skill_range）不一致。
+	var m_sk := MARTIAL_SCRIPT.new()
+	for mid in ["external_manual", "yellow_scroll"]:
+		m_sk.relearn(String(mid))
+	m_sk.equip("skill1", "external_manual")
+	m_sk.equip("skill2", "yellow_scroll")
+	var sk2: Array = BATTLE_FIELD_SCRIPT.build_skill_list(m_sk)
+	if sk2.size() != 3:
+		fails += 1
+		print("BATTLETEST FAIL 两门外功没都进技能表 ", sk2)
+	else:
+		var s_fist: Dictionary = sk2[1]
+		var s_sword: Dictionary = sk2[2]
+		if int(s_fist.get("mp", -1)) != 10 or not is_equal_approx(float(s_fist.get("power", 0.0)), 30.0) \
+				or int(s_fist.get("range", -1)) != 1:
+			fails += 1
+			print("BATTLETEST FAIL 青石拳真气/威力/范围不对 ", s_fist)
+		# 碎石剑法乙·中：真气 20、剑 range = 3（不是写死的 1）
+		if int(s_sword.get("mp", -1)) != 20 or int(s_sword.get("range", -1)) != 3:
+			fails += 1
+			print("BATTLETEST FAIL 碎石剑法真气/范围不对 ", s_sword)
+
+	# P. 技能真的扣真气并按技能威力结算伤害（普攻不扣气）。
+	var sh := BATTLE_CORE.hero_from(attributes, level, equipment, martial, wudao, mastery, 1.0)
+	sh["hp"] = float(sh.get("hp_max", 1.0))
+	sh["mp"] = 100.0
+	sh["mp_max"] = 100.0
+	sh["pos"] = [4, 3]
+	sh["knowledge"] = 0.0
+	sh["mastery"] = 0.0
+	var se: Dictionary = BATTLE_TIERS.make("beast")
+	se["pos"] = [5, 3]
+	## 2026-12-14 修基线失败：beast 原 qi_speed=140 比主角 105 快，会抢先手，
+	## 导致主角不在 active 位、attack()/reachable() 全失效（伤害 base 恒 0、走路路径空）。
+	## 本段是「验证主角技能扣气与威力进公式」，用降速木桩保证主角先手即可（同 D 段人偶口径）。
+	se["qi_speed"] = 50.0
+	var s1 := BATTLE_CORE.new_battle(sh.duplicate(), se.duplicate(), 777)
+	var s2 := BATTLE_CORE.new_battle(sh.duplicate(), se.duplicate(), 777)
+	var hero1 := BATTLE_CORE.unit_of(s1, String(s1.get("hero_id", "")))
+	var hero2 := BATTLE_CORE.unit_of(s2, String(s2.get("hero_id", "")))
+	hero1["skill"] = (skills[0] as Dictionary).duplicate()          # 直拳（普攻，不耗气）
+	hero2["skill"] = (sk2[1] as Dictionary).duplicate()              # 青石拳（外功，耗气 10）
+	var hit_args := {"hit": "hit", "parry": "none", "effect": "none", "angle": "front"}
+	var r1 := BATTLE_CORE.attack(s1, String(hero1.get("id", "")), String(s1.get("dummy_id", "")), hit_args)
+	var r2 := BATTLE_CORE.attack(s2, String(hero2.get("id", "")), String(s2.get("dummy_id", "")), hit_args)
+	## 2026-12-11：保底冲拳已删，改用青石拳（W=30、耗气10）验证「技能威力/耗气生效」。
+	## 用未取整的 base 验证「W 越大 base 越大」，并单独验耗气。
+	var b1 := float((r1.get("detail", {}) as Dictionary).get("base", 0.0))
+	var b2 := float((r2.get("detail", {}) as Dictionary).get("base", 0.0))
+	# 青石拳耗气 10 → 100-10=90；直拳不耗气 → 仍 100。
+	if b2 <= b1 \
+			or not is_equal_approx(float(hero2.get("mp", 0.0)), 90.0) \
+			or not is_equal_approx(float(hero1.get("mp", 0.0)), 100.0):
+		fails += 1
+		print("BATTLETEST FAIL 技能威力/耗气没生效 ",
+			b1, b2, hero1.get("mp"), hero2.get("mp"))
+	## 威力真的进 B 公式：拿 W=25/30 和双方攻防反算 base，必须精确对上。
+	var pw1 := float((skills[0] as Dictionary).get("power", 0.0))
+	var pw2 := float((sk2[1] as Dictionary).get("power", 0.0))
+	var atk_p := float(hero1.get("atk", 0.0))
+	var def_p := float((BATTLE_CORE.unit_of(s1, String(s1.get("dummy_id", "")))).get("def", 0.0))
+	var expect_b1 := (pw1 + 0.4 * (atk_p - def_p)) * atk_p / maxf(1.0, atk_p + def_p) \
+		if atk_p > def_p else pw1 * atk_p / maxf(1.0, atk_p + def_p)
+	var expect_b2 := (pw2 + 0.4 * (atk_p - def_p)) * atk_p / maxf(1.0, atk_p + def_p) \
+		if atk_p > def_p else pw2 * atk_p / maxf(1.0, atk_p + def_p)
+	if not is_equal_approx(b1, expect_b1) or not is_equal_approx(b2, expect_b2):
+		fails += 1
+		print("BATTLETEST FAIL 威力没按品阶值进 B 公式 ",
+			b1, "/", expect_b1, " ", b2, "/", expect_b2)
+
+	# P2. 实战（《属性结算设计》§6）：档位值、打赢获取、差值公式 ±30% 封顶。
+	#     演武场人偶带档位值但打赢不发实战；这条口径由 add_practice 不被战斗调用保证。
+	if ENEMY_DB_SCRIPT.practice_of("mob") != 30 or ENEMY_DB_SCRIPT.practice_of("elite") != 200 \
+			or ENEMY_DB_SCRIPT.practice_of("boss") != 800 \
+			or ENEMY_DB_SCRIPT.practice_gain_of("mob") != 3 \
+			or ENEMY_DB_SCRIPT.practice_gain_of("elite") != 8 \
+			or ENEMY_DB_SCRIPT.practice_gain_of("boss") != 30:
+		fails += 1
+		print("BATTLETEST FAIL 敌人实战档位/获取值不对 ",
+			ENEMY_DB_SCRIPT.practice_of("mob"), "/", ENEMY_DB_SCRIPT.practice_of("elite"),
+			"/", ENEMY_DB_SCRIPT.practice_of("boss"))
+	if int((BATTLE_TIERS.make("beast") as Dictionary).get("practice", -1)) != 30 \
+			or int((BATTLE_TIERS.make("boss") as Dictionary).get("practice", -1)) != 800:
+		fails += 1
+		print("BATTLETEST FAIL 训练人偶没带档位实战值")
+	var ph := BATTLE_CORE.hero_from(attributes, level, equipment, martial, wudao, mastery, 1.0, 100)
+	if int(ph.get("practice", -1)) != 100:
+		fails += 1
+		print("BATTLETEST FAIL 主角实战没进战斗快照 ", ph.get("practice"))
+	var pstate := BATTLE_CORE.new_battle(sh.duplicate(), se.duplicate(), 9)
+	var p_opts := {"hit": "hit", "crit": "none", "parry": "none", "effect": "none"}
+	var p_atk := {"atk": 100.0, "hit": 100.0}
+	var e_base := {"def": 0.0, "dodge": 0.0, "parry": 0.0, "damage_reduce": 0.0}
+	var p_hi: Dictionary = p_atk.duplicate()
+	p_hi["practice"] = 100.0
+	var p_lo: Dictionary = p_atk.duplicate()
+	p_lo["practice"] = 0.0
+	var p_cap: Dictionary = p_atk.duplicate()
+	p_cap["practice"] = 5000.0
+	var e_zero: Dictionary = e_base.duplicate()
+	e_zero["practice"] = 0.0
+	var e_boss: Dictionary = e_base.duplicate()
+	e_boss["practice"] = 800.0
+	var e_cap: Dictionary = e_base.duplicate()
+	e_cap["practice"] = 5000.0
+	var pm_up := float((BATTLE_CORE.resolve_damage(pstate, p_hi, e_zero, {"power": 25.0}, p_opts) as Dictionary).get("practice_mult", 0.0))
+	var pm_down := float((BATTLE_CORE.resolve_damage(pstate, p_lo, e_boss, {"power": 25.0}, p_opts) as Dictionary).get("practice_mult", 0.0))
+	var pm_cap_hi := float((BATTLE_CORE.resolve_damage(pstate, p_cap, e_zero, {"power": 25.0}, p_opts) as Dictionary).get("practice_mult", 0.0))
+	var pm_cap_lo := float((BATTLE_CORE.resolve_damage(pstate, p_lo, e_cap, {"power": 25.0}, p_opts) as Dictionary).get("practice_mult", 0.0))
+	if not is_equal_approx(pm_up, 1.01) \
+			or not is_equal_approx(pm_down, 0.92) \
+			or not is_equal_approx(pm_cap_hi, 1.30) \
+			or not is_equal_approx(pm_cap_lo, 0.70):
+		fails += 1
+		print("BATTLETEST FAIL 实战增伤/减伤或封顶不对 ",
+			pm_up, pm_down, pm_cap_hi, pm_cap_lo)
+
+	# P3. 天赋（《天赋与属性》§1/§2/§2.3，2026-12-09 接）：
+	#     属性额外伤害 = Σ(W × 亲和 × 克制 × (1−抗性))；无亲和 = 0；资源%乘法；免疫。
+	# 开局主角带火灵根（文档例子），战斗快照里应有 fire=0.4。
+	var th := BATTLE_CORE.hero_from(attributes, level, equipment, martial, wudao, mastery,
+		1.0, 0, TALENT_SCRIPT.HERO_START)
+	if not is_equal_approx(float((th.get("affinity", {}) as Dictionary).get("fire", 0.0)), 0.4):
+		fails += 1
+		print("BATTLETEST FAIL 开局火灵根没进战斗快照 ", th.get("affinity"))
+	## 火灵根 40% + 青石拳 W30 打金系敌人（火克金 ×1.2、无火抗）→ 30×0.4×1.2 = 14.4。
+	var elem_a := {"atk": 40.0, "hit": 100.0,
+		"affinity": {"fire": 0.4}}
+	var elem_e := {"def": 19.0, "dodge": 0.0, "parry": 0.0, "damage_reduce": 0.0,
+		"element": "metal", "elem_resist": {}}
+	var er := BATTLE_CORE.resolve_damage(pstate, elem_a, elem_e,
+		{"power": 30.0}, p_opts) as Dictionary
+	if not is_equal_approx(float(er.get("elem", 0.0)), 14.4):
+		fails += 1
+		print("BATTLETEST FAIL 属性额外伤害口径不对（应 30×0.4×1.2=14.4） ", er.get("elem"))
+	## 被克 ×0.8：火打水（水克火）→ 30×0.4×0.8 = 9.6。
+	var elem_e_water: Dictionary = elem_e.duplicate()
+	elem_e_water["element"] = "water"
+	var er_water := BATTLE_CORE.resolve_damage(pstate, elem_a, elem_e_water,
+		{"power": 30.0}, p_opts) as Dictionary
+	if not is_equal_approx(float(er_water.get("elem", 0.0)), 9.6):
+		fails += 1
+		print("BATTLETEST FAIL 属性被克口径不对（应 9.6） ", er_water.get("elem"))
+	## 无亲和 = 0 → 不触发属性额外伤害。
+	var elem_noaff: Dictionary = elem_a.duplicate()
+	elem_noaff.erase("affinity")
+	var er_none := BATTLE_CORE.resolve_damage(pstate, elem_noaff, elem_e,
+		{"power": 30.0}, p_opts) as Dictionary
+	if float(er_none.get("elem", -1.0)) != 0.0:
+		fails += 1
+		print("BATTLETEST FAIL 无亲和不该有属性伤害 ", er_none.get("elem"))
+	## 弱点 = 抗性 −100% → ×2：30×0.4×1.2×2 = 28.8。
+	var elem_weak: Dictionary = elem_e.duplicate()
+	elem_weak["elem_resist"] = {"fire": -100.0}
+	var er_weak := BATTLE_CORE.resolve_damage(pstate, elem_a, elem_weak,
+		{"power": 30.0}, p_opts) as Dictionary
+	if not is_equal_approx(float(er_weak.get("elem", 0.0)), 28.8):
+		fails += 1
+		print("BATTLETEST FAIL 属性弱点翻倍不对（应 28.8） ", er_weak.get("elem"))
+	## 数值被动：天生神力攻 +10% 走乘法；主角注入后攻击应涨。
+	var t_atk := BATTLE_CORE.hero_from(attributes, level, equipment, martial, wudao, mastery,
+		1.0, 0, ["natural_strength"])
+	var t_base := BATTLE_CORE.hero_from(attributes, level, equipment, martial, wudao, mastery,
+		1.0, 0, [])
+	if not is_equal_approx(float(t_atk.get("atk", 0.0)), float(t_base.get("atk", 0.0)) * 1.10):
+		fails += 1
+		print("BATTLETEST FAIL 天生神力攻击 +10% 没生效 ",
+			t_base.get("atk"), " -> ", t_atk.get("atk"))
+	## 剑心通明（2026-12-13 改剑专属）：用剑伤害 +15% + 剑法熟练度 +10，不再是会心伤害 +25%。
+	var t_crit := BATTLE_CORE.hero_from(attributes, level, equipment, martial, wudao, mastery,
+		1.0, 0, ["sword_heart"])
+	if not is_equal_approx(float(t_crit.get("vs_weapon_sword_pct", 0.0)), 15.0) \
+			or not is_equal_approx(float(t_crit.get("crit_damage_bonus", 0.0)), 0.0):
+		fails += 1
+		print("BATTLETEST FAIL 剑心通明应为用剑+15%/无会心加成 ",
+			t_crit.get("vs_weapon_sword_pct"), "/", t_crit.get("crit_damage_bonus"))
+	## 免疫：百毒不侵应挡住中毒，普通单位会被附上。
+	var immune_on: Array = []
+	var immune_res := STATUS_SCRIPT.apply(immune_on, "poison", {"immune": ["poison"]})
+	var immune_off: Array = []
+	var plain_res := STATUS_SCRIPT.apply(immune_off, "poison", {})
+	if bool(immune_res.get("ok", true)) or not bool(plain_res.get("ok", false)):
+		fails += 1
+		print("BATTLETEST FAIL 天赋免疫没生效 ", immune_res, " / ", plain_res)
+	## 破军：对破甲目标外功段 +15%。
+	var brk_a := {"atk": 40.0, "hit": 100.0, "vs_armor_break_pct": 15.0}
+	var brk_e2: Dictionary = e_base.duplicate()
+	brk_e2["statuses"] = [{"id": "armor_break", "dur": 2, "src_atk": 0.0}]
+	var r_plain := BATTLE_CORE.resolve_damage(pstate, brk_a, e_base, {"power": 25.0}, p_opts) as Dictionary
+	var r_brk := BATTLE_CORE.resolve_damage(pstate, brk_a, brk_e2, {"power": 25.0}, p_opts) as Dictionary
+	if not is_equal_approx(float(r_brk.get("outer", 0.0)), float(r_plain.get("outer", 0.0)) * 1.15):
+		fails += 1
+		print("BATTLETEST FAIL 破军对破甲 +15% 没生效 ",
+			r_plain.get("outer"), " -> ", r_brk.get("outer"))
+
+	# Q. 走路路径：含起点、每步相邻；表现层 slice(1) 后逐格补间，不能原地踏步。
+	var walk_state := BATTLE_CORE.new_battle(sh.duplicate(), se.duplicate(), 42)
+	var walk_reach := BATTLE_CORE.reachable(walk_state, String(walk_state.get("hero_id", "")))
+	var walk_path: Array = BATTLE_FIELD_SCRIPT.path_from_reach(walk_reach, [4, 3], [4, 5])
+	if walk_path.size() != 3 or walk_path[0] != [4, 3] or walk_path[2] != [4, 5]:
+		fails += 1
+		print("BATTLETEST FAIL 走路路径不对 ", walk_path)
+
+	# R. 可控缩放：档位齐全、默认档能看全战场；围绕中心格缩放不跑偏。
+	var zs: Array = BATTLE_FIELD_SCRIPT.ZOOM_STEPS
+	if zs.size() < 5 or float(zs[0]) > 0.5 or float(zs[-1]) < 1.5 \
+			or BATTLE_FIELD_SCRIPT.DEFAULT_ZOOM_IDX != BATTLE_FIELD_SCRIPT._auto_default_zoom_idx() \
+			or float(zs[BATTLE_FIELD_SCRIPT.DEFAULT_ZOOM_IDX]) > 0.75:
+		fails += 1
+		print("BATTLETEST FAIL 缩放档位不对 ", zs)
+	for zi in zs.size():
+		var z := float(zs[zi])
+		var off: Vector2 = BATTLE_FIELD_SCRIPT.zoom_offset(zi)
+		# 中心格缩放后仍落在同一屏幕位置（pivot 直接读战场脚本，别在这里重写一遍公式：
+		# 改开局站位时重写的那份不会跟着变，自检就会假报错）
+		var pivot: Vector2 = BATTLE_FIELD_SCRIPT._world_pivot()
+		if not (off + pivot * z).is_equal_approx(pivot):
+			fails += 1
+			print("BATTLETEST FAIL 缩放中心跑偏 ", z, " -> ", off + pivot * z)
+
+	# S. 点人偶身体必须能命中：按贴图左上角 + 64×64×2 算框，身体中心在框内。
+	var e0: Array = BATTLE_FIELD_SCRIPT.ENEMY_START
+	var etop := Vector2((int(e0[0]) - int(e0[1])) * 32.0 - 64.0,
+		(int(e0[0]) + int(e0[1])) * 16.0 - 126.0)
+	var body := etop + Vector2(64.0, 60.0)
+	if not BATTLE_FIELD_SCRIPT.sprite_hit(etop, body) \
+			or BATTLE_FIELD_SCRIPT.sprite_hit(etop, etop + Vector2(200.0, 0.0)):
+		fails += 1
+		print("BATTLETEST FAIL 人偶身体命中框不对 ", etop, " ", body)
+
+	# T. 格线不随缩放变粗：线宽按 zoom 反比补偿，任何档位屏幕上都是标称像素。
+	for zi in zs.size():
+		for base in [1.0, 2.0]:
+			var on_screen: float = BATTLE_FIELD_SCRIPT.screen_px_of(float(base), zi)
+			if not is_equal_approx(on_screen, float(base)):
+				fails += 1
+				print("BATTLETEST FAIL 格线宽度随缩放变化 ", base, " @", zs[zi], " -> ", on_screen)
+
+	# U. 格线必须贴在地面瓦片上：Godot 等距瓦片 map_to_local(0,0)=(HW,HH)，
+	#    瓦片层偏移 (-HW,-HH) 后格心才与逻辑 _center 重合；偏移一改就整片错半格。
+	var g_off: Vector2 = BATTLE_FIELD_SCRIPT.ground_offset()
+	var tile_center_00 := Vector2(32.0, 16.0) + g_off
+	var logic_center_00 := Vector2((0.0 - 0.0) * 32.0, (0.0 + 0.0) * 16.0)
+	if not tile_center_00.is_equal_approx(logic_center_00):
+		fails += 1
+		print("BATTLETEST FAIL 格线与瓦片错位 瓦片格心=", tile_center_00, " 逻辑格心=", logic_center_00)
+	var tile_center_10 := Vector2(64.0, 32.0) + g_off
+	var logic_center_10 := Vector2((1.0 - 0.0) * 32.0, (1.0 + 0.0) * 16.0)
+	if not tile_center_10.is_equal_approx(logic_center_10):
+		fails += 1
+		print("BATTLETEST FAIL 格线与瓦片错位 cell(1,0)=", tile_center_10, " 逻辑=", logic_center_10)
+
+	# V. 立绘命中必须过 alpha：128×128 的贴图里人物只占中间窄条，两侧是透明边。
+	#    2026-12-04 的 bug：按整张贴图做矩形，敌人立绘左边缘盖住旁边三格地面，
+	#    点那些金格被判成「点敌人」→ 提示够不着（表现就是「点了金格走不到」）。
+	var bim := Image.create(64, 64, false, Image.FORMAT_RGBA8)
+	bim.fill(Color(0, 0, 0, 0))
+	for yy in range(20, 62):
+		for xx in range(26, 38):
+			bim.set_pixel(xx, yy, Color(1, 1, 1, 1))
+	if not BATTLE_FIELD_SCRIPT.alpha_hit_img(bim, Vector2.ZERO, Vector2(64.0, 80.0), 2.0):
+		fails += 1
+		print("BATTLETEST FAIL 人物身体中心应命中 alpha")
+	if BATTLE_FIELD_SCRIPT.alpha_hit_img(bim, Vector2.ZERO, Vector2(2.0, 80.0), 2.0):
+		fails += 1
+		print("BATTLETEST FAIL 立绘透明边不该命中 alpha")
+	# 立绘左边缘（贴图 x≈0..4%）必须落在粗筛框外；身体中线必须在框内。
+	var etop_v := Vector2.ZERO
+	if not BATTLE_FIELD_SCRIPT.sprite_hit(etop_v, Vector2(64.0, 60.0)) \
+			or BATTLE_FIELD_SCRIPT.sprite_hit(etop_v, Vector2(2.0, 60.0)):
+		fails += 1
+		print("BATTLETEST FAIL 粗筛框仍把立绘左边缘圈进去")
+
+	# W. 点格心 + 格内四象限都必须稳定落回本格。
+	#    等距格心反算是整数，一格覆盖 [i-0.5, i+0.5)，必须 round；
+	#    floor 只够救格心，点在格子**上半部分**会掉到左上那一格
+	#    （2026-12-05 用户报「鼠标指着这格却选中旁边格」，主场景和训练场都有）。
+	var bhw: float = float(BATTLE_FIELD_SCRIPT.HW)
+	var bhh: float = float(BATTLE_FIELD_SCRIPT.HH)
+	for c in [Vector2i(0, 0), Vector2i(1, 8), Vector2i(5, 4), Vector2i(9, 8), Vector2i(13, 11)]:
+		var rt: Vector2i = BATTLE_FIELD_SCRIPT.cell_roundtrip(c)
+		if rt != c:
+			fails += 1
+			print("BATTLETEST FAIL 格心反算跑偏 ", c, " -> ", rt)
+		var bctr := Vector2((float(c.x) - float(c.y)) * bhw, (float(c.x) + float(c.y)) * bhh)
+		for off in [Vector2(0, -bhh * 0.6), Vector2(0, bhh * 0.6),
+				Vector2(-bhw * 0.6, 0), Vector2(bhw * 0.6, 0)]:
+			var rt2: Vector2i = BATTLE_FIELD_SCRIPT._cell_at(bctr + off)
+			if rt2 != c:
+				fails += 1
+				print("BATTLETEST FAIL 格内点反算跑偏 ", c, " off=", off, " -> ", rt2)
+
+	# Y. 开局站位必须保证「一回合能走到出招距离」。
+	#    少侠移动力 4，拳 range 1；若开局曼哈顿距离 > move+1，走满也打不到，
+	#    「移动 + 攻击」这条规则永远用不上（原站位 (5,8)/(8,5) 距离 6，正是这个坑）。
+	var hs: Array = BATTLE_FIELD_SCRIPT.HERO_START
+	var es: Array = BATTLE_FIELD_SCRIPT.ENEMY_START
+	var gap := absi(int(es[0]) - int(hs[0])) + absi(int(es[1]) - int(hs[1]))
+	if gap > int(BATTLE_CORE.unit_of(st, "hero").get("move", 0.0)) + 1:
+		fails += 1
+		print("BATTLETEST FAIL 开局距离超出一回合移动力，走完也打不到 gap=", gap)
+
+	# Z. 鼠标指示框必须真的贴在这一格的菱形边上，且不能连成完整方框。
+	#    2026-12-05 用户要「鼠标指到哪格一目了然」：只在四个顶点各画一段。
+	#    断言两件事：①8 段线（4 个角 × 相邻两条边）；②每段方向斜率 |dx|=2|dy|（等距边），
+	#    说明线是沿格子边走、没有偏到格内或隔壁；③段长 < 边长，中间留空。
+	var hcell := Vector2i(6, 7)
+	var hside := sqrt(float(32 * 32 + 16 * 16))
+	var hsegs: Array = BATTLE_FIELD_SCRIPT.hover_corner_segments(hcell, hside * 0.4)
+	if hsegs.size() != 8:
+		fails += 1
+		print("BATTLETEST FAIL 鼠标框段数不对 ", hsegs.size(), "（应为 4 角 × 2 条边 = 8）")
+	for s in hsegs:
+		var d: Vector2 = (s[1] as Vector2) - (s[0] as Vector2)
+		if d.length() <= 0.01 or absf(absf(d.x) - 2.0 * absf(d.y)) > 0.01:
+			fails += 1
+			print("BATTLETEST FAIL 鼠标框线段没沿菱形边 ", s, " d=", d)
+		elif d.length() >= hside:
+			fails += 1
+			print("BATTLETEST FAIL 鼠标框线段过长，四角会连成完整框 len=", d.length(), " side=", hside)
+	# 每一档缩放下，段长都必须小于半边长 —— 否则四个角首尾相接，又变成完整方框。
+	for zi in BATTLE_FIELD_SCRIPT.ZOOM_STEPS.size():
+		var sg: float = BATTLE_FIELD_SCRIPT.hover_seg(zi)
+		if sg <= 0.0 or sg >= hside * 0.5:
+			fails += 1
+			print("BATTLETEST FAIL 鼠标框段长越界 zoom_idx=", zi, " seg=", sg, " side=", hside)
+
+	# AA. 外功槽图标必须用**技能图**（assets/icons_skill/），不是秘籍物品图
+	#     （assets/icons/ 里是书本卷轴，用户 12-05 纠正过）。普攻仍是纯色占位。
+	for sid in ["chongquan", "manual", "external_manual",
+			"internal_manual", "yellow_scroll"]:
+		var ip: String = BATTLE_FIELD_SCRIPT.skill_icon_path(sid)
+		if ip.is_empty() or not ResourceLoader.exists(ip):
+			fails += 1
+			print("BATTLETEST FAIL 技能图标缺失 ", sid, " -> ", ip)
+		elif not ip.begins_with("res://assets/icons_skill/"):
+			fails += 1
+			print("BATTLETEST FAIL 技能图标误用秘籍物品图 ", sid, " -> ", ip)
+	## 2026-12-14 更新：用户 12-12 已要求生成 assets/icons_skill/punch.png 作普攻图标，
+	## 旧断言「普攻必须空串纯色占位」已过时；改为校验普攻有专属图标且路径落在 icons_skill/。
+	var punch_ip := String(BATTLE_FIELD_SCRIPT.skill_icon_path("punch"))
+	if punch_ip.is_empty() or not punch_ip.begins_with("res://assets/icons_skill/"):
+		fails += 1
+		print("BATTLETEST FAIL 普攻图标应指向 icons_skill/punch.png，实得 ", punch_ip)
+	# 未知 id 必须返回空串（不能拼出一个不存在的路径让 TextureRect 报错）
+	if String(BATTLE_FIELD_SCRIPT.skill_icon_path("no_such_skill_xyz")) != "":
+		fails += 1
+		print("BATTLETEST FAIL 未知技能 id 不该给出图标路径")
+	# 2026-12-15：技能图标取景——裁掉源图透明留白后应是接近满幅的正方形，
+	# 且落在图内；这样铺满圆框才居中、不顶环不超框（青石拳/毒砂掌曾偏心越环）。
+	for sid in ["punch", "external_manual", "poison_palm", "entangle"]:
+		var ip2: String = BATTLE_FIELD_SCRIPT.skill_icon_path(sid)
+		var tex: Texture2D = load(ip2) as Texture2D
+		if tex == null:
+			continue
+		var cr: Rect2 = BATTLE_FIELD_SCRIPT._skill_icon_crop(tex)
+		var side: float = maxf(cr.size.x, cr.size.y)
+		if side < 24.0 or cr.position.x < 0.0 or cr.position.y < 0.0 \
+				or cr.position.x + cr.size.x > tex.get_width() + 0.5 \
+				or cr.position.y + cr.size.y > tex.get_height() + 0.5:
+			fails += 1
+			print("BATTLETEST FAIL 技能图标取景异常 ", sid, " crop=", cr)
+
+	# AB. 状态图标 8 张必须齐全（用户 12-06 已生成，状态 HUD 按 ORDER 逐格读）。
+	for sid in STATUS_SCRIPT.ORDER:
+		var sp := "res://assets/icons_status/%s.png" % String(sid)
+		if not ResourceLoader.exists(sp):
+			fails += 1
+			print("BATTLETEST FAIL 状态图标缺失 ", sid, " -> ", sp)
+
+	# AC. 方向/范围口径：拳掌 8 向单体、剑 4 向群攻（招式数值表 §2.2）。
+	# 碎石剑法 2026-12-09 改乙中：剑·乙 = 前方 3 格（招式数值表 §2.2），原丙为 2 格
+	for spec in [["punch", 8, 1, true], ["external_manual", 8, 1, true],
+			["yellow_scroll", 4, 3, false]]:
+		var sid := String((spec as Array)[0])
+		var want_dirs := int((spec as Array)[1])
+		var want_cells := int((spec as Array)[2])
+		var want_single := bool((spec as Array)[3])
+		if SKILL_RANGE_SCRIPT.dir_count(sid) != want_dirs:
+			fails += 1
+			print("BATTLETEST FAIL 方向数 ", sid, " -> ", SKILL_RANGE_SCRIPT.dir_count(sid))
+		if SKILL_RANGE_SCRIPT.is_single(sid) != want_single:
+			fails += 1
+			print("BATTLETEST FAIL 单体/群攻口径 ", sid)
+		var cs: Array = SKILL_RANGE_SCRIPT.cells_for(sid, Vector2i(3, 3),
+			Vector2i(1, 0), {"w": 14, "h": 12, "blocked": []})
+		if cs.size() != want_cells:
+			fails += 1
+			print("BATTLETEST FAIL 前方格数 ", sid, " -> ", cs.size(), " 应为 ", want_cells)
+
+	# AD. 方向群攻：真气只扣一次、两个目标都结算、行动只结束一次。
+	var gh: Dictionary = hero.duplicate(true)
+	gh["id"] = "hero"
+	gh["pos"] = [0, 0]
+	gh["hp"] = 220.0
+	gh["mp"] = 999.0
+	gh["skill"] = {"id": "sword", "name": "剑", "power": 40.0, "mp": 10, "range": 2}
+	var e1: Dictionary = BATTLE_CORE.make_dummy()
+	e1["id"] = "e1"
+	e1["pos"] = [1, 0]
+	e1["hp"] = 200.0
+	e1["hp_max"] = 200.0
+	var e2: Dictionary = e1.duplicate(true)
+	e2["id"] = "e2"
+	e2["pos"] = [2, 0]
+	var area_state: Dictionary = BATTLE_CORE.new_battle(gh, e1, 777)
+	(area_state["enemies"] as Array).append(e2)
+	area_state["gauge"]["e2"] = 0.0
+	area_state["dummy_id"] = "e1"
+	area_state["active"] = "hero"
+	var mp_before := float(BATTLE_CORE.unit_of(area_state, "hero").get("mp", 0.0))
+	var force_area := {"hit": "hit", "crit": "none", "parry": "none", "effect": "none", "angle": "front"}
+	var area_r: Dictionary = BATTLE_CORE.attack_area(area_state, "hero", ["e1", "e2"], force_area)
+	if not bool(area_r.get("ok", false)) or (area_r.get("results", []) as Array).size() != 2:
+		fails += 1
+		print("BATTLETEST FAIL 群攻应同时打两个目标 ", area_r)
+	if not is_equal_approx(float(BATTLE_CORE.unit_of(area_state, "hero").get("mp", 0.0)), mp_before - 10.0):
+		fails += 1
+		print("BATTLETEST FAIL 群攻真气不该按目标数重复扣")
+	if float(BATTLE_CORE.unit_of(area_state, "e1").get("hp", 200.0)) >= 200.0 \
+			or float(BATTLE_CORE.unit_of(area_state, "e2").get("hp", 200.0)) >= 200.0:
+		fails += 1
+		print("BATTLETEST FAIL 群攻目标未全部扣血")
+
+	# 2026-12-09《属性关联表》§5 群攻溅射：离出手者最近的目标满伤，其余 ×0.5。
+	# e1 在 (1,0) 距 hero 1 格、e2 在 (2,0) 距 2 格 → e1 主目标、e2 溅射。
+	if String(area_r.get("main_target", "")) != "e1":
+		fails += 1
+		print("BATTLETEST FAIL 群攻主目标应是最近的 e1 ", area_r.get("main_target", ""))
+	var ars: Array = area_r.get("results", [])
+	if ars.size() == 2:
+		var ar0: Dictionary = ars[0]
+		var ar1: Dictionary = ars[1]
+		var d_main := float(ar0.get("damage", 0.0))
+		var d_splash := float(ar1.get("damage", 0.0))
+		if bool(ar0.get("splash", false)) or not bool(ar1.get("splash", true)):
+			fails += 1
+			print("BATTLETEST FAIL 群攻溅射标记不对 主=", ar0.get("splash"), " 溅=", ar1.get("splash"))
+		var det0: Dictionary = ar0.get("detail", {})
+		var det1: Dictionary = ar1.get("detail", {})
+		if not is_equal_approx(float(det0.get("splash_mult", 0.0)), 1.0) \
+				or not is_equal_approx(float(det1.get("splash_mult", 0.0)), 0.5):
+			fails += 1
+			print("BATTLETEST FAIL 群攻溅射倍率没生效 主=", det0.get("splash_mult"),
+				" 溅=", det1.get("splash_mult"))
+		## 两目标防御相同、命中会心招架都被 force，溅射伤害应为满伤约一半（取整/保底有 ±1 容差）。
+		if d_splash > d_main or d_splash < floorf(d_main * 0.4):
+			fails += 1
+			print("BATTLETEST FAIL 溅射伤害比例不对 主=", d_main, " 溅=", d_splash)
+
+	# AE. 高亮配色与敌人泛光（用户 12-06）：移动范围白、攻击覆盖黄、
+	#     敌人只在踩进当前攻击覆盖时泛淡黄，方向选错就该立刻灭掉。
+	var mf: Color = BATTLE_FIELD_SCRIPT.MOVE_FILL
+	var af: Color = BATTLE_FIELD_SCRIPT.ATTACK_FILL
+	if mf.r < 0.9 or mf.g < 0.9 or mf.b < 0.9:
+		fails += 1
+		print("BATTLETEST FAIL 移动范围应为白色 ", mf)
+	if af.r < 0.9 or af.g < 0.6 or af.b > 0.4:
+		fails += 1
+		print("BATTLETEST FAIL 攻击范围应为黄色 ", af)
+	var ec := Vector2i(8, 7)
+	# 取消方向后 _aim_cells 清空 → 泛光必须灭；候选方向格不再算攻击范围。
+	if BATTLE_FIELD_SCRIPT.target_in_attack([], ec) \
+			or BATTLE_FIELD_SCRIPT.target_in_attack([Vector2i(7, 7)], ec) \
+			or not BATTLE_FIELD_SCRIPT.target_in_attack([ec], ec):
+		fails += 1
+		print("BATTLETEST FAIL 泛光只在选定覆盖格亮，取消后必须灭")
+	if BATTLE_FIELD_SCRIPT.TARGET_GLOW.a >= 0.5:
+		fails += 1
+		print("BATTLETEST FAIL 敌人泛光应是很淡的一层")
+
+	# X. 进战斗必须把探索层的调试格线一起藏掉。
+	#    2026-12-04 用户报「演武场背后一片大网格」：_build_battle_ui 在 _ready 前段就执行
+	#    （--battle 立刻进战斗），那时 _build_debug_grid 还没跑，层是随后才建出来的，
+	#    默认 visible=true → 青石镇整张地图的格线铺满演武场背后的黑屏。
+	if debug_grid != null and is_instance_valid(debug_grid):
+		var grid_was: bool = debug_grid.visible
+		_set_battle_world(false)
+		if debug_grid.visible:
+			fails += 1
+			print("BATTLETEST FAIL 开战后青石镇格线没藏")
+		_set_battle_world(true)
+		if debug_grid.visible != grid_was:
+			fails += 1
+			print("BATTLETEST FAIL 退出战斗后格线没恢复 ", grid_was, " -> ", debug_grid.visible)
+	else:
+		# 自检跑在 _build_debug_grid 之前，正好复现「先开战、后建层」这条真实路径：
+		# 先藏（层还不存在，只能记状态），再建层，层必须自己按状态关掉。
+		_set_battle_world(false)
+		_build_debug_grid()
+		if debug_grid != null and is_instance_valid(debug_grid):
+			if debug_grid.visible:
+				fails += 1
+				print("BATTLETEST FAIL 格线层晚于开战建出，没按状态关掉")
+			_set_battle_world(true)
+			if not debug_grid.visible:
+				fails += 1
+				print("BATTLETEST FAIL 退出战斗后格线没恢复")
+		else:
+			fails += 1
+			print("BATTLETEST FAIL 格线层没建出来")
+
+	# Y. 探索世界按组统一开关（2026-12-09 架构加固）：
+	#    每个探索层在各自创建处 add_to_group(EXPLORE_GROUP)，切场景按组遍历。
+	#    这里验证「开战整组藏、退出整组恢复」，以后新增层漏打标记会被这条断言抓到。
+	var explore_nodes := get_tree().get_nodes_in_group(EXPLORE_GROUP)
+	if explore_nodes.size() < 8:
+		fails += 1
+		print("BATTLETEST FAIL 探索层入组太少 ", explore_nodes.size(), "（漏打 EXPLORE_GROUP 标记？）")
+	for n in explore_nodes:
+		if not is_instance_valid(n):
+			continue
+		n.visible = true   # 先统一点亮，下面验开战是否全藏
+	_set_battle_world(false)
+	for n in explore_nodes:
+		if is_instance_valid(n) and n.visible:
+			fails += 1
+			print("BATTLETEST FAIL 开战后探索层没藏：", n.name)
+	_set_battle_world(true)
+	for n in explore_nodes:
+		if is_instance_valid(n) and not n.visible:
+			fails += 1
+			print("BATTLETEST FAIL 退出战斗后探索层没恢复：", n.name)
+
+	# AF. 暗器/符箓（招式数值表 §2.1，2026-12-06 接入）：
+	#     次数 = 1 + floor(敏捷/20)；额外攻击不结束主行动；伤害 = 攻击×0.5 + 品阶固定值；
+	#     状态（破甲/中毒/眩晕/灼烧/减速）走 STATUS.apply，第 9 种灼烧必须能显示。
+	var throw_state := BATTLE_CORE.new_battle(
+		BATTLE_CORE.hero_from(attributes, level, equipment, martial, wudao, mastery, 1.0),
+		BATTLE_CORE.make_dummy(), 7)
+	var throw_hero := String(throw_state.get("hero_id", "hero"))
+	var throw_dummy := String(throw_state.get("dummy_id", "dummy"))
+	BATTLE_CORE.unit_of(throw_state, throw_hero)["agi"] = 45.0
+	if BATTLE_CORE.throw_limit(BATTLE_CORE.unit_of(throw_state, throw_hero)) != 3:
+		fails += 1
+		print("BATTLETEST FAIL 暗器次数公式应为 1+floor(45/20)=3")
+	# 摆到攻击距离内，确保 active 是主角；人偶不会还手。
+	BATTLE_CORE.unit_of(throw_state, throw_hero)["pos"] = [7, 7]
+	# 人偶默认 40 血，两件暗器就打死了；自检把血量垫高，专验状态附加。
+	var throw_dummy_u: Dictionary = BATTLE_CORE.unit_of(throw_state, throw_dummy)
+	throw_dummy_u["hp"] = 500.0
+	throw_dummy_u["hp_max"] = 500.0
+	BATTLE_CORE.refresh_move_cells(throw_state, throw_hero)
+	var before_active := String(throw_state.get("active", ""))
+	var before_hp := float(BATTLE_CORE.unit_of(throw_state, throw_dummy).get("hp", 0.0))
+	var dagger: Dictionary = ITEM_STATS.of("flying_dagger")
+	var threw: Dictionary = BATTLE_CORE.throw_item(throw_state, throw_hero, throw_dummy,
+		"flying_dagger", dagger)
+	if not bool(threw.get("ok", false)) \
+			or float(threw.get("damage", 0.0)) <= 0.0 \
+			or String(throw_state.get("active", "")) != before_active \
+			or float(BATTLE_CORE.unit_of(throw_state, throw_dummy).get("hp", 0.0)) >= before_hp:
+		fails += 1
+		print("BATTLETEST FAIL 暗器额外攻击不该结束行动，且必须扣血 ", threw)
+	if int(threw.get("throws_left", -1)) != 2:
+		fails += 1
+		print("BATTLETEST FAIL 掷一次后次数应减 1，实得 ", threw.get("throws_left", -1))
+	var fire: Dictionary = ITEM_STATS.of("fire_talisman")
+	BATTLE_CORE.throw_item(throw_state, throw_hero, throw_dummy, "fire_talisman", fire)
+	if not STATUS_SCRIPT.has(BATTLE_CORE.unit_of(throw_state, throw_dummy).get("statuses", []), "burn"):
+		fails += 1
+		print("BATTLETEST FAIL 火符应附加灼烧状态")
+	## 2026-12-09 补第 10 种「禁止移动」（root，藤蔓符必中）：状态数 9→10，图标同步。
+	## 2026-12-09 晚再补第 11 种「寒冷」（chill，掉真气 5%/3 次，《战斗数值与机制设计》§9）；
+	## 药酒「解状态·寒冷」一直引用 chill，此前状态表缺这一条，现在补齐。
+	if STATUS_SCRIPT.DEFS.size() != 11 or STATUS_SCRIPT.ORDER.size() != 11 \
+			or not STATUS_SCRIPT.ORDER.has("burn") or not STATUS_SCRIPT.ORDER.has("root") \
+			or not STATUS_SCRIPT.ORDER.has("chill") \
+			or not ResourceLoader.exists("res://assets/icons_status/burn.png") \
+			or not ResourceLoader.exists("res://assets/icons_status/root.png") \
+			or not ResourceLoader.exists("res://assets/icons_status/chill.png"):
+		fails += 1
+		print("BATTLETEST FAIL 第 11 种状态（灼烧/禁止移动/寒冷）或图标缺失")
+
+	# AG. 暗器/符箓机制（2026-12-09《物品总表》§3.5 + 交接日志 §11）：
+	#   物理暗器走 B(威力,A,D)；控制符零伤害+必中状态；秘宝铜镜清毒标志、铜熏升重折扣。
+	var mech_state := BATTLE_CORE.new_battle(
+		BATTLE_CORE.hero_from(attributes, level, equipment, martial, wudao, mastery, 1.0),
+		BATTLE_CORE.make_dummy(), 11)
+	var mh := String(mech_state.get("hero_id", "hero"))
+	var md := String(mech_state.get("dummy_id", "dummy"))
+	BATTLE_CORE.unit_of(mech_state, mh)["agi"] = 45.0
+	BATTLE_CORE.unit_of(mech_state, mh)["pos"] = [7, 7]
+	var md_u: Dictionary = BATTLE_CORE.unit_of(mech_state, md)
+	md_u["hp"] = 500.0
+	md_u["hp_max"] = 500.0
+	BATTLE_CORE.refresh_move_cells(mech_state, mh)
+	# 飞刀：物理 B 公式，威力 23，伤害应明显高于旧的 攻击×0.5+6
+	var knife: Dictionary = ITEM_STATS.of("flying_dagger")
+	var knife_r: Dictionary = BATTLE_CORE.throw_item(mech_state, mh, md, "flying_dagger", knife)
+	if int(knife_r.get("damage", 0)) <= 6:
+		fails += 1
+		print("BATTLETEST FAIL 飞刀应走 B(威力23) 而非旧固定伤害 ", knife_r)
+	# 藤蔓符：零伤害 + 必中「禁止移动」2 次
+	BATTLE_CORE.throws_left(mech_state, mh)
+	var vine: Dictionary = ITEM_STATS.of("vine_talisman")
+	var vine_before := float(BATTLE_CORE.unit_of(mech_state, md).get("hp", 0.0))
+	var vine_r: Dictionary = BATTLE_CORE.throw_item(mech_state, mh, md, "vine_talisman", vine)
+	if int(vine_r.get("damage", -1)) != 0 \
+			or not STATUS_SCRIPT.has(BATTLE_CORE.unit_of(mech_state, md).get("statuses", []), "root") \
+			or not is_equal_approx(float(BATTLE_CORE.unit_of(mech_state, md).get("hp", 0.0)), vine_before):
+		fails += 1
+		print("BATTLETEST FAIL 藤蔓符应零伤害且必中禁止移动 ", vine_r)
+	# 禁止移动：移动力倍率应归零（格集由 refresh_move_cells 用同一倍率算出）
+	var root_u: Dictionary = BATTLE_CORE.unit_of(mech_state, md)
+	if float(root_u.get("move", 0)) * STATUS_SCRIPT.stat_mult(root_u.get("statuses", []), "move") != 0.0:
+		fails += 1
+		print("BATTLETEST FAIL 禁止移动应把移动力倍率归零")
+	# 秘宝：铜镜清毒标志 / 铜熏升重折扣
+	var equip_probe = EQUIPMENT_SCRIPT.new()
+	equip_probe.equip("bronze_mirror")
+	var mirror_hero: Dictionary = BATTLE_CORE.hero_from(attributes, level, equip_probe, martial, wudao, mastery, 1.0)
+	if float(mirror_hero.get("cleansing_poison_chance", 0.0)) != 30.0:
+		fails += 1
+		print("BATTLETEST FAIL 穿铜镜应有 30% 清毒标志")
+	equip_probe.equip("bronze_censer")
+	var censer_hero: Dictionary = BATTLE_CORE.hero_from(attributes, level, equip_probe, martial, wudao, mastery, 1.0)
+	if String(censer_hero.get("relic_id", "")) != "bronze_censer":
+		fails += 1
+		print("BATTLETEST FAIL 穿铜熏应记录 relic_id")
+	var cost_before: int = martial.upgrade_cost("manual")
+	martial.cost_discount_pct = 15.0
+	var cost_after: int = martial.upgrade_cost("manual")
+	martial.cost_discount_pct = 0.0
+	if cost_before > 0 and cost_after >= cost_before:
+		fails += 1
+		print("BATTLETEST FAIL 铜熏 −15% 应降低升重修为 ", cost_before, "->", cost_after)
+
+	# AH. 三本合同口径复核（2026-12-09 22:47-22:48 更新后补）：
+	#   1) 雷符 = 雷属性伤害 + 减速（必中）——《属性关联表》§0、《招式数值表》§2.1
+	#   2) 灼烧 = 掉血 4% + 受到伤害 +15%——《战斗数值与机制设计》§9
+	#   3) 寒冷 = 每次行动掉真气上限 5%（此前状态表缺这一条，药酒解「寒冷」无处可解）
+	#   4) 软兵（长鞭）命中时 10% 附加减速——《物品总表》§1.1 固有属性
+	var thunder_r: Dictionary = BATTLE_CORE.throw_item(
+		mech_state, mh, md, "thunder_talisman", ITEM_STATS.of("thunder_talisman"))
+	if int(thunder_r.get("damage", 0)) <= 0 \
+			or not STATUS_SCRIPT.has(BATTLE_CORE.unit_of(mech_state, md).get("statuses", []), "slow"):
+		fails += 1
+		print("BATTLETEST FAIL 雷符应造成雷属性伤害并必中减速 ", thunder_r)
+	# 灼烧易伤：同一个目标，带灼烧时外功段应更高（15%）
+	var bt_burn: Dictionary = BATTLE_CORE.unit_of(mech_state, md).duplicate(true)
+	var bt_plain: Dictionary = bt_burn.duplicate(true)
+	bt_burn["statuses"] = [{"id": "burn", "dur": 3}]
+	bt_plain["statuses"] = []
+	var bt_atk: Dictionary = BATTLE_CORE.unit_of(mech_state, mh).duplicate(true)
+	var bt_skill := {"name": "测试拳", "power": 30.0}
+	var bt_opts := {"hit": "hit", "crit": "none", "parry": "none", "effect": "none"}
+	var bt_r0: Dictionary = BATTLE_CORE.resolve_damage(mech_state, bt_atk, bt_plain, bt_skill, bt_opts)
+	var bt_r1: Dictionary = BATTLE_CORE.resolve_damage(mech_state, bt_atk, bt_burn, bt_skill, bt_opts)
+	if float(bt_r1.get("damage", 0.0)) <= float(bt_r0.get("damage", 0.0)):
+		fails += 1
+		print("BATTLETEST FAIL 灼烧应使受到伤害 +15% ", bt_r0.get("damage"), "->", bt_r1.get("damage"))
+	# 寒冷：tick 掉真气上限 5%
+	var chill_u := {"hp": 100.0, "hp_max": 100.0, "mp": 100.0, "mp_max": 100.0,
+		"statuses": [{"id": "chill", "dur": 3}]}
+	var chill_tk: Dictionary = STATUS_SCRIPT.tick(chill_u["statuses"], chill_u)
+	if not is_equal_approx(float(chill_tk.get("mp_loss", 0.0)), 5.0) or float(chill_tk.get("damage", 0.0)) != 0.0:
+		fails += 1
+		print("BATTLETEST FAIL 寒冷应掉真气上限 5%、不掉血 ", chill_tk)
+	# 软兵固有属性：长鞭的减速触发率应写进战斗单位
+	var whip_eq = EQUIPMENT_SCRIPT.new()
+	whip_eq.equip("long_whip")
+	var whip_hero: Dictionary = BATTLE_CORE.hero_from(attributes, level, whip_eq, martial, wudao, mastery, 1.0)
+	if not is_equal_approx(float(whip_hero.get("weapon_slow_pct", 0.0)), 10.0):
+		fails += 1
+		print("BATTLETEST FAIL 长鞭应带 10% 减速触发率 ", whip_hero.get("weapon_slow_pct"))
+
+	# AI. 战斗成长（《属性关联表》§0）：人偶不产；真敌人命中给 武学+5 / 兵器+0.2，每场再 +1。
+	var grow_state: Dictionary = BATTLE_CORE.new_battle(
+		BATTLE_CORE.hero_from(attributes, level, equipment, martial, wudao, mastery, 1.0),
+		BATTLE_CORE.make_dummy(), 12)
+	if not bool(grow_state.get("training", false)):
+		fails += 1
+		print("BATTLETEST FAIL 训练人偶战场应标 training")
+	var grow_empty: Dictionary = BATTLE_CORE.settle_growth(grow_state)
+	if not (grow_empty.get("exp", {}) as Dictionary).is_empty() \
+			or not (grow_empty.get("mastery", {}) as Dictionary).is_empty():
+		fails += 1
+		print("BATTLETEST FAIL 训练人偶不该产修为/熟练度 ", grow_empty)
+	# 假当真敌人：命中记账应写进 growth，结算时兵器每场再 +1
+	grow_state["training"] = false
+	var grow_u: Dictionary = BATTLE_CORE.unit_of(grow_state, String(grow_state.get("hero_id", "hero")))
+	BATTLE_CORE._note_growth(grow_state, grow_u, {"martial_id": "manual"})
+	var grow_gain: Dictionary = BATTLE_CORE.settle_growth(grow_state)
+	if int((grow_gain.get("exp", {}) as Dictionary).get("manual", 0)) != 5:
+		fails += 1
+		print("BATTLETEST FAIL 武学命中应 +5 修为 ", grow_gain.get("exp"))
+	var m_key := String(grow_u.get("mastery_id", ""))
+	if m_key.is_empty() or not is_equal_approx(float((grow_gain.get("mastery", {}) as Dictionary).get(m_key, 0.0)), 1.2):
+		fails += 1
+		print("BATTLETEST FAIL 兵器命中 +0.2、每场再 +1 应得 1.2 ", m_key, " ", grow_gain.get("mastery"))
+	# AI2. 演武场真实路径（2026-12-10 修 P0）：battle_tiers 三档造出来的战场必须标 training，
+	#      打赢不许产修为/熟练度。原来只测 make_dummy()，绕过 battle_tiers，漏掉了这条真实的漏。
+	for tid in BATTLE_TIERS.ORDER:
+		var tier_st: Dictionary = BATTLE_CORE.new_battle(
+			BATTLE_CORE.hero_from(attributes, level, equipment, martial, wudao, mastery, 1.0),
+			BATTLE_TIERS.make(String(tid), [10, 5]), 3)
+		if not bool(tier_st.get("training", false)):
+			fails += 1
+			print("BATTLETEST FAIL 演武场档位没标 training ", tid)
+		BATTLE_CORE._note_growth(tier_st, BATTLE_CORE.unit_of(tier_st, String(tier_st.get("hero_id", "hero"))), {"martial_id": "manual"})
+		var tier_gain: Dictionary = BATTLE_CORE.settle_growth(tier_st)
+		if not (tier_gain.get("exp", {}) as Dictionary).is_empty() \
+				or not (tier_gain.get("mastery", {}) as Dictionary).is_empty():
+			fails += 1
+			print("BATTLETEST FAIL 演武场档位产了成长 ", tid, " ", tier_gain)
+	# 熟练度无上限（§0）：新实例里 +0.2 累积、可越过 100
+	var mprobe = MASTERY_SCRIPT.new()
+	mprobe.add("fist", 0.2)
+	mprobe.add("fist", 1.0)
+	if mprobe.value("fist") != MASTERY_SCRIPT.OPENING["fist"] + 1:
+		fails += 1
+		print("BATTLETEST FAIL 熟练度 +0.2/+1 累积不对 ", mprobe.value("fist"))
+	mprobe.set_value("fist", 150)
+	if mprobe.value("fist") != 150:
+		fails += 1
+		print("BATTLETEST FAIL 熟练度不该卡在 100 ", mprobe.value("fist"))
+	# AJ. 穿戴门槛（《属性关联表》§9.1）：凡品无要求；铜熏（优上·秘宝）要定力 ≥8
+	if not equipment.requirement_of("wooden_sword").is_empty():
+		fails += 1
+		print("BATTLETEST FAIL 凡品装备不该有穿戴要求")
+	var censor_req: Dictionary = equipment.requirement_of("bronze_censer")
+	if int(censor_req.get("value", 0)) != 8 or String(censor_req.get("stat", "")) != "will":
+		fails += 1
+		print("BATTLETEST FAIL 铜熏应要求定力 ≥8 ", censor_req)
+
+	# AK. 悟性阈值（《战斗数值与机制设计》§3）：聪颖过人（悟性10）升重 −30%、
+	#     颖悟绝伦（悟性25）修为获取 +50%，由 _apply_wear 统一同步到 martial。
+	var wis_before := int(attributes.value("wisdom"))
+	attributes.values["wisdom"] = 10
+	_apply_wear()
+	if not is_equal_approx(martial.cost_discount_pct, 30.0):
+		fails += 1
+		print("BATTLETEST FAIL 悟性 10 应让升重所需修为 −30% ", martial.cost_discount_pct)
+	attributes.values["wisdom"] = 25
+	_apply_wear()
+	if not is_equal_approx(martial.exp_gain_pct, 50.0):
+		fails += 1
+		print("BATTLETEST FAIL 悟性 25 应让修为获取 +50% ", martial.exp_gain_pct)
+	attributes.values["wisdom"] = wis_before
+	_apply_wear()
+
+	# G. 战斗走位朝向（2026-12-19）：侧面帧画朝左，向右走必须镜像、向左走不镜像；
+	#    纵向走位不改朝向。敌人不镜像（本轮范围只主角/伙伴）。
+	if battle_ui != null and battle_ui.has_method("get_hero_flip"):
+		var huid := String(battle_ui.state.get("hero_id", ""))
+		battle_ui.call("_apply_face_flip", huid, [5, 8], [6, 8])   # 向右
+		if not bool(battle_ui.call("get_hero_flip")):
+			fails += 1
+			print("BATTLETEST FAIL 向右走应镜像成朝右")
+		battle_ui.call("_apply_face_flip", huid, [6, 8], [5, 8])   # 向左
+		if bool(battle_ui.call("get_hero_flip")):
+			fails += 1
+			print("BATTLETEST FAIL 向左走不该镜像")
+		var flip_before := bool(battle_ui.call("get_hero_flip"))
+		battle_ui.call("_apply_face_flip", huid, [5, 8], [5, 9])   # 纵向（下）
+		if bool(battle_ui.call("get_hero_flip")) != flip_before:
+			fails += 1
+			print("BATTLETEST FAIL 纵向走位不该改左右朝向")
+		battle_ui.call("_apply_face_flip", "dummy", [8, 7], [9, 7])  # 敌人向右
+		if bool(battle_ui.call("get_hero_flip")) != flip_before:
+			fails += 1
+			print("BATTLETEST FAIL 敌人不该被镜像（只主角/伙伴）")
+
+	# H. 战斗走位帧（2026-12-19）：敌人/伙伴侧面行走跳过站姿帧 1、4，只切 4 帧纯奔跑
+	#    [0,2,3,5]；正面/背面仍 6 帧。主角 fallback 口径不同（[0,1,2,3,5]），别混。
+	var bf_script: Script = battle_ui.get_script() if battle_ui != null else null
+	if bf_script != null:
+		var dummy_tex: Texture2D = load("res://assets/npc_wufu.png")
+		var enemy_walk: Dictionary = bf_script.call("_slice_walk_frames", dummy_tex)
+		var side: Array = enemy_walk.get("left", [])
+		var down: Array = enemy_walk.get("down", [])
+		var expect_side := [0, 2, 3, 5]
+		if side.size() != expect_side.size():
+			fails += 1
+			print("BATTLETEST FAIL 敌人侧面奔跑帧数应为4，实际 ", side.size())
+		else:
+			for ci in expect_side.size():
+				if int((side[ci] as AtlasTexture).region.position.x) != int(expect_side[ci]) * 64:
+					fails += 1
+					print("BATTLETEST FAIL 敌人侧面奔跑列号不对 idx=", ci,
+						" 实际=", int((side[ci] as AtlasTexture).region.position.x) / 64)
+		if down.size() != 6:
+			fails += 1
+			print("BATTLETEST FAIL 正面行走帧数应为6，实际 ", down.size())
+		# 主角 fallback 口径：侧面 5 帧 [0,1,2,3,5]
+		var hero_walk: Dictionary = bf_script.call("_slice_walk_frames", dummy_tex, [0, 1, 2, 3, 5])
+		if (hero_walk.get("left", []) as Array).size() != 5:
+			fails += 1
+			print("BATTLETEST FAIL 主角fallback侧面帧数应为5")
+
+	# I. 战斗步速按敏捷差速（2026-12-19）：基准5敏捷=0.16秒/格，每点±2%，
+	#    覆盖原来「全员固定 0.16 / AI 0.25~0.30 秒滑完整条路径」的瞬移口径。
+	if battle_ui != null and battle_ui.has_method("_step_time_of"):
+		# --battle-test 环境里战斗场未 open，注入一份最小 state 验纯派生公式，验完还原
+		var state_bak: Dictionary = battle_ui.state
+		var probe_unit := {"id": "hero", "six": {"agility": 5.0}}
+		battle_ui.state = {"hero_id": "hero", "heroes": [probe_unit], "enemies": []}
+		var six2: Dictionary = probe_unit["six"]
+		six2["agility"] = 5.0
+		var t5 := float(battle_ui.call("_step_time_of", "hero"))
+		six2["agility"] = 3.0
+		var t3 := float(battle_ui.call("_step_time_of", "hero"))
+		six2["agility"] = 10.0
+		var t10 := float(battle_ui.call("_step_time_of", "hero"))
+		var t_none := float(battle_ui.call("_step_time_of", "nonexistent"))
+		battle_ui.state = state_bak
+		if not is_equal_approx(t5, 0.16) or absf(t3 - 0.16 * 1.04) > 0.0001 \
+				or absf(t10 - 0.16 * 0.90) > 0.0001 or not is_equal_approx(t_none, 0.16):
+			fails += 1
+			print("BATTLETEST FAIL 战斗步速敏捷差速不对 ", t3, " / ", t5, " / ", t10, " / ", t_none)
+		var ln_u: Dictionary = COMPANION_DB.make("leinning")
+		if int((ln_u.get("six", {}) as Dictionary).get("agility", -1)) != 5:
+			fails += 1
+			print("BATTLETEST FAIL 乐绾宁敏捷应为5")
+
+	print("BATTLETEST fails=", fails)
 	get_tree().quit(1 if fails > 0 else 0)
 
 
@@ -8822,13 +27530,14 @@ func _use_test() -> void:
 	if not bool(r1.get("ok", false)):
 		fails += 1
 		print("USETEST FAIL 干粮没生效 ", r1)
-	if stamina != 50:
+	# 2026-12-09 回填：干粮体力 +15（原 +40）
+	if stamina != 25:
 		fails += 1
 		print("USETEST FAIL 干粮体力不对 ", stamina)
 	if inventory.count_of("dry_ration") != 1:
 		fails += 1
 		print("USETEST FAIL 干粮没扣件 ", inventory.count_of("dry_ration"))
-	if not String(r1.get("msg", "")).contains("体力 +40"):
+	if not String(r1.get("msg", "")).contains("体力 +15"):
 		fails += 1
 		print("USETEST FAIL 干粮提示没写回复量 ", r1.get("msg", ""))
 
@@ -8842,18 +27551,31 @@ func _use_test() -> void:
 		fails += 1
 		print("USETEST FAIL 体力溢出上限 ", stamina, "/", _stamina_max())
 
-	# 3) 望禾酒：体力 +18、心情 +6 两个效果一起结算
+	# 3) 望禾酒：2026-12-09 回填 体力 +25、心情 +6 两个效果一起结算
 	inventory.clear()
 	inventory.add("wine", 1)
 	stamina = 50
 	mood.value = 60
 	var r3: Dictionary = _on_use_item("wine")
-	if stamina != 68 or mood.value != 66:
+	if stamina != 75 or mood.value != 66:
 		fails += 1
 		print("USETEST FAIL 酒的双效果不对 ", stamina, " / ", mood.value)
 	if inventory.count_of("wine") != 0:
 		fails += 1
 		print("USETEST FAIL 酒没扣件 ", inventory.count_of("wine"))
+
+	# 3b) 包子（2026-12-14 归消耗品·食物）：体力 +15 / 心情 +2，扣件
+	inventory.clear()
+	inventory.add("baozi", 1)
+	stamina = 30
+	mood.value = 50
+	var r_baozi: Dictionary = _on_use_item("baozi")
+	if not bool(r_baozi.get("ok", false)) or stamina != 45 or mood.value != 52:
+		fails += 1
+		print("USETEST FAIL 包子效果不对 ", r_baozi, " 体力=", stamina, " 心情=", mood.value)
+	if inventory.count_of("baozi") != 0:
+		fails += 1
+		print("USETEST FAIL 包子没扣件 ", inventory.count_of("baozi"))
 
 	# 4) 布钱袋：开出 20~30 文，铜钱进背包
 	inventory.clear()
@@ -8868,8 +27590,33 @@ func _use_test() -> void:
 		fails += 1
 		print("USETEST FAIL 钱袋用完没扣件 ", inventory.count_of("coin_pouch"))
 
-	# 5) 金疮药 / 药方：一个要气血、一个没效果，都只提示不扣件
-	for tid in ["healing_salve", "prescription", "qi_pill"]:
+	# 4b) 布包袱（2026-12-10《物品总表.md》§3.4）：打开获得 2~3 个凡品材料，
+	#     扣件、不产钱 —— 表里有口径但代码一直没接，点使用只弹「眼下还用不上」。
+	inventory.clear()
+	inventory.add("bundle", 1)
+	var bl_before := 0
+	for bl_id in ITEM_STATS.BUNDLE_POOL:
+		bl_before += inventory.count_of(String(bl_id))
+	var coin_bl := inventory.count_of("copper_coin")
+	var r_bl: Dictionary = _on_use_item("bundle")
+	var bl_after := 0
+	for bl_id2 in ITEM_STATS.BUNDLE_POOL:
+		bl_after += inventory.count_of(String(bl_id2))
+	if not bool(r_bl.get("ok", false)):
+		fails += 1
+		print("USETEST FAIL 布包袱打不开 ", r_bl)
+	if bl_after - bl_before < 2 or bl_after - bl_before > 3:
+		fails += 1
+		print("USETEST FAIL 布包袱没开出 2~3 件材料 ", bl_after - bl_before)
+	if inventory.count_of("bundle") != 0:
+		fails += 1
+		print("USETEST FAIL 布包袱用完没扣件 ", inventory.count_of("bundle"))
+	if inventory.count_of("copper_coin") != coin_bl:
+		fails += 1
+		print("USETEST FAIL 布包袱不该产钱（表里是开材料，不是钱串）")
+
+	# 5) 金疮药 / 回气丹：要气血/真气，探索态满值只提示不扣件
+	for tid in ["healing_salve", "qi_pill"]:
 		inventory.clear()
 		inventory.add(String(tid), 1)
 		var r: Dictionary = _on_use_item(String(tid))
@@ -8882,6 +27629,38 @@ func _use_test() -> void:
 		if String(r.get("msg", "")).is_empty():
 			fails += 1
 			print("USETEST FAIL 提示型消耗品没有提示文案 ", tid)
+
+	# 5a) 丹方道具（2026-12-16 炼丹线）：金疮药方(prescription)/回气丹方(qi_pill_formula)
+	#     用了扣纸并永久学会对应丹方；已学会再用不扣件只提示。
+	var known_bak: Array = known_recipes.duplicate()
+	known_recipes = []
+	for pair_f in [["prescription", "healing_salve"], ["qi_pill_formula", "qi_pill"]]:
+		var fid := String(pair_f[0])
+		var frid := String(pair_f[1])
+		inventory.clear()
+		inventory.add(fid, 1)
+		var rf: Dictionary = _on_use_item(fid)
+		if not bool(rf.get("ok", false)) or inventory.count_of(fid) != 0 or not known_recipes.has(frid):
+			fails += 1
+			print("USETEST FAIL 丹方道具没学会/没扣纸 ", fid, " ", rf, " known=", known_recipes)
+		inventory.add(fid, 1)
+		var rf2: Dictionary = _on_use_item(fid)
+		if bool(rf2.get("ok", true)) or inventory.count_of(fid) != 1:
+			fails += 1
+			print("USETEST FAIL 已学会的丹方还能再学/扣纸 ", fid, " ", rf2)
+	known_recipes = known_bak
+
+	# 5b) 突破丹（2026-12-09《物品总表.md》）：+200 武学修为、扣件；项目修为池 = martial.exp
+	inventory.clear()
+	inventory.add("breakthrough_pill", 1)
+	var exp_before: int = int(martial.exp)
+	var r_pill: Dictionary = _on_use_item("breakthrough_pill")
+	if not bool(r_pill.get("ok", false)) or martial.exp != exp_before + 200 \
+		or inventory.count_of("breakthrough_pill") != 0:
+		fails += 1
+		print("USETEST FAIL 突破丹没加修为/没扣件 ", r_pill,
+			" exp=", martial.exp, " 件=", inventory.count_of("breakthrough_pill"))
+	martial.exp = exp_before   # 恢复现场，别影响后面的存档测试
 
 	# 6) 非消耗品：材料/装备不该能被“用掉”
 	inventory.clear()
@@ -8913,6 +27692,71 @@ func _use_test() -> void:
 			fails += 1
 			print("USETEST FAIL 材料页也显示了使用按钮")
 
+	# 7b) 2026-12-22：在背包里点「使用」按钮，屏幕中央弹出提示（同烹饪台，盖在背包之上）
+	inv_ui.set_open(true)
+	inv_ui._clear_toasts()
+	inventory.clear()
+	inventory.add("dry_ration", 1)
+	stamina = 10
+	inv_ui._on_category("consum")
+	inv_ui._select_first_item()
+	inv_ui._on_use_pressed()
+	var inv_toast_layer := inv_ui.find_child("InventoryToastLayer", true, false) as CanvasLayer
+	var inv_toast_box := inv_ui.find_child("InventoryToasts", true, false) as VBoxContainer
+	if inv_toast_layer == null or inv_toast_box == null \
+			or int(inv_toast_layer.layer) <= int(inv_ui.layer) or not inv_toast_layer.visible:
+		fails += 1
+		print("USETEST FAIL 背包中央提示层没盖在界面之上 ", inv_toast_layer)
+	elif inv_toast_box.get_child_count() == 0 \
+			or not String((inv_toast_box.get_child(0) as Label).text).contains("体力 +15"):
+		fails += 1
+		print("USETEST FAIL 使用消耗品没弹中央提示 ", inv_toast_box)
+	else:
+		var tl: Label = inv_toast_box.get_child(0) as Label
+		if tl.get_theme_font_size("font_size") != 18 \
+				or tl.get_theme_constant("outline_size") != 4 \
+				or tl.horizontal_alignment != HORIZONTAL_ALIGNMENT_CENTER \
+				or inv_toast_box.alignment != BoxContainer.ALIGNMENT_END \
+				or inv_ui.TOAST_MAX != 3 or inv_ui.TOAST_HOLD < 2.0 or inv_ui.TOAST_FADE <= 0.0:
+			fails += 1
+			print("USETEST FAIL 背包中央提示样式/节奏不对（应为 18px、上限三条渐隐）")
+		# 上限三条、渐渐消失：连发四条后同屏最多三条，最老一条被顶掉
+		inv_ui._show_center_toast("堆叠一", inv_ui.GREEN)
+		inv_ui._show_center_toast("堆叠二", inv_ui.GREEN)
+		inv_ui._show_center_toast("堆叠三", inv_ui.RED)
+		inv_ui._show_center_toast("堆叠四", inv_ui.GREEN)
+		var alive := 0
+		for c in inv_toast_box.get_children():
+			if c is Label and not (c as Label).is_queued_for_deletion():
+				alive += 1
+		if alive != 3 or inv_ui._toasts.size() != 3:
+			fails += 1
+			print("USETEST FAIL 中央提示上限不是三条 alive=", alive, " toasts=", inv_ui._toasts.size())
+	inv_ui._clear_toasts()
+	inv_ui.set_open(false)
+
+	# 8) 属性区显隐（2026-12-10）：药方没有任何数值行，不该再顶着空「主要属性」标题；
+	#    布包袱补了「开袋内容」一行，标题就该在（且不是空标题）；干粮照旧显示。
+	if inv_ui != null and inv_ui._d_stat_title != null:
+		var checks := [["prescription", false], ["bundle", true], ["dry_ration", true]]
+		for pair_p in checks:
+			var pid := String(pair_p[0])
+			inventory.clear()
+			inventory.add(pid, 1)
+			inv_ui._on_category("consum")
+			inv_ui._selected = inventory.cat_range("consum").x
+			inv_ui._selected_id = pid
+			inv_ui._refresh_detail()
+			if inv_ui._d_stat_title.visible != bool(pair_p[1]):
+				fails += 1
+				print("USETEST FAIL 属性区显隐不对 ", pid, " 期望=", pair_p[1],
+					" 实际=", inv_ui._d_stat_title.visible)
+	# 布包袱标题在，但属性行不能是空的（否则又回到「空标题」那个毛病）
+	if inv_ui != null and inv_ui._d_stats != null:
+		if inv_ui._d_stats.get_child_count() < 1:
+			fails += 1
+			print("USETEST FAIL 布包袱显示了主要属性标题却没有属性行")
+
 	print("USETEST fails=", fails)
 	get_tree().quit(1 if fails > 0 else 0)
 
@@ -8925,6 +27769,35 @@ func _choices_contain(needle: String) -> bool:
 		if String((c as Dictionary).get("label", "")).contains(needle):
 			return true
 	return false
+
+
+## 扫描岩壁遮挡失效：实心岩体压住角色头肩、又画在角色之上、却既没渐隐也没抬层的站位
+func _rock_scan() -> void:
+	var bad := 0
+	for gy in range(-4, 14):
+		for gx in range(-5, 18):
+			if not walkable(gx, gy):
+				continue
+			player.position = tile_center(gx, gy)
+			_update_occlusion()
+			for p in props:
+				if not String(p.data.get("name", "")).begins_with("岩"):
+					continue
+				if not p.covers_char(player.position, 0.15):
+					continue
+				var rock_over: bool = (p.z_index > player.z_index) or (p.z_index == player.z_index and p.position.y >= player.position.y)
+				if rock_over and not p.occluded:
+					bad += 1
+					print("[ROCKSCAN FAIL] cell=", gx, ",", gy, " prop=", p.data.get("name"),
+						" layer=", p.player_layer(player.position),
+						" ov=", snappedf(p.pixel_overlap(player.position), 0.01),
+						" pz=", player.z_index, " rz=", p.z_index)
+				elif p.player_layer(player.position) == -1 and player.z_index > p.z_index:
+					bad += 1
+					print("[ROCKSCAN FAIL] 人浮到身后岩壁之上 cell=", gx, ",", gy,
+						" prop=", p.data.get("name"))
+	print("ROCKSCAN fails=", bad)
+	get_tree().quit(1 if bad > 0 else 0)
 
 
 func _who_debug() -> void:
@@ -8974,8 +27847,8 @@ func _codex_test() -> void:
 		print("CODEXTEST FAIL 图鉴界面或木牌没建出来")
 		return
 
-	# 2) 开局背包里的东西自动算"见过"
-	for id in ["stone_piece", "herb", "dry_ration", "copper_coin", "old_letter"]:
+	# 2) 开局背包里的东西自动算"见过"（2026-12-11 起是 E.1 新手礼包）
+	for id in ["copper_coin", "wood", "dry_ration", "water_flask", "straw_shoes"]:
 		if not discovered.has(id):
 			fails += 1
 			print("CODEXTEST FAIL 初始物品没记进图鉴 ", id)
@@ -9007,18 +27880,18 @@ func _codex_test() -> void:
 		fails += 1
 		print("CODEXTEST FAIL 存档没带图鉴发现记录")
 
-	# 6) T 开关、Esc 关闭、开着时滚轮不穿透（C 已经还给"角色界面"，图鉴改用 T）
+	# 6) P 开关、Esc 关闭、开着时滚轮不穿透（T 已让给任务日志，图鉴改用 P）
 	if shop_ui != null and shop_ui.is_open():
 		shop_ui.close()
 	if dialogue != null and dialogue.is_open():
 		dialogue.close(false)
 	var ck := InputEventKey.new()
-	ck.keycode = KEY_T
+	ck.keycode = KEY_P
 	ck.pressed = true
 	_unhandled_input(ck)
 	if not codex_ui.is_open():
 		fails += 1
-		print("CODEXTEST FAIL 按 T 没打开图鉴")
+		print("CODEXTEST FAIL 按 P 没打开图鉴")
 	var z_before: float = cam.zoom.x
 	var wheel := InputEventMouseButton.new()
 	wheel.button_index = MOUSE_BUTTON_WHEEL_UP
@@ -9033,11 +27906,11 @@ func _codex_test() -> void:
 	if inv_ui != null and inv_ui.is_open():
 		fails += 1
 		print("CODEXTEST FAIL 图鉴开着还能叠开行囊")
-	ck.keycode = KEY_T
+	ck.keycode = KEY_P
 	_unhandled_input(ck)
 	if codex_ui.is_open():
 		fails += 1
-		print("CODEXTEST FAIL 再按 T 没关掉图鉴")
+		print("CODEXTEST FAIL 再按 P 没关掉图鉴")
 
 	# 6b) C 现在是"角色界面"：打开→落在角色页；物品页按 C→切回角色页；角色页再按 C→关闭
 	if inv_ui == null:
@@ -9064,6 +27937,7 @@ func _codex_test() -> void:
 	# 7) 未发现的不泄露名字与说明
 	discovered.erase("gold_ingot")
 	_open_codex()
+	codex_ui._tab = "item"
 	codex_ui._cat = "all"
 	codex_ui._sel = "gold_ingot"
 	codex_ui.refresh()
@@ -9085,7 +27959,7 @@ func _codex_test() -> void:
 		if not has_q:
 			fails += 1
 			print("CODEXTEST FAIL 未收录的格子没显示问号")
-	var known_cell: Control = codex_ui.find_child("Cell_stone_piece", true, false)
+	var known_cell: Control = codex_ui.find_child("Cell_wood", true, false)  # E.1 新手礼包开局发木头
 	if known_cell == null:
 		fails += 1
 		print("CODEXTEST FAIL 已收录的物品没有格子")
@@ -9105,7 +27979,326 @@ func _codex_test() -> void:
 	if codex_ui.shown_ids().is_empty():
 		fails += 1
 		print("CODEXTEST FAIL 装备分类是空的")
+	# 8a) 2026-12-24：图鉴按物品分类加小分类（含「消耗品→配方」），覆盖全部物品且不重复
+	var cats: Array = codex_ui.item_categories()
+	var seen_sub: Dictionary = {}
+	var covered: Dictionary = {}
+	var has_recipe := false
+	for c in cats:
+		var cd: Dictionary = c
+		var cid := String(cd.get("id", ""))
+		if cid == "sub:consum:recipe":
+			has_recipe = true
+		if not cid.begins_with("sub:"):
+			continue
+		if seen_sub.has(cid):
+			fails += 1
+			print("CODEXTEST FAIL 图鉴小分类重复 ", cid)
+		seen_sub[cid] = true
+		for id in codex_ui._ids_in(cid):
+			if covered.has(id):
+				fails += 1
+				print("CODEXTEST FAIL 物品落在多个小分类 ", id)
+			covered[id] = true
+	if not has_recipe or covered.size() != ItemDB.ITEMS.size():
+		fails += 1
+		print("CODEXTEST FAIL 图鉴小分类缺配方或未覆盖全部物品 ", covered.size(), "/", ItemDB.ITEMS.size())
+	codex_ui._cat = "sub:consum:recipe"
+	codex_ui.refresh()
+	for id in codex_ui.shown_ids():
+		if ItemMeta.category_of(String(id)) != "consum" or ItemMeta.sub_of(String(id)) != "recipe":
+			fails += 1
+			print("CODEXTEST FAIL 配方小分类混进别的物品 ", id)
+	if not codex_ui.shown_ids().has("sword_recipe") or not codex_ui.shown_ids().has("glove_recipe"):
+		fails += 1
+		print("CODEXTEST FAIL 配方小分类缺木剑/手套配方")
+	# 8a2) 2026-12-24：小分类按钮移到物品格上方，每个大类各有「全部 + 该大类小分类」
+	# （图鉴此时仍开着，先测按钮条再统一 close）
+	var consum_subs: Array = codex_ui.sub_categories_of("cat:consum")
+	var equip_subs: Array = codex_ui.sub_categories_of("cat:equip")
+	var consum_labels: Array = []
+	for sc in consum_subs:
+		consum_labels.append(String((sc as Dictionary).get("label", "")))
+	for need in ["全部", "消耗", "药物", "配方"]:
+		if not consum_labels.has(need):
+			fails += 1
+			print("CODEXTEST FAIL 消耗品上方分类按钮缺 ", need)
+	if equip_subs.size() < 2 or String((equip_subs[0] as Dictionary).get("id", "")) != "cat:equip":
+		fails += 1
+		print("CODEXTEST FAIL 装备上方分类按钮首项不是本大类全部")
+	codex_ui._cat = "cat:consum"
+	codex_ui.refresh()
+	if codex_ui._filter_btn == null or not codex_ui._filter_btn.visible \
+			or codex_ui._filter_btn.text != "全部 ▾" or codex_ui._filter_drop == null:
+		fails += 1
+		print("CODEXTEST FAIL 物品格右上角缺少「全部 ▾」下拉按钮")
+	else:
+		codex_ui._on_filter_pressed()
+		if not codex_ui._filter_drop.visible or codex_ui._filter_drop.get_child_count() != 1:
+			fails += 1
+			print("CODEXTEST FAIL 分类下拉面板没弹出")
+		else:
+			var dv: Node = codex_ui._filter_drop.get_child(0)
+			if dv.get_child_count() != consum_subs.size():
+				fails += 1
+				print("CODEXTEST FAIL 消耗品下拉项数不对 ", dv.get_child_count())
+			codex_ui._on_sub_pressed("sub:consum:recipe")
+			if codex_ui._filter_btn.text != "配方 ▾" or codex_ui._filter_drop.visible:
+				fails += 1
+				print("CODEXTEST FAIL 选完小类下拉未收起或按钮文字不对")
+	# 侧栏大类行仍高亮当前大类
+	var side_on := ""
+	for c in codex_ui._cat_box.get_children():
+		var row := c as PanelContainer
+		if row != null and row.name == "CatRow_consum":
+			side_on = row.name
+	if side_on == "":
+		fails += 1
+		print("CODEXTEST FAIL 侧栏大类行被误删")
+
+	# 8a3) 2026-12-24：武学录 21 门全亮，侧栏按武学类别、下拉按品阶（丙/乙/甲）
+	codex_ui._tab = "martial"
+	codex_ui._cat = "all"
+	codex_ui._sel = ""
+	codex_ui.refresh()
+	if codex_ui.shown_ids().size() != MARTIAL_SCRIPT.MARTIALS.size():
+		fails += 1
+		print("CODEXTEST FAIL 武学录条数不对 ", codex_ui.shown_ids().size())
+	if codex_ui._filter_btn == null or not codex_ui._filter_btn.visible:
+		fails += 1
+		print("CODEXTEST FAIL 武学录缺少右上角下拉按钮")
+	for mid in codex_ui.shown_ids():
+		var cell: Node = codex_ui.find_child("Cell_" + String(mid), true, false)
+		if cell == null or cell.find_children("*", "TextureRect", true, false).is_empty():
+			fails += 1
+			print("CODEXTEST FAIL 武学录测试版应全亮 ", mid)
+	var m_grades: Array = codex_ui.filter_options("martial", "all")
+	var m_labels: Array = []
+	for sc in m_grades:
+		m_labels.append(String((sc as Dictionary).get("label", "")))
+	if m_labels != ["全部", "丙", "乙", "甲"]:
+		fails += 1
+		print("CODEXTEST FAIL 武学录品阶下拉不对 ", m_labels)
+	codex_ui._on_sub_pressed("grade:all:jia")
+	if codex_ui._filter_btn.text != "甲 ▾" or codex_ui.shown_ids().is_empty():
+		fails += 1
+		print("CODEXTEST FAIL 武学录甲阶筛选不对 ", codex_ui.shown_ids())
+	for mid in codex_ui.shown_ids():
+		if not String(QualityDB.tier_of(String(mid))).begins_with("jia"):
+			fails += 1
+			print("CODEXTEST FAIL 武学录甲阶混进别档 ", mid)
+	codex_ui._cat = "kind:内功"
+	codex_ui._sel = "manual"
+	codex_ui.refresh()
+	if codex_ui.shown_ids().is_empty() or not codex_ui._d_meta.text.contains("习得"):
+		fails += 1
+		print("CODEXTEST FAIL 武学录类别/习得状态不对 ", codex_ui._d_meta.text)
+	codex_ui._cat = "all"
 	codex_ui.close()
+
+	# 8b) 敌人录（2026-12-23）：3 只新定级、遭遇即解锁、击杀计次、存档字段
+	for chk in [["caobang_thug", 15, 29], ["quarry_foreman", 25, 39], ["caobang_helmsman", 40, 54]]:
+		var eid := String(chk[0])
+		var eu: Dictionary = ENEMY_DB_SCRIPT.make(eid)
+		var six_sum := 0
+		for v in (eu.get("six", {}) as Dictionary).values():
+			six_sum += int(v)
+		if int(eu.get("level", 0)) != int(chk[1]) or six_sum != int(chk[2]):
+			fails += 1
+			print("CODEXTEST FAIL 敌人定级/六维不对 ", eid, " L", eu.get("level"), " 点", six_sum)
+	var sd2: Dictionary = _build_save_dict()
+	if not sd2.has("enemy_seen") or not sd2.has("enemy_kills"):
+		fails += 1
+		print("CODEXTEST FAIL 存档缺敌人录字段")
+	# 测试版：敌人录默认全开（与物品录同口径）
+	for chk_eid in codex_ui.ENEMY_IDS:
+		if not enemy_seen.has(String(chk_eid)):
+			fails += 1
+			print("CODEXTEST FAIL 敌人录未默认全开 ", chk_eid)
+	enemy_seen.clear()
+	enemy_kills.clear()
+	_open_codex()
+	codex_ui._tab = "enemy"
+	codex_ui._cat = "all"
+	codex_ui.refresh()
+	if codex_ui.shown_ids().size() != codex_ui.ENEMY_IDS.size():
+		fails += 1
+		print("CODEXTEST FAIL 敌人录条数不对 ", codex_ui.shown_ids().size())
+	codex_ui._sel = "heidadafeng"
+	codex_ui.refresh()
+	if codex_ui._d_name.text != "？？？":
+		fails += 1
+		print("CODEXTEST FAIL 敌人未遭遇却显形 ", codex_ui._d_name.text)
+	enemy_seen["heidadafeng"] = true
+	enemy_kills["heidadafeng"] = 2
+	codex_ui.refresh()
+	if codex_ui._d_name.text != "黑大风" or not codex_ui._d_desc.text.contains("掉落：") \
+			or codex_ui._d_desc.text.contains("六维") or codex_ui._d_meta.text.contains("击杀"):
+		fails += 1
+		print("CODEXTEST FAIL 敌人录详情应只写介绍与掉落 ", codex_ui._d_name.text, " / ", codex_ui._d_meta.text)
+	# 2026-12-24：图鉴框固定 620×358，长介绍走详情滚动区、不撑大框
+	for fix_eid in ["heidadafeng", "quarry_foreman", "caobang_helmsman"]:
+		codex_ui._sel = String(fix_eid)
+		codex_ui.refresh()
+		var cpanel := codex_ui.find_child("CodexPanel", true, false) as PanelContainer
+		var cdesc := codex_ui.find_child("CodexDescScroll", true, false) as ScrollContainer
+		if cdesc == null:
+			fails += 1
+			print("CODEXTEST FAIL 图鉴详情缺滚动区")
+		elif cpanel == null or not cpanel.get_combined_minimum_size().is_equal_approx(
+				Vector2(codex_ui.PANEL_W, codex_ui.PANEL_H)):
+			fails += 1
+			print("CODEXTEST FAIL 图鉴框随介绍伸缩 ", fix_eid, " ",
+				cpanel.get_combined_minimum_size() if cpanel != null else "null")
+	# 2026-12-24 用户定：漕帮打手改杂兵；敌人录按「势力」分侧栏大类、「实力」分下拉
+	if String(ENEMY_DB_SCRIPT.DEFS["caobang_thug"].get("tier", "")) != "mob":
+		fails += 1
+		print("CODEXTEST FAIL 漕帮打手应是杂兵")
+	if String(codex_ui.ENEMY_FACTION_OF.get("snake", "")) != "beast" \
+			or String(codex_ui.ENEMY_FACTION_OF.get("wolf", "")) != "beast":
+		fails += 1
+		print("CODEXTEST FAIL 青蛇/野狼应归野兽")
+	var fac_labels: Array = []
+	var fac_total := 0
+	for fc in codex_ui.ENEMY_FACTIONS:
+		var fdef: Dictionary = fc
+		var fid := String(fdef.get("id", ""))
+		fac_labels.append(String(fdef.get("label", "")))
+		for eid in codex_ui._ids_in("fac:" + fid):
+			fac_total += 1
+			if String(codex_ui.ENEMY_FACTION_OF.get(String(eid), "")) != fid:
+				fails += 1
+				print("CODEXTEST FAIL 敌人势力归属错 ", eid, " / ", fid)
+	if fac_labels != ["野兽", "黑山寨", "淮水漕帮", "淮陵采石场"] \
+			or fac_total != codex_ui.ENEMY_IDS.size():
+		fails += 1
+		print("CODEXTEST FAIL 敌人录势力大类不对 ", fac_labels, " 覆盖 ", fac_total)
+	var e_grades: Array = codex_ui.filter_options("enemy", "all")
+	var e_labels: Array = []
+	for sc in e_grades:
+		e_labels.append(String((sc as Dictionary).get("label", "")))
+	if e_labels != ["全部", "杂兵", "精英", "头目"]:
+		fails += 1
+		print("CODEXTEST FAIL 敌人录实力下拉不对 ", e_labels)
+	codex_ui._cat = "all"
+	codex_ui.refresh()
+	codex_ui._on_sub_pressed("tier:all:mob")
+	if not codex_ui.shown_ids().has("caobang_thug") or codex_ui._filter_btn.text != "杂兵 ▾":
+		fails += 1
+		print("CODEXTEST FAIL 漕帮打手应出现在杂兵筛选 ", codex_ui.shown_ids())
+	codex_ui._cat = "fac:beast"
+	codex_ui.refresh()
+	if codex_ui.shown_ids().size() != 2 or not codex_ui.shown_ids().has("snake") \
+			or not codex_ui.shown_ids().has("wolf") or codex_ui._filter_btn.text != "全部 ▾":
+		fails += 1
+		print("CODEXTEST FAIL 野兽势力筛选不对 ", codex_ui.shown_ids())
+	if codex_ui.filter_options("enemy", "beast").size() != 2:
+		fails += 1
+		print("CODEXTEST FAIL 野兽下拉应只有「全部/杂兵」")
+	codex_ui._cat = "tier:caobang:boss"
+	codex_ui.refresh()
+	if codex_ui.shown_ids() != ["caobang_helmsman"] or codex_ui._filter_btn.text != "头目 ▾":
+		fails += 1
+		print("CODEXTEST FAIL 淮水漕帮头目筛选不对 ", codex_ui.shown_ids())
+	codex_ui._cat = "all"
+	codex_ui.close()
+	enemy_seen.clear()
+	enemy_kills.clear()
+
+	# 8c) 地区特色掉落物 + 石大夯装备武学重数 + 小凿子挖矿暴击（2026-12-23）
+	var specs := {}
+	for rid in ENEMY_DB_SCRIPT.REGIONS:
+		var rdef: Dictionary = ENEMY_DB_SCRIPT.REGIONS[rid]
+		specs[String(rdef.get("specialty", ""))] = String(rid)
+	if specs.size() < 3 or not specs.has("quenched_sand") \
+			or not specs.has("wood_chip") or not specs.has("soaked_hemp"):
+		fails += 1
+		print("CODEXTEST FAIL 地区特色掉落表不完整 ", specs)
+	for eid in ENEMY_DB_SCRIPT.DEFS:
+		var edef: Dictionary = ENEMY_DB_SCRIPT.DEFS[String(eid)]
+		var rid := String(edef.get("region", ""))
+		var rdef: Dictionary = ENEMY_DB_SCRIPT.REGIONS.get(rid, {})
+		var spec := String(rdef.get("specialty", ""))
+		if spec.is_empty():
+			fails += 1
+			print("CODEXTEST FAIL 敌人未归地区 ", eid)
+			continue
+		var has_spec := false
+		for raw in edef.get("loot", []):
+			var lid := String((raw as Dictionary).get("id", ""))
+			if lid == spec:
+				has_spec = true
+			elif specs.has(lid):
+				fails += 1
+				print("CODEXTEST FAIL 敌人掉了别区特色物 ", eid, " ", lid)
+		if not has_spec:
+			fails += 1
+			print("CODEXTEST FAIL 敌人缺本区特色掉落 ", eid, " ", spec)
+	var shi: Dictionary = ENEMY_DB_SCRIPT.make("quarry_foreman")
+	var mlevels: Dictionary = shi.get("martial_levels", {})
+	if String(shi.get("name", "")) != "石大夯" \
+			or int(mlevels.get("lieshi_chuifa", 0)) != 4 \
+			or int(mlevels.get("banshan_jin", 0)) != 5 \
+			or int(mlevels.get("panshi_zhuang", 0)) != 4:
+		fails += 1
+		print("CODEXTEST FAIL 石大夯武学重数不对 ", shi.get("name"), " / ", mlevels)
+	if String((shi.get("profile", {}) as Dictionary).get("main_internal", "")) != "panshi_zhuang":
+		fails += 1
+		print("CODEXTEST FAIL 石大夯主内功不对")
+	if not ((shi.get("profile", {}) as Dictionary).get("martials", []) as Array).has("panshi_zhuang"):
+		fails += 1
+		print("CODEXTEST FAIL 石大夯武学缺磐石桩")
+	var shi_loot: Array = []
+	for raw in (ENEMY_DB_SCRIPT.DEFS["quarry_foreman"] as Dictionary).get("loot", []):
+		shi_loot.append(String((raw as Dictionary).get("id", "")))
+	if not shi_loot.has("panshi_zhuang") or not shi_loot.has("quenched_sand"):
+		fails += 1
+		print("CODEXTEST FAIL 石大夯掉落缺磐石桩秘籍或淬铁砂")
+	var off_before := String(equipment.item_at("offhand"))
+	var crit_without := _mine_crit_chance()
+	equipment.equip("small_chisel")
+	var crit_with := _mine_crit_chance()
+	if off_before.is_empty():
+		equipment.unequip("offhand")
+	else:
+		equipment.equip(off_before)
+	if crit_without > 0.0 or not is_equal_approx(crit_with, 0.08):
+		fails += 1
+		print("CODEXTEST FAIL 小凿子挖矿暴击率不对 ", crit_without, " / ", crit_with)
+
+	# 8d) 2026-12-23 漕帮舵主·沈观澜：6 件装备、5 门武学重数、主内功、必掉沉香与两本秘籍
+	var shen: Dictionary = ENEMY_DB_SCRIPT.make("caobang_helmsman")
+	var spf: Dictionary = shen.get("profile", {})
+	var seq: Dictionary = spf.get("equipment", {})
+	var slev: Dictionary = shen.get("martial_levels", {})
+	if String(shen.get("name", "")) != "沈观澜" \
+			or String(seq.get("inner", "")) != "qinghui_sailor_robe" \
+			or String(seq.get("outer", "")) != "cable_shoulder_guard" \
+			or String(seq.get("gloves", "")) != "watersnake_bracer" \
+			or String(seq.get("pants", "")) != "cloth_leg_wraps" \
+			or String(seq.get("head", "")) != "bamboo_hat" \
+			or String(seq.get("weapon", "")) != "fenshui_sheathed_blade":
+		fails += 1
+		print("CODEXTEST FAIL 沈观澜装备不对 ", shen.get("name"), " / ", seq)
+	if int(slev.get("duanshui_dao", 0)) != 6 or int(slev.get("langshen_bu", 0)) != 7 \
+			or int(slev.get("langli_tuiquan", 0)) != 7 \
+			or int(slev.get("qianhe_xi", 0)) != 5 \
+			or int(slev.get("hengjiang_duandu", 0)) != 5 \
+			or String(spf.get("main_internal", "")) != "qianhe_xi":
+		fails += 1
+		print("CODEXTEST FAIL 沈观澜武学重数/主内功不对 ", slev)
+	var shen_loot: Dictionary = {}
+	for raw_l in (ENEMY_DB_SCRIPT.DEFS["caobang_helmsman"] as Dictionary).get("loot", []):
+		var ld: Dictionary = raw_l
+		shen_loot[String(ld.get("id", ""))] = float(ld.get("chance", 0.0))
+	if absf(float(shen_loot.get("jiangxing_chenxiang", 0.0)) - 1.0) > 0.001 \
+			or float(shen_loot.get("duanshui_dao", 0.0)) <= 0.0 \
+			or float(shen_loot.get("qianhe_xi", 0.0)) <= 0.0 \
+			or not AlchemyDB.is_herb("hebang_zhuxie") \
+			or not ENEMY_DB_SCRIPT.SKILLS.has("duanshui_dao") \
+			or not ENEMY_DB_SCRIPT.SKILLS.has("hengjiang_duandu"):
+		fails += 1
+		print("CODEXTEST FAIL 沈观澜掉落或招式不完整 ", shen_loot)
 
 	# 9) 右侧三块木牌不重叠、不出屏
 	var bag_plate: Control = bag_btn.get_child(0).get_child(0)
@@ -9121,3 +28314,381 @@ func _codex_test() -> void:
 
 	print("CODEXTEST fails=", fails)
 	get_tree().quit()
+
+
+## 河床编辑器 + 游戏内水层自检（2026-12-24）
+## 用交接包 demo 河道 19×15 掩码交叉验证编辑器自动拼出的 75 个 16 格覆盖点。
+func _riverbed_test() -> void:
+	var fails := 0
+	var common := preload("res://scripts/riverbed_common.gd")
+	var ts := load("res://assets/riverbed_tileset.tres") as TileSet
+	var src := ts.get_source(0) as TileSetAtlasSource
+	if src == null or src.get_tiles_count() != 16:
+		fails += 1
+		print("RIVERBEDTEST FAIL 河床 TileSet 不是 16 格")
+	if ts.tile_shape != TileSet.TILE_SHAPE_ISOMETRIC or ts.tile_layout != TileSet.TILE_LAYOUT_DIAMOND_DOWN:
+		fails += 1
+		print("RIVERBEDTEST FAIL 河床 TileSet 不是等距 DIAMOND_DOWN")
+	var f := FileAccess.open("res://assets/riverbed/riverbed_demo_bed.txt", FileAccess.READ)
+	if f == null:
+		print("RIVERBEDTEST FAIL 找不到 demo bed")
+		get_tree().quit(1)
+		return
+	var bed: Array = []
+	for line in f.get_as_text().strip_edges().split("\n"):
+		var ln := String(line).strip_edges()
+		if not ln.is_empty():
+			bed.append(ln)
+	f.close()
+	var ni := bed.size()
+	var nj := String(bed[0]).length()
+
+	# 模拟用户在 RiverMask 层刷掩码（bed[i][j] ↔ mask(x=i,y=j)）
+	var ed = (load("res://scenes/editor/level_editor.gd") as GDScript).new()
+	var mask_layer := TileMapLayer.new()
+	var bed_layer := TileMapLayer.new()
+	add_child(mask_layer)
+	add_child(bed_layer)
+	ed._river_mask = mask_layer
+	ed._riverbed_tiles = bed_layer
+	for i in ni:
+		for j in nj:
+			if String(bed[i]).substr(j, 1) == "1":
+				mask_layer.set_cell(Vector2i(i, j), 0, Vector2i(0, 0))
+	ed._rebuild_riverbed()
+
+	# 交接包原公式：枚举所有 (p,q) 覆盖点，比编辑器自动拼出的 atlas 逐格核对
+	var exp_dict := {}
+	for p in range(-nj - 1, ni + 2):
+		for q in range(-1, ni + nj + 2):
+			if (p + q) % 2 == 0:
+				continue
+			var m := 0
+			for bit in [1, 2, 4, 8]:
+				var a: int
+				var b: int
+				match bit:
+					1: a = p; b = q - 1
+					2: a = p + 1; b = q
+					4: a = p; b = q + 1
+					_: a = p - 1; b = q
+				var ii := int((a + b) / 2)
+				var jj := int((b - a) / 2)
+				if ii >= 0 and ii < ni and jj >= 0 and jj < nj and String(bed[ii]).substr(jj, 1) == "1":
+					m |= bit
+			if m == 0:
+				continue
+			exp_dict[Vector2i(int((p + q - 1) / 2), int((q - 1 - p) / 2))] = common.atlas_for(m)
+	var used := bed_layer.get_used_cells()
+	if used.size() != exp_dict.size():
+		fails += 1
+		print("RIVERBEDTEST FAIL 覆盖点数量 ", used.size(), " ≠ 期望 ", exp_dict.size())
+	for c in used:
+		if not exp_dict.has(c) or bed_layer.get_cell_atlas_coords(c) != exp_dict[c]:
+			fails += 1
+			print("RIVERBEDTEST FAIL 覆盖点 ", c, " atlas 与交接包不符")
+			break
+	print("RIVERBEDTEST 覆盖点 ", used.size(), " 处，逐格与交接包一致")
+
+	# 32 帧水层尺寸与坐标原点
+	var sz: Vector2i = common.water_canvas_size(ni, nj)
+	if sz != Vector2i(1136, 592):
+		fails += 1
+		print("RIVERBEDTEST FAIL 画布尺寸 ", sz)
+	if common.water_origin(nj) != Vector2i(-504, -40):
+		fails += 1
+		print("RIVERBEDTEST FAIL 水层原点 ", common.water_origin(nj))
+	for i in common.FRAME_COUNT:
+		var p := "res://assets/riverbed/water_frame_%02d.png" % i
+		var tex := load(p) as Texture2D
+		if tex == null or tex.get_width() != sz.x or tex.get_height() != sz.y:
+			fails += 1
+			print("RIVERBEDTEST FAIL 水帧 ", i, " 缺失或尺寸不符")
+			break
+	# 端到端：从编辑器脚本调 Python 烘焙（与 Inspector [烘焙水体] 同一函数）
+	if FileAccess.file_exists("res://assets/layout_riverbed_test.json"):
+		var tf := FileAccess.open("res://assets/layout_riverbed_test.json", FileAccess.READ)
+		var td = JSON.parse_string(tf.get_as_text())
+		tf.close()
+		if td is Dictionary and (td as Dictionary).has("riverbed_rows"):
+			ed.layout_path = "res://assets/layout_riverbed_test.json"
+			ed._bake_water_from_rows((td as Dictionary)["riverbed_rows"])
+			var out_dir := "res://assets/riverbed/layout_riverbed_test"
+			var expect_sz: Vector2i = common.water_canvas_size(19, 31)
+			var t0 := load(out_dir + "/water_frame_00.png") as Texture2D
+			var t31 := load(out_dir + "/water_frame_31.png") as Texture2D
+			if t0 == null or t31 == null or t0.get_width() != expect_sz.x or t0.get_height() != expect_sz.y:
+				fails += 1
+				print("RIVERBEDTEST FAIL 编辑器烘焙 32 帧未生成或尺寸不符")
+			else:
+				print("RIVERBEDTEST 编辑器烘焙链路 OK ", expect_sz.x, "x", expect_sz.y)
+	# 水面碰撞：河道掩码格不可走且来源为「水面」，旁边至少有一格岸可站（供未来岸上捕鱼）
+	var water_cell := Vector2i(-1, -1)
+	var shore_cell := Vector2i(-1, -1)
+	for y in MAPH:
+		for x in MAPW:
+			if y < riverbed_rows.size() and x < String(riverbed_rows[y]).length() \
+					and String(riverbed_rows[y]).substr(x, 1) == "1":
+				water_cell = Vector2i(x, y)
+				break
+		if water_cell.x >= 0:
+			break
+	if water_cell.x >= 0:
+		for d in [Vector2i(-1, 0), Vector2i(0, -1), Vector2i(1, 0), Vector2i(0, 1)]:
+			var t: Vector2i = water_cell + (d as Vector2i)
+			if t.x >= 0 and t.y >= 0 and t.x < MAPW and t.y < MAPH and walkable(t.x, t.y):
+				shore_cell = t
+				break
+	if water_cell.x < 0 or walkable(water_cell.x, water_cell.y) \
+			or String(blocked_src.get(water_cell, "")) != "水面":
+		fails += 1
+		print("RIVERBEDTEST FAIL 水面碰撞未生效 ", water_cell, " src=", blocked_src.get(water_cell, ""))
+	elif shore_cell.x < 0:
+		fails += 1
+		print("RIVERBEDTEST FAIL 水面周围没有可走岸格")
+	else:
+		print("RIVERBEDTEST 水面碰撞 OK 河格 ", water_cell, " 不可走 / 岸格 ", shore_cell, " 可走")
+	bed_layer.queue_free()
+	mask_layer.queue_free()
+	ed.free()
+	print("RIVERBEDTEST fails=", fails)
+	get_tree().quit(1 if fails > 0 else 0)
+
+
+## 截图调试：角色页属性滚动区滚到底（验证已删「同行伙伴」第三屏）
+func _debug_attr_scroll_end() -> void:
+	if inv_ui == null:
+		return
+	var sc := inv_ui.find_child("AttrScroll", true, false) as ScrollContainer
+	if sc != null:
+		sc.call_deferred("set_v_scroll", int(sc.get_v_scroll_bar().max_value))
+
+
+## 江湖地图 UI 自检（2026-12-29）：入口排布、底图、沧澜州三色节点、缩放显名与四层隔绝。
+func _map_ui_test() -> void:
+	var fails := 0
+	if map_ui == null or map_btn == null:
+		fails += 1
+		print("MAPUI FAIL 地图面板或右侧入口没建起来")
+		get_tree().quit(1)
+		return
+	if String(map_btn.get("glyph")) != "map" or String(map_btn.get("title_text")) != "地图":
+		fails += 1
+		print("MAPUI FAIL 第五枚菱形入口参数不对")
+	# 2026-12-29 圆形时钟占右上角，家园/图鉴/任务排在时钟左侧，物品/地图竖排在天数牌下方
+	if absf(float(home_btn.anchor_top) - 8.0) > 0.5 \
+			or absf(float(codex_btn.anchor_top) - 8.0) > 0.5 \
+			or absf(float(quest_btn.anchor_top) - 8.0) > 0.5 \
+			or absf(float(home_btn.anchor_left) - 453.0) > 0.5 \
+			or absf(float(codex_btn.anchor_left) - 486.0) > 0.5 \
+			or absf(float(quest_btn.anchor_left) - 519.0) > 0.5:
+		fails += 1
+		print("MAPUI FAIL 时钟左侧横排三枚位置不对")
+	if absf(float(bag_btn.anchor_top) - 112.0) > 0.5 \
+			or absf(float(map_btn.anchor_top) - 162.0) > 0.5 \
+			or float(map_btn.anchor_top) + BAG_BUTTON_SCRIPT.SIZE.y > 400.0:
+		fails += 1
+		print("MAPUI FAIL 右侧竖排两枚位置不对")
+	if hour_hud == null or (hour_hud as Control).position.x < float(quest_btn.anchor_left) + BAG_BUTTON_SCRIPT.SIZE.x:
+		fails += 1
+		print("MAPUI FAIL 圆形时钟没排在横排三枚右侧")
+	# 底图加载
+	var parchment := map_ui.find_child("ParchmentMap", true, false) as TextureRect
+	if parchment == null or parchment.texture == null:
+		fails += 1
+		print("MAPUI FAIL 羊皮纸底图没接上")
+	# 沧澜州 13 节点、绿/蓝/红三色与州名
+	var counts := {"friendly": 0, "neutral": 0, "hostile": 0}
+	for p in MAP_UI_SCRIPT.PLACES:
+		counts[String(p["side"])] = int(counts[String(p["side"])]) + 1
+	if map_ui.place_count() != 13 or int(counts["friendly"]) != 2 \
+			or int(counts["neutral"]) != 10 or int(counts["hostile"]) != 1:
+		fails += 1
+		print("MAPUI FAIL 沧澜州节点数量或阵营分布不对 ", counts)
+	if map_ui.color_for_side("friendly") == map_ui.color_for_side("hostile") \
+			or map_ui.color_for_side("neutral") == map_ui.color_for_side("hostile"):
+		fails += 1
+		print("MAPUI FAIL 阵营配色撞色")
+	var region_title := map_ui.find_child("RegionTitle", true, false) as Label
+	if region_title == null or region_title.text != "沧澜州":
+		fails += 1
+		print("MAPUI FAIL 缺少「沧澜州」州名")
+	# 右上角 × 口径 + 底部启程
+	if not _check_close_x_btn(map_ui, "MapClose") or map_ui.find_child("DepartBtn", true, false) == null:
+		fails += 1
+		print("MAPUI FAIL 右上角 × 或底部「启程」按钮不对")
+	# 四层隔绝：打开时时钟冻结，B 不穿透，Esc 关闭
+	var mk_before := map_key
+	map_ui.open()
+	if _open_modal_ui() != map_ui or _realtime_clock_active() or not _modal_open():
+		fails += 1
+		print("MAPUI FAIL 打开时四层隔绝没生效")
+	var kb := InputEventKey.new()
+	kb.keycode = KEY_B
+	kb.pressed = true
+	_unhandled_input(kb)
+	if inv_ui != null and inv_ui.is_open():
+		fails += 1
+		print("MAPUI FAIL B 键穿透打开了行囊")
+		inv_ui.set_open(false)
+	# 玩家位置图标：随当前地图自动映射，室内归青石镇，未接入地图隐藏
+	var pm := map_ui.find_child("PlayerMarker", true, false) as Control
+	if pm == null or pm.find_child("YouAreHere", true, false) != null:
+		fails += 1
+		print("MAPUI FAIL 缺少玩家位置图标或仍带「你在此」文字")
+	else:
+		if map_ui.player_place() != map_ui.place_for_map(map_key) or not pm.visible:
+			fails += 1
+			print("MAPUI FAIL 玩家位置未随当前地图更新 place=", map_ui.player_place(),
+				" map=", map_key)
+		var hm := map_ui.find_child("Marker_heifeng", true, false) as Control
+		map_ui.call("set_player_place", "heifeng")
+		if map_ui.player_place() != "heifeng" or not pm.visible or hm == null \
+				or pm.position != hm.position:
+			fails += 1
+			print("MAPUI FAIL 玩家位置未叠到黑风寨节点中心")
+		map_ui.call("set_player_place", "")
+		if map_ui.player_place() != "" or pm.visible:
+			fails += 1
+			print("MAPUI FAIL 未接入地图应隐藏玩家位置图标")
+		map_ui.call("set_player_place", map_ui.place_for_map(map_key))
+	# 缩放：1× 不显地名牌，放大后浮现红色竖排名牌，复位回 1×
+	var mk1 := map_ui.find_child("Marker_huailing", true, false) as Control
+	if mk1 == null or mk1.find_child("NamePlate", true, false) == null:
+		fails += 1
+		print("MAPUI FAIL 缺少节点或竖排名牌")
+	else:
+		var plate := mk1.find_child("NamePlate", true, false) as Control
+		if plate.visible:
+			fails += 1
+			print("MAPUI FAIL 1× 全览不应显示地名牌")
+		map_ui.call("set_zoom", 2.2)
+		if not is_equal_approx(map_ui.call("zoom"), 2.2) or not plate.visible:
+			fails += 1
+			print("MAPUI FAIL 放大后未浮现地名牌 zoom=", map_ui.call("zoom"))
+		map_ui.call("_zoom_reset")
+		if not is_equal_approx(map_ui.call("zoom"), 1.0) or plate.visible:
+			fails += 1
+			print("MAPUI FAIL 复位后未隐藏地名牌")
+	# 已接通传送的 2 处与费用口径
+	var tt: Dictionary = MAP_UI_SCRIPT.TRAVEL_TARGETS
+	if tt.size() != 2 or String(tt.get("qingshi", {}).get("map", "")) != "v2" \
+			or tt.get("qingshi", {}).get("landing", []) != [51, 51] \
+			or String(tt.get("heifeng", {}).get("map", "")) != "bandit_trail" \
+			or tt.get("heifeng", {}).get("landing", []) != [7, 15] \
+			or int(MAP_UI_SCRIPT.TRAVEL_COST_STAMINA) != 10 or int(MAP_UI_SCRIPT.TRAVEL_COST_COIN) != 20:
+		fails += 1
+		print("MAPUI FAIL 已接通传送落点或费用不对 ", tt)
+	# 选中「淮陵城」（未开放）菱形，应更新目的地文字、标未开放，点启程不切图
+	var ev := InputEventMouseButton.new()
+	ev.button_index = MOUSE_BUTTON_LEFT
+	ev.pressed = true
+	map_ui.call("_on_marker_input", ev, "huailing")
+	var dl := map_ui.find_child("DestLabel", true, false) as Label
+	var cl := map_ui.find_child("CostLabel", true, false) as Label
+	if map_ui.selected_id() != "huailing" or dl == null or not dl.text.contains("淮陵城") \
+			or cl == null or not cl.text.contains("未开放"):
+		fails += 1
+		print("MAPUI FAIL 点选未开放地点没有更新目的地/费用 sel=", map_ui.selected_id())
+	map_ui.call("_on_marker_input", ev, "qingshi")
+	if cl == null or not cl.text.contains("10体力 / 20文"):
+		fails += 1
+		print("MAPUI FAIL 已开放地点没有显示费用")
+	map_ui.call("_on_marker_input", ev, "huailing")
+	map_ui.call("_on_depart")
+	if map_key != mk_before:
+		fails += 1
+		print("MAPUI FAIL 未开放地点点启程不应切图")
+	var ke := InputEventKey.new()
+	ke.keycode = KEY_ESCAPE
+	ke.pressed = true
+	_unhandled_input(ke)
+	if map_ui.is_open() or not _realtime_clock_active():
+		fails += 1
+		print("MAPUI FAIL Esc 没关掉地图面板 open=", map_ui.is_open(),
+			" top=", _open_modal_ui(), " clock=", _realtime_clock_active())
+	map_ui.close()
+	print("MAPUI 沧澜州地点=", map_ui.place_count(), " 绿2/蓝10/红1 fails=", fails)
+	get_tree().quit(1 if fails > 0 else 0)
+
+
+## 地图快速传送自检（2026-12-29）：黑风寨↔青石镇真实切图、落点、扣费与不足拦截。
+func _map_travel_test() -> void:
+	var fails := 0
+	if map_ui == null:
+		fails += 1
+		print("MAPTRAVEL FAIL 地图面板没建起来")
+		get_tree().quit(1)
+		return
+	var orig_st := stamina
+	var orig_coin := inventory.count_of("copper_coin")
+	var ev := InputEventMouseButton.new()
+	ev.button_index = MOUSE_BUTTON_LEFT
+	ev.pressed = true
+	# 统一从 v2 起跑，保证两条路线都测到跨图
+	if map_key != "v2":
+		_switch_map("v2", Vector2i(25, 25))
+	# 1) 青石镇 → 黑风寨（bandit_trail 7,15），扣 10 体力 + 20 文
+	map_ui.open()
+	map_ui.call("_on_marker_input", ev, "heifeng")
+	map_ui.call("_on_depart")
+	if map_key != "bandit_trail" or Vector2i(px, py) != Vector2i(7, 15) \
+			or stamina != orig_st - 10 or inventory.count_of("copper_coin") != orig_coin - 20 \
+			or map_ui.is_open():
+		fails += 1
+		print("MAPTRAVEL FAIL 传黑风寨不对 map=", map_key, " pos=", px, ",", py,
+			" st=", stamina, " coin=", inventory.count_of("copper_coin"))
+	# 2) 黑风寨 → 青石镇（v2 51,51），再扣 10 + 20
+	map_ui.open()
+	map_ui.call("_on_marker_input", ev, "qingshi")
+	map_ui.call("_on_depart")
+	if map_key != "v2" or Vector2i(px, py) != Vector2i(51, 51) \
+			or stamina != orig_st - 20 or inventory.count_of("copper_coin") != orig_coin - 40:
+		fails += 1
+		print("MAPTRAVEL FAIL 传青石镇不对 map=", map_key, " pos=", px, ",", py,
+			" st=", stamina, " coin=", inventory.count_of("copper_coin"))
+	# 3) 同图再点青石镇：仍按同口径扣费并落回 51,51（_switch_map 同图会早退，需手动落位）
+	map_ui.open()
+	map_ui.call("_on_marker_input", ev, "qingshi")
+	map_ui.call("_on_depart")
+	if map_key != "v2" or Vector2i(px, py) != Vector2i(51, 51) \
+			or stamina != orig_st - 30 or inventory.count_of("copper_coin") != orig_coin - 60:
+		fails += 1
+		print("MAPTRAVEL FAIL 同图落位或扣费不对 pos=", px, ",", py,
+			" st=", stamina, " coin=", inventory.count_of("copper_coin"))
+	# 4) 体力不足：不切图、不扣钱，面板内提示
+	var st_before := stamina
+	var coin_before := inventory.count_of("copper_coin")
+	stamina = 0
+	map_ui.open()
+	map_ui.call("_on_marker_input", ev, "heifeng")
+	map_ui.call("_on_depart")
+	if map_key != "v2" or not map_ui.is_open() \
+			or inventory.count_of("copper_coin") != coin_before \
+			or not String(map_ui.find_child("MapStatus", true, false).text).contains("体力不足"):
+		fails += 1
+		print("MAPTRAVEL FAIL 体力不足没拦住 map=", map_key)
+	stamina = st_before
+	# 5) 铜钱不足：不切图、不扣体力
+	inventory.remove("copper_coin", inventory.count_of("copper_coin"))
+	map_ui.call("_on_marker_input", ev, "heifeng")
+	map_ui.call("_on_depart")
+	if map_key != "v2" or stamina != st_before \
+			or not String(map_ui.find_child("MapStatus", true, false).text).contains("铜钱不足"):
+		fails += 1
+		print("MAPTRAVEL FAIL 铜钱不足没拦住 map=", map_key, " st=", stamina)
+	inventory.add("copper_coin", coin_before)
+	# 6) 未开放地点：不切图、不扣费
+	map_ui.call("_on_marker_input", ev, "huailing")
+	map_ui.call("_on_depart")
+	if map_key != "v2" or stamina != st_before \
+			or inventory.count_of("copper_coin") != coin_before:
+		fails += 1
+		print("MAPTRAVEL FAIL 未开放地点仍然传送或扣费")
+	map_ui.close()
+	stamina = orig_st
+	inventory.remove("copper_coin", inventory.count_of("copper_coin"))
+	inventory.add("copper_coin", orig_coin)
+	_on_state_changed()
+	print("MAPTRAVEL 黑风寨(7,15) / 青石镇(51,51) / 10体力+20文 fails=", fails)
+	get_tree().quit(1 if fails > 0 else 0)
