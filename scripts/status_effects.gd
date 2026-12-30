@@ -60,10 +60,35 @@ const DEFS := {
 		"def_mult": 0.5,
 		"desc": "防御 −50%",
 	},
+	# 第 9 种：火符灼烧（《招式数值表》§2.1）。用户 2026-12-06 接入火符时补，
+	# 图标 2026-12-11 换成用户手抠的火焰图（原为火符图裁切），和中毒同为 DOT 但独立显示。
+	"burn": {
+		"name": "灼烧", "dur": 3, "kind": "dot",
+		"dot": "hp_pct", "value": 0.04,
+		# 《战斗数值与机制设计》§9：灼烧 = 掉血 4% + 受到伤害 +15%（2026-12-09 补后者）。
+		"taken_mult": 1.15,
+		"desc": "每次行动损失气血上限的 4%，且受到伤害 +15%",
+	},
+	# 第 11 种：寒冷（《战斗数值与机制设计》§9：每次行动损失真气上限 ×5%，3 次）。
+	# 药酒「解状态·寒冷」早就在 item_stats 里引用了 chill，但状态表一直没这一条，
+	# 2026-12-09 按状态表补齐。图标 2026-12-11 换成用户手抠的雪花图（原暂借 internal.png）。
+	"chill": {
+		"name": "寒冷", "dur": 3, "kind": "dot",
+		"dot": "mp_pct", "value": 0.05,
+		"desc": "每次行动损失真气上限的 5%",
+	},
+	# 第 10 种：符纸（藤蔓）的「禁止移动」，《战斗数值与机制设计.md》§9：移动力归 0，2 次行动。
+	# 2026-12-09《物品总表》§3.5 符纸（藤蔓）必中附加，按文档补入。
+	# 图标 2026-12-11 换成用户手抠的绳结图（原为缠藤靴）。
+	"root": {
+		"name": "禁止移动", "dur": 2, "kind": "stat",
+		"move_zero": true,
+		"desc": "移动力归 0，无法移动（2 次行动）",
+	},
 }
 
 ## 稳定顺序：界面、自检都按这个遍历。
-const ORDER := ["poison", "bleed", "internal", "slow", "stun", "charm", "fear", "armor_break"]
+const ORDER := ["poison", "bleed", "internal", "chill", "slow", "stun", "charm", "fear", "armor_break", "burn", "root"]
 
 
 static func def_of(status_id: String) -> Dictionary:
@@ -112,6 +137,14 @@ static func apply(statuses: Array, status_id: String, opts: Dictionary = {}) -> 
 		return {"ok": false, "id": status_id, "reason": "没有这个状态"}
 
 	var will := float(opts.get("will", 10.0))
+	## 天赋免疫（百毒不侵 / 不动明王）：目标天赋带的 immune 列表命中该状态即免疫。
+	## 放在八风不动之前判，让提示能直接说清是哪一个来源在挡。
+	var immune_from: Array = opts.get("immune", [])
+	if immune_from.has(status_id):
+		return {
+			"ok": false, "id": status_id, "immune": true,
+			"reason": "天赋免疫「%s」" % String(def_of(status_id).get("name", status_id)),
+		}
 	if is_hard_cc(status_id) and will >= WILL_IMMUNE_AT:
 		return {
 			"ok": false, "id": status_id, "immune": true,
@@ -140,11 +173,12 @@ static func apply(statuses: Array, status_id: String, opts: Dictionary = {}) -> 
 	return {"ok": true, "id": status_id, "duration": dur, "refreshed": false, "reason": ""}
 
 
-## 单位开始一次行动时结算：先掉血（dot），再把所有时长 −1、清掉到期的。
-## 返回 {"damage", "ticked": [id], "expired": [id], "names": "中毒3·内伤2"}。
+## 单位开始一次行动时结算：先掉血/掉真气（dot），再把所有时长 −1、清掉到期的。
+## 返回 {"damage", "mp_loss", "ticked": [id], "expired": [id], "names": "中毒3·内伤2"}。
 ## 调用顺序很重要：dot 用「结算前」的时长算，所以先算伤害再减 1，别调反。
 static func tick(statuses: Array, unit: Dictionary) -> Dictionary:
 	var dmg := 0.0
+	var mp_loss := 0.0
 	var ticked: Array = []
 	for s in statuses:
 		var st: Dictionary = s
@@ -153,6 +187,9 @@ static func tick(statuses: Array, unit: Dictionary) -> Dictionary:
 			continue
 		if String(d["dot"]) == "hp_pct":
 			dmg += float(unit.get("hp_max", 0.0)) * float(d.get("value", 0.0))
+		elif String(d["dot"]) == "mp_pct":
+			# 寒冷：掉真气上限 ×5%（真气是独立资源，单独一路返回，不混进 damage）
+			mp_loss += float(unit.get("mp_max", 0.0)) * float(d.get("value", 0.0))
 		else:
 			dmg += float(st.get("src_atk", 0.0)) * float(d.get("value", 0.0))
 		ticked.append(String(st.get("id", "")))
@@ -167,6 +204,7 @@ static func tick(statuses: Array, unit: Dictionary) -> Dictionary:
 
 	return {
 		"damage": dmg,
+		"mp_loss": mp_loss,
 		"ticked": ticked,
 		"expired": expired,
 		"names": summary(statuses),
@@ -179,10 +217,22 @@ static func stat_mult(statuses: Array, key: String) -> float:
 	for s in statuses:
 		var d := def_of(String((s as Dictionary).get("id", "")))
 		match key:
-			"atk": m *= float(d.get("atk_mult", 1.0))
-			"def": m *= float(d.get("def_mult", 1.0))
-			"qi":  m *= float(d.get("qi_mult", 1.0))
+			"atk":  m *= float(d.get("atk_mult", 1.0))
+			"def":  m *= float(d.get("def_mult", 1.0))
+			"qi":   m *= float(d.get("qi_mult", 1.0))
+			"move": m *= 0.0 if bool(d.get("move_zero", false)) else 1.0
+			# taken：受伤倍率（灼烧 +15% 易伤），只放大「受到伤害」，不影响出手伤害。
+			"taken": m *= float(d.get("taken_mult", 1.0))
 	return m
+
+
+## 移除指定状态（秘宝铜镜清毒等外部清除用）。返回是否真的移掉了一个。
+static func remove_status(statuses: Array, status_id: String) -> bool:
+	for i in range(statuses.size() - 1, -1, -1):
+		if String((statuses[i] as Dictionary).get("id", "")) == status_id:
+			statuses.remove_at(i)
+			return true
+	return false
 
 
 ## 恐惧：只能用普攻/移动/调息。tier 传 "basic" 表示普攻（永远允许）。

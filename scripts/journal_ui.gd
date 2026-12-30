@@ -8,6 +8,10 @@ extends Control
 
 const JOURNAL_SCRIPT := preload("res://scripts/journal.gd")
 
+const FONT_SCALE := 1.25
+func _fs(size) -> int:
+	return int(round(float(size) * FONT_SCALE))
+
 const BG := Color("171512", 0.98)
 const INNER := Color("201d18")
 const PANEL := Color("24211b")
@@ -282,7 +286,7 @@ func _build_detail() -> void:
 	tb.disabled = (not tracking) and journal.tracked_count() >= JOURNAL_SCRIPT.TRACK_LIMIT
 	if tb.disabled:
 		tb.text = "追踪已满（3）"
-	tb.add_theme_font_size_override("font_size", 10)
+	tb.add_theme_font_size_override("font_size", _fs(10))
 	tb.add_theme_stylebox_override("normal", _box(Color("24211b"), EDGE, 1, 3))
 	tb.add_theme_stylebox_override("hover", _box(Color("4a4030"), GOLD, 1, 3))
 	tb.add_theme_stylebox_override("pressed", _box(Color("594933"), GOLD, 1, 3))
@@ -394,7 +398,7 @@ func _tab_button(text: String, cb: Callable) -> Button:
 	var b := Button.new()
 	b.text = text
 	b.custom_minimum_size = Vector2(48, 22)
-	b.add_theme_font_size_override("font_size", 10)
+	b.add_theme_font_size_override("font_size", _fs(10))
 	b.add_theme_stylebox_override("normal", _box(Color("24211b"), EDGE, 1, 3))
 	b.add_theme_stylebox_override("hover", _box(Color("4a4030"), Color("9d8a61"), 1, 3))
 	b.add_theme_stylebox_override("pressed", _box(Color("594933"), GOLD, 1, 3))
@@ -407,7 +411,7 @@ func _place_button(text: String) -> Button:
 	var b := Button.new()
 	b.text = text
 	b.custom_minimum_size = Vector2(0, 24)
-	b.add_theme_font_size_override("font_size", 10)
+	b.add_theme_font_size_override("font_size", _fs(10))
 	b.alignment = HORIZONTAL_ALIGNMENT_CENTER
 	b.add_theme_stylebox_override("normal", _box(Color("24211b"), EDGE, 1, 3))
 	b.add_theme_stylebox_override("hover", _box(Color("4a4030"), Color("9d8a61"), 1, 3))
@@ -420,7 +424,7 @@ func _op_button(text: String, cb: Callable) -> Button:
 	var b := Button.new()
 	b.text = text
 	b.custom_minimum_size = Vector2(48, 24)
-	b.add_theme_font_size_override("font_size", 10)
+	b.add_theme_font_size_override("font_size", _fs(10))
 	b.add_theme_stylebox_override("normal", _box(Color("24211b"), EDGE, 1, 3))
 	b.add_theme_stylebox_override("hover", _box(Color("4a4030"), GOLD, 1, 3))
 	b.add_theme_stylebox_override("pressed", _box(Color("594933"), GOLD, 1, 3))
@@ -439,7 +443,7 @@ func _hr() -> ColorRect:
 func _label(text: String, size: int, color: Color) -> Label:
 	var lb := Label.new()
 	lb.text = text
-	lb.add_theme_font_size_override("font_size", size)
+	lb.add_theme_font_size_override("font_size", _fs(size))
 	lb.add_theme_color_override("font_color", color)
 	lb.add_theme_color_override("font_outline_color", Color("100f0c"))
 	lb.add_theme_constant_override("outline_size", 2)

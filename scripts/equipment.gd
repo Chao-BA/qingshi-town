@@ -58,9 +58,95 @@ const ITEM_SLOT := {
 	# 秘宝：护身法器。铜镜照影镇宅，是青石镇里最像"镇物"的旧物。
 	# 古铜镜 2026-11-27 起直接可穿（用户定：做成秘宝，免伤 3% / 状态抗性 5%）。
 	"bronze_mirror": "relic",
+	# 古纹三足铜熏（2026-12-09《物品总表》§1.6）：同样归秘宝槽
+	"bronze_censer": "relic",
+	# good7 批（good7，2026-12-02）：山贼身上扒下来的衣裤；长鞭是牛皮软兵，走武器槽；
+	# 白玉玉牌是素面玉件，和"玉""玉平安扣"同抢两个配饰槽。
+	"bandit_coat": "outer", "bandit_pants": "pants",
+	"long_whip": "weapon", "white_jade": "acc1",
+	# good8 批（2026-12-06）：山贼刀/木弓走武器槽，铁拳套走护手槽
+	# 2026-12-17 用户改：铁制拳套从护手改成武器（护手类别本身保留，给布/木手套）。
+	"bandit_cleaver": "weapon", "wooden_bow": "weapon", "iron_gloves": "weapon",
+	# 普通葫芦（2026-12-09 §1.4）：文档归「腰间配饰」，waist 槽此前一直空着，正好给它。
+	"gourd": "waist",
+	# good9 批（2026-12-11）：捕兽叉走武器槽（长兵），兽皮外衣走外甲槽。
+	"beast_fork": "weapon", "hide_coat": "outer",
+	# 2026-12-23 漕帮线（漕帮打手/船手共用）：短褂外甲、绑腿裤子、腰带腰饰、短刀/短棍武器。
+	"cloth_short_coat": "outer", "cloth_leg_wraps": "pants",
+	"cloth_waist_belt": "waist",
+	"fen_shui_dagger": "weapon", "boat_oar_staff": "weapon",
+	# 2026-12-23 采石场把头·石大夯：皮坎肩外甲、皮裤裤子、厚皮手套护手、开山铁锤武器、小凿子副手。
+	"tanned_leather_vest": "outer", "tanned_leather_pants": "pants",
+	"thick_leather_gloves": "gloves", "iron_sledgehammer": "weapon",
+	"small_chisel": "offhand",
+	# 2026-12-23 漕帮舵主·沈观澜：青灰内甲、缆绳护肩外甲、水蟒护腕、竹编斗笠（复用）、分水连鞘刀。
+	"qinghui_sailor_robe": "inner", "cable_shoulder_guard": "outer",
+	"watersnake_bracer": "gloves", "fenshui_sheathed_blade": "weapon",
 }
 
 var slots := {}   # {slot_id: item_id}，空槽存 ""
+
+
+# ---------------- 穿戴门槛（《属性关联表》§9.1 / 《装备数值表》§5）----------------
+const QUALITY_DB := preload("res://scripts/quality_db.gd")
+
+## 武器 id → 兵器熟练度类别。§9.1 的武器门槛要按类型查（刀/枪/棍看力量，
+## 剑/弓/软兵/音律/短兵看敏捷），战斗里的「命中 +0.2 熟练度」也按这把武器的类别记。
+## 新增武器记得补一行，否则门槛会按敏捷算、熟练度也不涨。
+const WEAPON_MASTERY := {
+	"wooden_sword": "sword", "dagger": "short", "woodcutter_knife": "blade",
+	"oil_paper_umbrella": "short", "writing_brush": "short", "folding_fan": "short",
+	"long_whip": "soft", "bandit_cleaver": "blade", "wooden_bow": "bow",
+	"beast_fork": "long",   # 捕兽叉是长兵（力量系，good9 批）
+	"iron_gloves": "fist",  # 2026-12-17：铁制拳套升为武器，按拳掌类（熟练度/门槛都算拳掌）
+	"fen_shui_dagger": "short", "boat_oar_staff": "long",  # 2026-12-23 漕帮短兵/长兵
+	"iron_sledgehammer": "long",   # 2026-12-23 石大夯开山铁锤走长兵
+	"fenshui_sheathed_blade": "blade",  # 2026-12-23 沈观澜分水连鞘刀走刀法
+}
+## 力量系武器：刀 / 枪 / 棍；其余武器类型一律按敏捷。
+const STR_MASTERY := ["blade", "long"]
+
+const TIER_ORDER := ["white", "green", "blue", "purple", "orange", "red", "gold"]
+## 优/珍/极/绝/神 的六维门槛（凡、良为 0 = 无要求）。
+const REQ_SIX := [0, 0, 8, 12, 16, 20, 24]
+## 武器的兵器熟练度门槛（双门槛之一）。
+const REQ_MASTERY := [0, 0, 20, 40, 60, 80, 100]
+
+
+## 武器 → 兵器熟练度类别（非武器返回空串）。
+static func mastery_of(item_id: String) -> String:
+	return String(WEAPON_MASTERY.get(item_id, ""))
+
+
+## 这件装备的穿戴要求：{} = 无要求；否则
+## {stat, label, value, mastery, mastery_value}（mastery 只有武器才有）。
+## 凡品/良品人人可穿；优品起 武器看力量/敏捷 + 熟练度、外甲看体质、秘宝看定力，
+## 其余槽位（副手/护手/内甲/裤子/头冠/鞋子/首饰/背包）不设门槛。
+func requirement_of(item_id: String) -> Dictionary:
+	var s := slot_of(item_id)
+	if s.is_empty():
+		return {}
+	var tier := TIER_ORDER.find(QUALITY_DB.tier_of(item_id))
+	if tier < 2:
+		return {}
+	var req := {"value": int(REQ_SIX[tier])}
+	match s:
+		"weapon":
+			var m := mastery_of(item_id)
+			var str_based := STR_MASTERY.has(m)
+			req["stat"] = "strength" if str_based else "agility"
+			req["label"] = "力量" if str_based else "敏捷"
+			req["mastery"] = m
+			req["mastery_value"] = int(REQ_MASTERY[tier])
+		"outer":
+			req["stat"] = "constitution"
+			req["label"] = "体质"
+		"relic":
+			req["stat"] = "will"
+			req["label"] = "定力"
+		_:
+			return {}
+	return req
 
 func _init() -> void:
 	reset()

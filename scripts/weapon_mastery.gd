@@ -18,6 +18,10 @@ const LABELS := {
 	"short": "短兵", "bow": "弓", "soft": "软兵", "music": "音律",
 }
 
+## 熟练度无上限（《属性关联表》§0）。这里的 9999 只是防脏数据的兜底，
+## 不是成长上限；门槛（学习丙10…天100 / 装备优20…神100）只卡入门。
+const MASTERY_MAX := 9999
+
 ## 设计稿 char-preview.html 的演示开局值（其余 4 类为 0）。
 const OPENING := {
 	"blade": 10, "sword": 30, "fist": 15, "long": 5,
@@ -40,10 +44,19 @@ func value(id: String) -> int:
 	return int(values.get(id, 0))
 
 
+## 战斗累积（《属性关联表》§0「兵器熟练度成长」）：命中 +0.2 / 每场用过 +1。
+## **熟练度无上限**（门槛只是准入线，不是上限），内部按浮点存，面板与门槛仍取整。
+func add(id: String, amount: float) -> void:
+	if amount == 0.0 or not ORDER.has(id):
+		return
+	values[id] = maxf(0.0, float(values.get(id, 0.0)) + amount)
+	changed.emit()
+
+
 func set_value(id: String, v: int) -> void:
 	if not ORDER.has(id):
 		return
-	values[id] = clampi(v, 0, 100)
+	values[id] = clampi(v, 0, MASTERY_MAX)
 	changed.emit()
 
 
@@ -59,5 +72,5 @@ func from_dict(d: Dictionary) -> void:
 	reset()
 	for id in ORDER:
 		if d.has(id):
-			values[id] = clampi(int(d[id]), 0, 100)
+			values[id] = clampi(int(d[id]), 0, MASTERY_MAX)
 	changed.emit()

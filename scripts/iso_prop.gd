@@ -17,6 +17,12 @@ const HH := 16.0
 
 var data: Dictionary = {}
 var sprite: Sprite2D              # 主精灵（决定包围盒基准、数据驱动模式的唯一精灵）
+var door_sprite: Sprite2D         # 可选门子精灵（与主精灵同画布同 transform，仅门泛白/交互）
+var flame_sprite: Sprite2D        # 可选动态火焰子精灵（与主精灵同画布同 transform，8 帧循环）
+var flame_frames: int = 8
+var flame_frame_ms: float = 110.0
+var flame_elapsed: float = 0.0
+var flame_idx: int = -1
 var sprites: Array[Sprite2D] = [] # 全部精灵：预制体可含多个（如民居 = 墙体 + 屋顶）
 var cells: Array[Vector2i] = []   # footprint 占用的格（世界网格坐标）
 var open_set := {}                # 可站人的格（廊下/门洞）：不挡路，也不参与遮挡判定
@@ -35,6 +41,7 @@ var target_strength := 0.0                # 目标强度（由遮挡判定驱动
 var last_player_pos := Vector2.ZERO       # 角色世界坐标（每帧更新空洞中心）
 var hole_radius := 60.0                   # 空洞半径（逻辑像素，约1.7倍角色高）
 var occluded: bool = false
+var _affine_scale: Vector2 = Vector2.ZERO   # 非零表示精灵走等距轴仿射（非等比），scale.x/y 不能直接读
 
 # 贴图 alpha 掩膜（降采样，1 = 实心像素）：判断"这块贴图到底有没有压在角色身上"。
 #   只靠包围矩形会把大量透明区算成"遮挡"：
@@ -48,6 +55,9 @@ var mask_dims: Array = []         # 每份掩膜的 (宽, 高)（掩膜格数，
 # 交互泛光：可拾取物靠近时整体泛白（shader 内自带呼吸），与空洞互斥（同一 sprite.material）
 static var _glow_shader: Shader = null
 var glow_mat: ShaderMaterial = null
+# 2026-12-26：单精灵物件同时开 hole+glow 时，glow_mat 会覆盖掉 mats[0] 成为真正生效的
+# 材质；开启 glowHole 后，每帧把 strength/hole_px 同步给 glow_mat，让圆形渐隐与泛白描边共存。
+var _hole_on_glow: bool = false
 var name_label: Label = null              # 物件名（常显白色小字）
 var prompt_label: Label = null            # 交互提示（靠近时显示，如"按 F 拾取"）
 
@@ -80,6 +90,7 @@ func setup(d: Dictionary, anchor: Vector2i) -> void:
 	if from_prefab:
 		sprite = $Sprite
 		sprites = [sprite]
+		door_sprite = get_node_or_null("Door") as Sprite2D
 		for c in get_children():
 			if c is Sprite2D and c != sprite:
 				sprites.append(c)
@@ -99,11 +110,17 @@ func setup(d: Dictionary, anchor: Vector2i) -> void:
 		if d.has("sprite_x"):
 			# 布局快照优先：编辑器里精灵长什么样，这里就长什么样（像素级一致）。
 			# sx/sy 已包含节点内偏移 + 关卡微调，xOff 是节点相对格心的横向残差。
-			sprite.position = Vector2(float(d["sprite_x"]), float(d["sprite_y"]))
-			if d.has("sprite_msx"):
-				sprite.scale = Vector2(float(d["sprite_msx"]), float(d["sprite_msy"]))
-			disp_w = float(sprite.texture.get_width()) * absf(sprite.scale.x)
-			disp_h = float(sprite.texture.get_height()) * absf(sprite.scale.y)
+			# 2026-12-25 修：必须整块重建 Transform2D，不能只改 position/scale。
+			# _build_sprite 在 msx≠msy 时写入等距仿射剪切（a12=msx-msy），
+			# 单设 position/scale 不会清掉轴向量里的剪切，导致游戏里竖直边歪斜
+			# （茅屋木柱歪约 5°）而编辑器里的纯 scale 是正的。
+			var ssx := float(d["sprite_msx"]) if d.has("sprite_msx") else sprite.scale.x
+			var ssy := float(d.get("sprite_msy", ssx)) if d.has("sprite_msx") else sprite.scale.y
+			sprite.transform = Transform2D(
+				Vector2(ssx, 0.0), Vector2(0.0, ssy),
+				Vector2(float(d["sprite_x"]), float(d["sprite_y"])))
+			disp_w = float(sprite.texture.get_width()) * absf(ssx)
+			disp_h = float(sprite.texture.get_height()) * absf(ssy)
 		else:
 			sprite.position += Vector2(float(d.get("xOff", 0.0)), float(d.get("yOff", 0.0)))
 	else:
@@ -112,20 +129,61 @@ func setup(d: Dictionary, anchor: Vector2i) -> void:
 		if ldx != 0.0 or ldy != 0.0:
 			for s in sprites:
 				s.position += Vector2(ldx, ldy)
+	# 数据驱动模式的门子精灵：与主精灵同画布同 transform，仅门区域泛白/交互
+	#   （编辑器预制体模式则由 Door 子节点提供，见上面 from_prefab 分支）
+	if door_sprite == null and d.has("door"):
+		var dd: Dictionary = d["door"]
+		var dtex: Texture2D = load(String(dd.get("src", ""))) as Texture2D
+		if dtex != null:
+			door_sprite = Sprite2D.new()
+			door_sprite.name = "Door"
+			door_sprite.texture = dtex
+			door_sprite.centered = false
+			door_sprite.transform = sprite.transform
+			# 2026-12-25 修：门层不能 z_index=1，否则站在门前时门板会压住整个角色
+			# （角色平时 z=0；门与房子同 z=0、按子节点顺序画在墙上即可，
+			#  前后遮挡交给 y-sort 和角色抬层，门前人盖门、屋后人被门盖）。
+			door_sprite.z_index = 0
+			add_child(door_sprite)
+			sprites.append(door_sprite)
+
+	# 数据驱动模式的动态火焰子精灵（如铁火盆）：与底座同画布同 transform，
+	#   按 flame.frameMs 循环横向图集；不并入 sprites（避免参与底座的遮挡掩膜/渐隐材质）。
+	if d.has("flame"):
+		var fd: Dictionary = d["flame"]
+		var ftex: Texture2D = load(String(fd.get("sheet", ""))) as Texture2D
+		if ftex != null:
+			flame_frames = maxi(1, int(fd.get("frames", 8)))
+			flame_frame_ms = maxf(1.0, float(fd.get("frameMs", 110.0)))
+			var fw_px := float(fd.get("frameW", ftex.get_width() / flame_frames))
+			var fh_px := float(fd.get("frameH", ftex.get_height()))
+			flame_sprite = Sprite2D.new()
+			flame_sprite.name = "Flame"
+			flame_sprite.texture = ftex
+			flame_sprite.centered = false
+			flame_sprite.transform = sprite.transform
+			flame_sprite.region_enabled = true
+			flame_sprite.region_rect = Rect2(0, 0, fw_px, fh_px)
+			flame_sprite.z_index = 0
+			add_child(flame_sprite)
+			flame_idx = 0
 
 	# 径向空洞渐隐材质（hole=true 的建筑部件：墙/屋顶/巨石）
 	#   半径可逐物件配置：holeRadius（逻辑像素），默认 60 ≈ 1.7 倍角色高；
 	#   小地物（如 2×2 巨石）用较小半径，避免整块透明
 	if d.get("hole", false):
 		hole_radius = float(d.get("holeRadius", 60.0))
-		_apply_hole_material()
+		if not bool(d.get("lazy_hole", false)):
+			_apply_hole_material()
 
 	# 交互标签：物件名（常显）与交互提示（靠近时显示），白色小字挂在精灵上方
 	if d.has("label") or d.has("prompt"):
 		_build_labels(d)
 
-	# 交互泛光（与空洞互斥：共用 sprite.material）
+	# 交互泛光（与空洞共用 sprite.material：泛白着色器内含 hole_f，同步空洞参数即可共存）
 	if d.get("glow", false):
+		_hole_on_glow = bool(d.get("glowHole", false)) and bool(d.get("hole", false)) \
+			and door_sprite == null and sprites.size() == 1
 		_apply_glow_material()
 
 	# solid = true：预制体已带 StaticBody2D 时沿用；否则运行时生成 footprint 菱形碰撞体
@@ -142,28 +200,42 @@ func setup(d: Dictionary, anchor: Vector2i) -> void:
 	_build_alpha_masks()
 
 
-## 为每个精灵生成降采样 alpha 掩膜（一次性，实例化时算）
+## 同一张贴图的所有实例共用一份 alpha 掩膜（主场景上千棵远景树时避免重复 get_image）
+static var _alpha_mask_cache: Dictionary = {}
+
+
+## 为每个精灵生成降采样 alpha 掩膜（一次性，按贴图路径缓存）
 func _build_alpha_masks() -> void:
 	masks.clear()
 	mask_dims.clear()
 	for s in sprites:
+		var key := ""
+		if s != null and s.texture != null:
+			key = s.texture.resource_path
+			if key.is_empty():
+				key = "rid_%d" % s.texture.get_instance_id()
+		if _alpha_mask_cache.has(key):
+			var cached: Array = _alpha_mask_cache[key]
+			masks.append(cached[0] as PackedByteArray)
+			mask_dims.append(cached[1] as Vector2i)
+			continue
 		var img: Image = null
 		if s != null and s.texture != null:
 			img = s.texture.get_image()
-		if img == null or img.is_empty():
-			masks.append(PackedByteArray())      # 拿不到像素就退化回矩形判定
-			mask_dims.append(Vector2i.ZERO)
-			continue
-		var mw := int(ceil(float(img.get_width()) / float(MASK_STEP)))
-		var mh := int(ceil(float(img.get_height()) / float(MASK_STEP)))
 		var m := PackedByteArray()
-		m.resize(mw * mh)
-		for my in mh:
-			for mx in mw:
-				if img.get_pixel(mx * MASK_STEP, my * MASK_STEP).a > 0.35:
-					m[my * mw + mx] = 1
+		var dims := Vector2i.ZERO
+		if img != null and not img.is_empty():
+			var mw := int(ceil(float(img.get_width()) / float(MASK_STEP)))
+			var mh := int(ceil(float(img.get_height()) / float(MASK_STEP)))
+			m.resize(mw * mh)
+			for my in mh:
+				for mx in mw:
+					if img.get_pixel(mx * MASK_STEP, my * MASK_STEP).a > 0.35:
+						m[my * mw + mx] = 1
+			dims = Vector2i(mw, mh)
+		_alpha_mask_cache[key] = [m, dims]      # 拿不到像素就退化回矩形判定
 		masks.append(m)
-		mask_dims.append(Vector2i(mw, mh))
+		mask_dims.append(dims)
 
 
 ## 世界矩形里有多少比例被第 i 个精灵的"实心像素"覆盖（0..1）
@@ -180,12 +252,15 @@ func _covered_ratio(i: int, world_rect: Rect2) -> float:
 	var sy := absf(s.scale.y)
 	if sx < 0.0001 or sy < 0.0001:
 		return 0.0
-	# 世界坐标 → 贴图像素 → 掩膜格
+	# 世界坐标 → 贴图像素 → 掩膜格。用精灵局部逆变换，等比/仿射（等距两轴）都正确。
 	var step := float(MASK_STEP)
-	var x0 := (world_rect.position.x - s.global_position.x) / sx / step
-	var y0 := (world_rect.position.y - s.global_position.y) / sy / step
-	var x1 := (world_rect.end.x - s.global_position.x) / sx / step
-	var y1 := (world_rect.end.y - s.global_position.y) / sy / step
+	var inv := s.global_transform.affine_inverse()
+	var lp0 := inv * world_rect.position
+	var lp1 := inv * world_rect.end
+	var x0 := lp0.x / step
+	var y0 := lp0.y / step
+	var x1 := lp1.x / step
+	var y1 := lp1.y / step
 	var mx0 := maxi(0, int(floor(x0)))
 	var my0 := maxi(0, int(floor(y0)))
 	var mx1 := mini(dims.x - 1, int(ceil(x1)) - 1)
@@ -222,17 +297,34 @@ func _build_sprite(d: Dictionary, tex: Texture2D, multi: bool) -> void:
 	sprite.centered = false
 
 	if d.has("msx"):
-		# 解析映射模式：贴图坐标系 → 世界坐标系的仿射（轴对齐缩放+平移）
-		#   msx/msy = 贴图px → 逻辑px 的缩放；(mox,moy) = 贴图中须落在
-		#   “footprint 南顶点”（格中心 + (0,HH)）的那个点
+		# 解析映射模式：贴图坐标系 → 世界坐标系的仿射（沿等距两轴缩放+平移）
+		#   msx/msy = 沿等距轴 e1=(HW,HH) / e2=(-HW,HH) 的伸缩倍率，角度恒定。
+		#   A·e1=msx·e1、A·e2=msy·e2 → A=[[ (msx+msy)/2, msx-msy ],
+		#                                [ (msx-msy)/4, (msx+msy)/2 ]]
+		#   (mox,moy) = 贴图中须落在 footprint 南顶点（格中心+(0,HH)）的那个点；
+		#   msx==msy 时 A 退化为等比缩放，和旧公式像素级一致。
 		var msx := float(d["msx"])
 		var msy := float(d.get("msy", msx))
 		var mox := float(d.get("mox", 0.0))
 		var moy := float(d.get("moy", 0.0))
-		disp_w = tex.get_width() * msx
-		disp_h = tex.get_height() * msy
-		sprite.scale = Vector2(msx, msy)
-		sprite.position = Vector2(-mox * msx, (HH if multi else 0.0) - moy * msy)
+		var a11 := (msx + msy) / 2.0
+		var a12 := msx - msy
+		var a21 := (msx - msy) / 4.0
+		var a22 := (msx + msy) / 2.0
+		var am_x := a11 * mox + a12 * moy
+		var am_y := a21 * mox + a22 * moy
+		var anchor_y := HH if multi else 0.0
+		sprite.transform = Transform2D(
+			Vector2(a11, a21), Vector2(a12, a22),
+			Vector2(-am_x, anchor_y - am_y))
+		_affine_scale = Vector2(msx, msy)
+		# 显示包围盒取仿射后四角的跨度（挡路/渐隐/标签都用它）
+		var W := float(tex.get_width())
+		var H := float(tex.get_height())
+		var xs := [0.0, a11 * W, a12 * H, a11 * W + a12 * H]
+		var ys := [0.0, a21 * W, a22 * H, a21 * W + a22 * H]
+		disp_w = xs.max() - xs.min()
+		disp_h = ys.max() - ys.min()
 	else:
 		# 传统模式：等比缩放，底尖/底边对齐
 		disp_w = float(d["W"])
@@ -400,31 +492,89 @@ func _apply_glow_material() -> void:
 		_glow_shader.code = """
 shader_type canvas_item;
 uniform float glow : hint_range(0.0, 1.0) = 0.0;
+uniform vec2 hole_px = vec2(-99999.0);
+uniform float radius_px = 120.0;
+uniform float edge_px = 30.0;
+uniform float hole_alpha = 0.3;
+uniform float strength = 0.0;
+// 门交互泛白专用（默认全 0 时与普通物件描边完全一致）
+// 2026-12-25 改：用户只要门的边边泛白，不要整扇门变白 → fill=0，
+// 仅靠 edge_span 控制细描边宽度（贴图按 0.2266 缩小，2 纹素≈0.45 逻辑像素）。
+uniform float fill : hint_range(0.0, 1.0) = 0.0;      // 门板内部向白色混合比例（恒 0）
+uniform float wide : hint_range(0.0, 1.0) = 0.0;      // 1 = 额外采样 2×edge_span 的内轮廓
+uniform float halo : hint_range(0.0, 1.0) = 0.0;      // 门外半透明白光晕
+uniform float edge_span : hint_range(1.0, 12.0) = 1.0; // 邻域采样半径（纹素倍数）
 void fragment() {
 	vec4 col = texture(TEXTURE, UV);
 	float g = glow * (0.82 + 0.18 * sin(TIME * 3.2));
 	vec3 white = vec3(1.0, 0.99, 0.94);
 	vec2 px = TEXTURE_PIXEL_SIZE;
+	vec2 p1 = px * edge_span;
 	float a0 = col.a;
-	// 四个正方向 + 四个斜方向，取邻域最小 alpha；只要有一个方向是空的，当前像素就算轮廓
-	float an = texture(TEXTURE, UV + vec2(px.x, 0.0)).a;
-	float as_ = texture(TEXTURE, UV - vec2(px.x, 0.0)).a;
-	float ae = texture(TEXTURE, UV + vec2(0.0, px.y)).a;
-	float aw = texture(TEXTURE, UV - vec2(0.0, px.y)).a;
-	float ane = texture(TEXTURE, UV + vec2(px.x, px.y)).a;
-	float anw = texture(TEXTURE, UV + vec2(-px.x, px.y)).a;
-	float ase = texture(TEXTURE, UV + vec2(px.x, -px.y)).a;
-	float asw = texture(TEXTURE, UV + vec2(-px.x, -px.y)).a;
-	float amin = min(min(min(an, as_), min(ae, aw)), min(min(ane, anw), min(ase, asw)));
-	float edge = a0 * (1.0 - amin);          // 只有"自己不透明、邻居有空"的像素才是边
-	float k = clamp(g * edge, 0.0, 1.0);      // 内部 edge=0 → 原色；轮廓 edge=1 → 白
-	COLOR = vec4(mix(col.rgb, white, k), col.a);
+	// 四个正方向 + 四个斜方向，取邻域最小/最大 alpha；判断轮廓与外光晕
+	float an = texture(TEXTURE, UV + vec2(p1.x, 0.0)).a;
+	float as_ = texture(TEXTURE, UV - vec2(p1.x, 0.0)).a;
+	float ae = texture(TEXTURE, UV + vec2(0.0, p1.y)).a;
+	float aw = texture(TEXTURE, UV - vec2(0.0, p1.y)).a;
+	float ane = texture(TEXTURE, UV + vec2(p1.x, p1.y)).a;
+	float anw = texture(TEXTURE, UV + vec2(-p1.x, p1.y)).a;
+	float ase = texture(TEXTURE, UV + vec2(p1.x, -p1.y)).a;
+	float asw = texture(TEXTURE, UV + vec2(-p1.x, -p1.y)).a;
+	float amin1 = min(min(min(an, as_), min(ae, aw)), min(min(ane, anw), min(ase, asw)));
+	float amax1 = max(max(max(an, as_), max(ae, aw)), max(max(ane, anw), max(ase, asw)));
+	float amin2 = 0.0;
+	if (wide > 0.01) {
+		vec2 p2 = p1 * 2.0;
+		float n2 = texture(TEXTURE, UV + vec2(p2.x, 0.0)).a;
+		float s2 = texture(TEXTURE, UV - vec2(p2.x, 0.0)).a;
+		float e2 = texture(TEXTURE, UV + vec2(0.0, p2.y)).a;
+		float w2 = texture(TEXTURE, UV - vec2(0.0, p2.y)).a;
+		float ne2 = texture(TEXTURE, UV + vec2(p2.x, p2.y)).a;
+		float nw2 = texture(TEXTURE, UV + vec2(-p2.x, p2.y)).a;
+		float se2 = texture(TEXTURE, UV + vec2(p2.x, -p2.y)).a;
+		float sw2 = texture(TEXTURE, UV + vec2(-p2.x, -p2.y)).a;
+		amin2 = min(min(min(n2, s2), min(e2, w2)), min(min(ne2, nw2), min(se2, sw2)));
+	}
+	float edge = a0 * (1.0 - mix(amin1, amin2, wide)); // 只有"自己不透明、邻居有空"的像素才是边
+	float outer = clamp(amax1 - a0, 0.0, 1.0) * halo;  // 透明处紧贴门板的 1px 白晕
+	float k = clamp(g * (edge + fill * a0), 0.0, 1.0);
+	// 门层与房子共用泛白材质时，同步保留径向空洞渐隐
+	float d = distance(UV / TEXTURE_PIXEL_SIZE, hole_px);
+	float hk = smoothstep(radius_px, radius_px + edge_px, d);
+	float hole_f = mix(1.0, mix(hole_alpha, 1.0, hk), strength);
+	vec3 rgb = mix(mix(col.rgb, white, k), white, clamp(g * outer * 0.65, 0.0, 1.0));
+	float alpha = max(a0, g * outer * 0.55);
+	COLOR = vec4(rgb, alpha * hole_f);
 }
 """
-		glow_mat = ShaderMaterial.new()
-		glow_mat.shader = _glow_shader
-		glow_mat.set_shader_parameter("glow", 0.0)
-		sprite.material = glow_mat
+	# 2026-12-02 修：shader 可以共用，但每个物件必须各自建一份 material，
+	# 否则第二个带 glow 的物件（矿脉）拿不到描边高亮材质。
+	glow_mat = ShaderMaterial.new()
+	glow_mat.shader = _glow_shader
+	glow_mat.set_shader_parameter("glow", 0.0)
+	# 有门子精灵时只让门泛白；同步主精灵的空洞参数，保证角色走到屋后门也跟着淡出
+	var target_sprite: Sprite2D = door_sprite if door_sprite != null else sprite
+	if sprite.material is ShaderMaterial:
+		for uniform_name in ["radius_px", "edge_px", "hole_alpha", "strength", "hole_px"]:
+			glow_mat.set_shader_parameter(uniform_name,
+				(sprite.material as ShaderMaterial).get_shader_parameter(uniform_name))
+	if door_sprite != null:
+		# 2026-12-25：只要门边泛白，门板内部不提亮（fill=0）；edge_span=2 让描边在
+		# 0.2266 缩放下约 1 逻辑像素宽，外加一圈很淡的外光晕（不要粗白框）。
+		# 2026-12-27：1:1 原尺寸的门（如山贼茅屋二）可在 door 字典里覆盖 edge_span/wide/halo，
+		# 避免 1 纹素=1 逻辑像素时白边过粗；缺省保持原参数，不影响其它门。
+		var dd: Dictionary = data.get("door", {}) if data.get("door", {}) is Dictionary else {}
+		glow_mat.set_shader_parameter("fill", 0.0)
+		glow_mat.set_shader_parameter("wide", float(dd.get("wide", 1.0)))
+		glow_mat.set_shader_parameter("halo", float(dd.get("halo", 0.50)))
+		glow_mat.set_shader_parameter("edge_span", float(dd.get("edge_span", 2.0)))
+	target_sprite.material = glow_mat
+
+
+## 远景贴图树专用：靠近玩家时才创建空洞材质，避免上千棵树开局各建一份 ShaderMaterial。
+func ensure_hole_material() -> void:
+	if mats.is_empty() and bool(data.get("hole", false)):
+		_apply_hole_material()
 
 
 ## 径向空洞材质：以角色为中心挖一圈半透明，洞外平滑回到不透明
@@ -455,10 +605,13 @@ void fragment() {
 	# 每个精灵一份材质：空洞中心要按各自的贴图坐标换算（墙体和屋顶画布不同）
 	#   半径 uniform 用的是“贴图像素”，按该精灵的缩放折算
 	mats.clear()
-	for s in sprites:
+	for si in sprites.size():
+		var s: Sprite2D = sprites[si]
 		var m := ShaderMaterial.new()
 		m.shader = _hole_shader
 		var sc := maxf(absf(s.scale.x), 0.0001)
+		if si == 0 and _affine_scale != Vector2.ZERO:
+			sc = maxf(absf(_affine_scale.x), 0.0001)
 		m.set_shader_parameter("radius_px", hole_radius / sc)
 		m.set_shader_parameter("hole_alpha", fade_alpha)
 		m.set_shader_parameter("strength", 0.0)
@@ -469,20 +622,36 @@ void fragment() {
 
 
 func _process(delta: float) -> void:
+	# 动态火焰：按累计时间换帧（110ms/帧、8 帧循环），与建筑渐隐材质互不依赖
+	if flame_sprite != null:
+		var cycle := flame_frame_ms * float(flame_frames)
+		flame_elapsed = fmod(flame_elapsed + delta * 1000.0, cycle)
+		var idx := int(floor(flame_elapsed / flame_frame_ms)) % flame_frames
+		if idx != flame_idx:
+			flame_idx = idx
+			var fw_px := flame_sprite.region_rect.size.x
+			flame_sprite.region_rect = Rect2(idx * fw_px, 0.0, fw_px, flame_sprite.region_rect.size.y)
 	if mats.is_empty():
 		return
 	if not is_equal_approx(hole_strength, target_strength):
 		hole_strength = lerpf(hole_strength, target_strength, minf(1.0, fade_speed * delta))
 		for m in mats:
 			m.set_shader_parameter("strength", hole_strength)
+		if glow_mat != null and (door_sprite != null or _hole_on_glow):
+			glow_mat.set_shader_parameter("strength", hole_strength)
 	# 空洞中心跟随角色（按各精灵自己的贴图坐标换算）
 	#   中心抬到"身体中段"而不是脚点：角色 76px 高，以脚点为圆心只能护住小腿，
 	#   头肩正好落在洞外 → 看着就是"人还在石头后面"。抬 36px 后半径 34 的洞
 	#   从头顶到脚底都盖得住。
 	for i in sprites.size():
 		var s := sprites[i]
+		var sc := s.scale
+		if i == 0 and _affine_scale != Vector2.ZERO:
+			sc = _affine_scale
 		mats[i].set_shader_parameter("hole_px",
-			(last_player_pos + Vector2(0.0, -HOLE_LIFT) - s.global_position) / s.scale)
+			(last_player_pos + Vector2(0.0, -HOLE_LIFT) - s.global_position) / sc)
+	if glow_mat != null and (door_sprite != null or _hole_on_glow) and not mats.is_empty():
+		glow_mat.set_shader_parameter("hole_px", mats[0].get_shader_parameter("hole_px"))
 
 
 ## 角色与建筑（实体基座）的前后层关系（动态 z 排序用）

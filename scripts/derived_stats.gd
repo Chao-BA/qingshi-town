@@ -7,8 +7,9 @@ extends RefCounted
 ##   - 装备数值来自 scripts/item_stats.gd，按 EQUIP_FIELD 映射；六维本身不吃装备加成。
 ##   - 武道节点加成也并进总和（2026-11-28）：风派已点节点的 bonus 按等级累加，
 ##     由 wudao.gd 的 bonus_total 提供；没注入/没点就按 0 算。
-##   - 武学加成只吃**已习得**的（martial.learned）：养元诀 +20 真气上限、踏草步 +1 移动力。
-##     遗忘会从 learned 里移除 → 这项加成自动消失（用户 11-28 要求"遗忘连属性一起掉"）。
+##   - 武学加成只吃**已习得**的（martial.learned）：两门内功的真气/生命/防御/常识/移动力
+##     五项常驻被动并进面板；「真气回复+2」是资源字段，不进 20 项面板，另由
+##     martial_passive() 查询。遗忘会从 learned 里移除 → 加成自动消失（用户 11-28 要求）。
 ##     主动武学（青石拳/碎石剑法）没有 passive 字段，天然不加属性。
 ##   - **不接武学倍率、不接兵器熟练度**（熟练度是独立 8 项，只展示+存档）。
 ##   - 等级自动成长（2026-12-01）：每级 +30 气血 / +6 真气 / +5 攻击 / +3 防御，
@@ -33,12 +34,31 @@ const EQUIP_FIELD := {
 	"resist": "status_res", "crit_resist": "crit_res",
 }
 
+## 武器 id → 兵器熟练度 8 类（主角/敌人共用，避免各处另抄一份）。
+## 没登记的武器按拳掌算；野兽类 mastery=0，不参与此映射。
+const WEAPON_MASTERY := {
+	"wooden_sword": "sword",
+	"woodcutter_knife": "blade", "dagger": "blade",
+	"long_whip": "soft", "folding_fan": "soft",
+	"oil_paper_umbrella": "long",
+	"writing_brush": "short",
+	"iron_gloves": "fist",
+	"fen_shui_dagger": "short", "boat_oar_staff": "long",
+	"iron_sledgehammer": "long",
+	"bandit_cleaver": "blade",
+	"split_water_dagger": "short",
+	"fenshui_sheathed_blade": "blade",  # 2026-12-23 沈观澜分水连鞘刀（刀法）
+}
+
 ## 稳定顺序：界面、自检都按这个遍历（Dictionary 顺序不可靠）。
 const ORDER := [
 	"hp", "mp", "atk", "def", "damage_reduce",
 	"crit", "crit_damage", "hit", "dodge", "parry", "combo", "counter",
 	"move", "qi_speed", "status_res", "crit_res",
-	"recover", "elem_damage", "elem_res", "knowledge",
+	"recover", "knowledge",
+	# 属性伤害/抗性排在二级属性表最末两行（用户 2026-12-12 定）：
+	# 面板里数值"—"、详情走悬停；这里只占位定序，value() 仍返回 0 兼容旧调用。
+	"elem_damage", "elem_res",
 ]
 
 const LABELS := {
@@ -50,6 +70,11 @@ const LABELS := {
 	"recover": "恢复能力", "elem_damage": "属性伤害", "elem_res": "属性抗性",
 	"knowledge": "武学常识",
 }
+## 属性伤害/抗性（2026-12-12 定稿）：文档 §0 要求「按属性分池」，不是单一数值。
+## 角色页二级属性表保留这两行（金色标签、数值"—"占位），完整分池详情改为鼠标悬停看，
+## 由 inventory_ui._elem_tip_text() 从天赋亲和 + 主内功汇总逐属性生成。
+## 这里 value() 保留返回 0 只为兼容旧自检调用，不再作为面板显示来源；
+## 真值以天赋/战斗侧 affinity 字典为准。
 
 ## 百分比类的值以「百分点」存（4 表示 4%），显示时统一补 %。
 const PERCENT_IDS := [
@@ -62,11 +87,21 @@ const PERCENT_IDS := [
 ## 现在项目里还没有秘籍派生数据，先取基准 20，等用户定了修炼系统再接真值。
 const KNOWLEDGE_BASE := 20
 
-## 武学被动字段（item_stats.gd）→ 二级属性 id。只映射二级属性里真有的两项：
-## 养元诀 passive_mp=20 → 真气上限，踏草步 passive_move=1 → 移动力。
+## 武学被动字段（item_stats.gd）→ 二级属性 id。2026-12-09 按《物品总表.md》§2 +
+## 《属性关联表》§2.2 补齐两门内功的全部 5 项常驻被动：
+##   养元诀：真气+20 / 生命+30 / 防御+15 / 常识+10 / 真气回复+2
+##   踏草步：真气+20 / 生命+30 / 防御+15 / 常识+10 / 移动力+1
+## 其中「真气回复+2」文档明确不属于 20 项二级属性面板（那是六维派生的「恢复能力」），
+## 只作为战斗资源字段留在 item_stats / martial，由 martial_passive() 按需查询，不进面板。
 const MARTIAL_FIELD := {
 	"passive_mp": "mp",
+	"passive_hp": "hp",
+	"passive_def": "def",
+	"passive_knowledge": "knowledge",
 	"passive_move": "move",
+	# good9 批甲中心法副效果（2026-12-11）：会心率 / 状态抗性进面板。
+	"passive_crit": "crit",
+	"passive_resist": "status_res",
 }
 
 var _attrs              # 六维 Attributes（preload 注入）
@@ -114,19 +149,26 @@ func level_bonus(id: String) -> float:
 	return float(_level.bonus(id))
 
 
-## 已习得武学带来的加成总额。**只算 martial.learned 里的** ——
+## 已习得武学某个被动字段的总和（不局限于 20 项面板）。
+## 「真气回复+2」这类战斗资源字段走这里查，界面面板不显示。
 ## 遗忘把 id 从 learned 移除，这一项自然归零（不用另外通知谁）。
-func martial_bonus(id: String) -> float:
+func martial_passive(field: String) -> float:
 	if _martial == null:
 		return 0.0
 	var total := 0.0
 	for mid in _martial.learned:
-		for field in MARTIAL_FIELD:
-			if String(MARTIAL_FIELD[field]) != id:
-				continue
-			var v: Variant = ITEM_STATS.value(String(mid), String(field), 0)
-			if v is int or v is float:
-				total += float(v)
+		var v: Variant = ITEM_STATS.value(String(mid), field, 0)
+		if v is int or v is float:
+			total += float(v)
+	return total
+
+
+## 已习得武学对某个二级属性的加成总额：按 MARTIAL_FIELD 找对应被动字段再求和。
+func martial_bonus(id: String) -> float:
+	var total := 0.0
+	for field in MARTIAL_FIELD:
+		if String(MARTIAL_FIELD[field]) == id:
+			total += martial_passive(String(field))
 	return total
 
 

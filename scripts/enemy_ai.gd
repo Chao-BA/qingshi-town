@@ -271,10 +271,13 @@ static func _pick_skill(actor: Dictionary, skills: Array, cds: Dictionary, opts:
 			if String((s as Dictionary).get("effect", "")) != "":
 				return s
 
+	## 2026-12-09 改威力口径：按 power 挑伤害最高的招（回退旧 mul）。
 	var best: Dictionary = {}
 	for s in usable:
 		var sd: Dictionary = s
-		if best.is_empty() or float(sd.get("mul", 1.0)) > float(best.get("mul", 1.0)):
+		var p: float = float(sd.get("power", sd.get("mul", 1.0)))
+		var best_p: float = float(best.get("power", best.get("mul", 1.0))) if not best.is_empty() else -1.0
+		if best.is_empty() or p > best_p:
 			best = sd
 	return best
 

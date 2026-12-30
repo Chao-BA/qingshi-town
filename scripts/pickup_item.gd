@@ -18,13 +18,15 @@ const PIC_H := 32.0 * PIC_SCALE     # 实际屏幕高度 = 24
 const PROMPT_GAP := 6.0
 const LABEL_W := 140.0
 
+## 交互泛光：和 IsoProp 同一套「只描白轮廓、内部保持原色」shader。
+## shader 可共用，但每个实例必须各自建 ShaderMaterial（坑见 iso_prop.gd:424）。
+static var _glow_shader: Shader = null
+var glow_mat: ShaderMaterial = null
+
 var data: Dictionary = {}       # {x, y, item, prompt}
 var sprite: Sprite2D
-var shadow: Node2D
-var ring: Node2D
-var prompt_label: Label
-var _glow := 0.0
-var _pulse := 0.0
+var prompt_label: Label         # 保留变量以兼容鸭子类型接口；2026-12-12 起不再显示"按 F 采…"
+var name_label: Label           # 物件名（靠近 3 格内显示，2026-12-12 用户定：地面物只显示名字）
 
 
 func setup(cfg: Dictionary) -> void:
@@ -35,26 +37,47 @@ func setup(cfg: Dictionary) -> void:
 		push_error("采集物物品表里没有这个 id：" + id)
 		return
 
-	shadow = Shadow.new()
-	shadow.z_index = -1
-	add_child(shadow)
-
 	sprite = Sprite2D.new()
 	sprite.name = "Sprite"
 	sprite.texture = tex
 	sprite.scale = Vector2(PIC_SCALE, PIC_SCALE)
 	sprite.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-	sprite.position = Vector2(0.0, -PIC_H * 0.5)   # 底边正好落在格心上 = 长在地上
+	# 2026-12-03 用户定：物品落在**网格菱形的中间**，即把图案的不透明包围盒中心
+	# （不是底边）对齐格心。Sprite2D 默认 centered，精灵框中心就是格心；再按实际
+	# alpha 包围盒中心回推偏移，抵消 PNG 四周的透明留白（柴火图案 y=4..27 偏上）。
+	var cx := 16.0
+	var cy := 16.0
+	var img: Image = tex.get_image()
+	if img != null and img.get_width() > 0:
+		var min_x := img.get_width()
+		var max_x := -1
+		var min_y := img.get_height()
+		var max_y := -1
+		for y in range(img.get_height()):
+			for x in range(img.get_width()):
+				if img.get_pixel(x, y).a > 0.1:
+					min_x = mini(min_x, x)
+					max_x = maxi(max_x, x)
+					min_y = mini(min_y, y)
+					max_y = maxi(max_y, y)
+		if max_x >= 0:
+			cx = float(min_x + max_x + 1) * 0.5
+			cy = float(min_y + max_y + 1) * 0.5
+	sprite.position = Vector2((16.0 - cx) * PIC_SCALE, (16.0 - cy) * PIC_SCALE)
 	add_child(sprite)
 
-	ring = Ring.new()
-	ring.visible = false
-	add_child(ring)
+	# 交互泛光：靠近时才描白边，材质每个实例单独一份
+	_apply_glow_material()
 
-	prompt_label = _label(String(cfg.get("prompt", "按 F 拾取")))
-	prompt_label.position = Vector2(-LABEL_W * 0.5, -PIC_H - PROMPT_GAP - 12.0)
-	prompt_label.visible = false
-	add_child(prompt_label)
+	# 2026-12-12 用户定：地面采集物只显示名字、不再显示"按 F 采…"提示。
+	# 名字贴近精灵顶部（比原来的 prompt 低一截），靠近 3 格内由 main._update_name_labels 点亮。
+	name_label = _label(ItemDB.display_name(id))
+	name_label.position = Vector2(-LABEL_W * 0.5,
+			sprite.position.y - PIC_H * 0.5 - PROMPT_GAP)
+	name_label.visible = false
+	add_child(name_label)
+	# prompt_label 保留为 null：set_prompt 对它空操作，交互泛光仍会提示可拾取。
+	prompt_label = null
 
 
 func cell() -> Vector2i:
@@ -67,24 +90,15 @@ func set_prompt(v: bool) -> void:
 		prompt_label.visible = v
 
 
-## 地面物不做"随距离显示名字"：全图飘着六个小字太脏，
-## 走近有提示、捡完有 toast 就够了。
-func set_name_visible(_v: bool) -> void:
-	pass
+## 2026-12-12：地面物改为随距离显示名字（3 格内），不再靠"按 F 采…"提示。
+func set_name_visible(v: bool) -> void:
+	if name_label != null:
+		name_label.visible = v
 
 
 func set_glow(v: float) -> void:
-	_glow = clampf(v, 0.0, 1.0)
-	if ring != null:
-		ring.visible = _glow > 0.01
-
-
-func _process(delta: float) -> void:
-	if ring == null or not ring.visible:
-		return
-	# 呼吸：让"这里能捡"在静止画面里也看得出来，不然一株草和背景草丛没区别
-	_pulse += delta * 2.4
-	ring.modulate.a = (0.45 + 0.35 * absf(sin(_pulse))) * _glow
+	if glow_mat != null:
+		glow_mat.set_shader_parameter("glow", clampf(v, 0.0, 1.0))
 
 
 func _label(text: String) -> Label:
@@ -101,30 +115,36 @@ func _label(text: String) -> Label:
 	return lb
 
 
-## 内部类拿不到外层 const（GDScript 的限制），尺寸就地写字面量。
-## 两层：外圈淡暖光（让东西从草地里"浮"出来，走近之前也能看出这儿有货）
-##      + 内圈影子（不然像贴在纸上的贴纸）。
-class Shadow extends Node2D:
-	func _draw() -> void:
-		var base := PackedVector2Array()
-		for i in 14:
-			var a := TAU * float(i) / 14.0
-			base.append(Vector2(cos(a) * 16.0, sin(a) * 8.0))
-		draw_colored_polygon(base, Color(1.0, 0.94, 0.74, 0.13))
-
-		var sh := PackedVector2Array()
-		for i in 12:
-			var a2 := TAU * float(i) / 12.0
-			sh.append(Vector2(cos(a2) * 9.0, sin(a2) * 3.8))
-		draw_colored_polygon(sh, Color(0, 0, 0, 0.22))
-
-
-## 脚下的暖色光圈（可交互时亮起）
-class Ring extends Node2D:
-	func _draw() -> void:
-		var pts := PackedVector2Array()
-		for i in 20:
-			var a := TAU * float(i) / 20.0
-			pts.append(Vector2(cos(a) * 21.0, sin(a) * 10.0))
-		pts.append(pts[0])
-		draw_polyline(pts, Color("ffe9b0"), 1.0)
+## 交互描边材质：和 IsoProp._apply_glow_material() 同一套算法——只把轮廓像素染白，
+## 内部保持原色，shader 自带呼吸。用户 2026-12-03 明定：地面光圈去掉，改用砍树那种
+## "物的边变白"；脚下不再画任何椭圆/线圈。
+func _apply_glow_material() -> void:
+	if _glow_shader == null:
+		_glow_shader = Shader.new()
+		_glow_shader.code = """
+shader_type canvas_item;
+uniform float glow : hint_range(0.0, 1.0) = 0.0;
+void fragment() {
+	vec4 col = texture(TEXTURE, UV);
+	float g = glow * (0.82 + 0.18 * sin(TIME * 3.2));
+	vec3 white = vec3(1.0, 0.99, 0.94);
+	vec2 px = TEXTURE_PIXEL_SIZE;
+	float a0 = col.a;
+	float an = texture(TEXTURE, UV + vec2(px.x, 0.0)).a;
+	float as_ = texture(TEXTURE, UV - vec2(px.x, 0.0)).a;
+	float ae = texture(TEXTURE, UV + vec2(0.0, px.y)).a;
+	float aw = texture(TEXTURE, UV - vec2(0.0, px.y)).a;
+	float ane = texture(TEXTURE, UV + vec2(px.x, px.y)).a;
+	float anw = texture(TEXTURE, UV + vec2(-px.x, px.y)).a;
+	float ase = texture(TEXTURE, UV + vec2(px.x, -px.y)).a;
+	float asw = texture(TEXTURE, UV + vec2(-px.x, -px.y)).a;
+	float amin = min(min(min(an, as_), min(ae, aw)), min(min(ane, anw), min(ase, asw)));
+	float edge = a0 * (1.0 - amin);
+	float k = clamp(g * edge, 0.0, 1.0);
+	COLOR = vec4(mix(col.rgb, white, k), col.a);
+}
+"""
+	glow_mat = ShaderMaterial.new()
+	glow_mat.shader = _glow_shader
+	glow_mat.set_shader_parameter("glow", 0.0)
+	sprite.material = glow_mat

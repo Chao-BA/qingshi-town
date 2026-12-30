@@ -7,7 +7,9 @@ extends RefCounted
 ##   - 任务的状态/进度不从本类硬编码，而是由 main 注入 status_provider / progress_provider，
 ##     避免任务条、QuestDB、记事页各存一份真值。
 ##
-## 见闻/线索有发现制：未发现的条目不出现在列表；任务始终可见（未接/进行中/已完成）。
+## 见闻/线索有发现制：未发现的条目不出现在列表。
+## 任务：未接取（unaccepted）的也不出现在记事里（用户 2026-12-11 定）——
+## 任务要靠 NPC 头顶感叹号引导玩家去接，接了才进记事；接取/交付状态变更后即显示。
 
 signal changed
 
@@ -102,7 +104,8 @@ func is_visible(id: String) -> bool:
 	if not entries.has(id):
 		return false
 	if category_of(id) == CAT_TASK:
-		return true
+		# 未接取的任务不进记事（接了才显示）；进行中/已完成/失败都保留。
+		return status_of(id) != ST_UNACCEPTED
 	return discovered.has(id)
 
 
@@ -314,6 +317,11 @@ func reset() -> void:
 
 
 # ---------------- 静态条目 ----------------
+## ItemDB 是 preload 的脚本常量（不是实例），不能直接做 Callable 的接收者；
+## 需要"物品 id → 名字"的回调时统一用这个。
+func _item_name(id: String) -> String:
+	return ITEM_DB.display_name(id)
+
 func _seed_entries() -> void:
 	entries.clear()
 	# 任务：直接读 QuestDB，避免任务详情在两处各写一份。
@@ -322,13 +330,21 @@ func _seed_entries() -> void:
 		var q: Dictionary = QUEST_DB.QUESTS.get(qid_s, {})
 		if q.is_empty():
 			continue
-		var need: Dictionary = q.get("need", {})
-		var item_id := String(need.get("item", ""))
-		var count := int(need.get("count", 0))
+		# 2026-12-10：需求可能是好几样（木材 × 3 + 绳子 × 1），统一走 QuestDB.needs_text
+		# 2026-12-24：杀敌委托是「击杀」而非「交付」，换个说法别写成"把击杀山贼交给陈大山"
+		var needs: Array = QUEST_DB.needs_of(q)
 		var goal := ""
-		if not item_id.is_empty() and count > 0:
-			goal = "把「%s」×%d 交给%s" % [
-				ITEM_DB.display_name(item_id), count, String(q.get("turnin_name", "对方"))]
+		if not needs.is_empty():
+			var all_kill := true
+			for nd in needs:
+				if not (nd as Dictionary).has("kill"):
+					all_kill = false
+			if all_kill:
+				goal = "%s，向%s回报" % [
+					QUEST_DB.needs_text(q, Callable(self, "_item_name")), String(q.get("turnin_name", "对方"))]
+			else:
+				goal = "把「%s」交给%s" % [
+					QUEST_DB.needs_text(q, Callable(self, "_item_name")), String(q.get("turnin_name", "对方"))]
 		_add_entry(qid_s, {
 			"category": CAT_TASK,
 			"type": "主线",

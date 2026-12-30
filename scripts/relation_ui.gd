@@ -14,6 +14,10 @@ extends Control
 const REL_DATA := preload("res://scripts/relationship.gd")
 const ITEM_DB := preload("res://scripts/item_db.gd")
 
+const FONT_SCALE := 1.25
+func _fs(size) -> int:
+	return int(round(float(size) * FONT_SCALE))
+
 const BG := Color("171512", 0.98)
 const INNER := Color("201d18")
 const PANEL := Color("24211b")
@@ -175,7 +179,7 @@ func _tree_row(text: String, _indent: int, selected: bool, expandable: bool) -> 
 	ml.add_theme_constant_override("margin_left", _indent * 12)
 	ml.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	ml.add_child(row)
-	row.add_theme_font_size_override("font_size", 11)
+	row.add_theme_font_size_override("font_size", _fs(11))
 	row.add_theme_stylebox_override("normal", _box(PANEL if not selected else Color("3a3327"),
 		EDGE if not selected else GOLD, 1, 3))
 	row.add_theme_stylebox_override("hover", _box(Color("4a4030"), Color("9d8a61"), 1, 3))
@@ -344,7 +348,7 @@ func _build_detail() -> void:
 		var b := Button.new()
 		b.name = "Gift_%s" % item_id
 		b.text = "%s ×%d" % [ITEM_DB.display_name(String(item_id)), have]
-		b.add_theme_font_size_override("font_size", 10)
+		b.add_theme_font_size_override("font_size", _fs(10))
 		b.add_theme_stylebox_override("normal", _box(Color("24211b"), EDGE, 1, 3))
 		b.add_theme_stylebox_override("hover", _box(Color("4a4030"), GOLD, 1, 3))
 		b.add_theme_stylebox_override("pressed", _box(Color("594933"), GOLD, 1, 3))
@@ -367,7 +371,7 @@ func _op_button(text: String, cb: Callable) -> Button:
 	var b := Button.new()
 	b.text = text
 	b.custom_minimum_size = Vector2(48, 24)
-	b.add_theme_font_size_override("font_size", 10)
+	b.add_theme_font_size_override("font_size", _fs(10))
 	b.add_theme_stylebox_override("normal", _box(Color("24211b"), EDGE, 1, 3))
 	b.add_theme_stylebox_override("hover", _box(Color("4a4030"), GOLD, 1, 3))
 	b.add_theme_stylebox_override("pressed", _box(Color("594933"), GOLD, 1, 3))
@@ -397,7 +401,7 @@ func _hr() -> ColorRect:
 func _label(text: String, size: int, color: Color) -> Label:
 	var lb := Label.new()
 	lb.text = text
-	lb.add_theme_font_size_override("font_size", size)
+	lb.add_theme_font_size_override("font_size", _fs(size))
 	lb.add_theme_color_override("font_color", color)
 	lb.add_theme_color_override("font_outline_color", Color("100f0c"))
 	lb.add_theme_constant_override("outline_size", 2)

@@ -22,12 +22,13 @@ const OPENING := 0             # 开局陌生
 
 ## 稳定顺序：UI、自检、存档都按它遍历（Dictionary 顺序不可靠）。
 ## 以后加人物只改 ORDER + DEFS 两处。
-const ORDER := ["wangshe", "chenpopo", "laozhe"]
+const ORDER := ["wangshe", "chenpopo", "laozhe", "wufu", "leinning", "shifu", "chenDashan"]
 
 ## identity 是「阶段性文本」：下标 = 主线阶段，超出用最后一条。
 ## 树下老者按文档 §7：主线解锁后身份介绍会变动。
 ## likes 是喜好物品 id（取项目 item_db.gd 里真实存在的物品）。
-const DEFS := {
+## 旧表原件保留作备份/回滚（2026-12-14 迁 JSON）；运行时数据表是下面的 DEFS。
+const LEGACY_DEFS := {
 	"wangshe": {
 		"name": "王婶", "org": "普通居民", "portrait": "res://assets/portraits/wangshe.png",
 		"likes": ["baozi", "wine", "fine_wine"],
@@ -46,6 +47,30 @@ const DEFS := {
 		"note": "常在古树下坐着，说些没头没尾的话。",
 		"identity": ["常坐古树下的老者", "隐居的武林故人（身份已明）"],
 	},
+	"wufu": {
+		"name": "武夫", "org": "江湖武人", "portrait": "",
+		"likes": ["medicinal_wine", "fine_wine", "dry_ration"],
+		"note": "在镇南空地扎马步，见人就想切磋，下手点到为止。",
+		"identity": ["青石镇的江湖武夫"],
+	},
+	# 乐绾宁（2026-12-13）：可邀请队友（乐绾宁.md 角色卡）。立绘/头像已就位。
+	# 喜好按角色卡 §2「美食 / 酒 / 首饰」，取 item_db 里真实存在的物品：
+	#   美食 = 包子(baozi)；酒 = 望禾酒(wine)/佳酿(fine_wine)；
+	#   首饰 = 玉平安扣(jade_pendant)/安绳佩链(cord_pendant)。
+	# identity 第二段 = 入队后身份（招募成功时 advance_identity 推进）。
+	"leinning": {
+		"name": "乐绾宁", "org": "江湖武人", "age": "十八", "portrait": "res://assets/portraits/leinning.png",
+		"likes": ["baozi", "wine", "fine_wine", "jade_pendant", "cord_pendant"],
+		"note": "寄居青石镇的双马尾女子，性子开朗、爱笑，出手利落。使拳掌，一身刚猛火功。",
+		"identity": ["青石镇的江湖女子", "乐绾宁 · 同行的伙伴"],
+	},
+	# 老师傅（送礼面板上线后登记）：喜好按「认材料不认人」取三种矿石。
+	"shifu": {
+		"name": "老师傅", "org": "普通居民", "portrait": "res://assets/portraits/shifu.png",
+		"likes": ["iron_ore", "copper_ore", "spirit_stone"],
+		"note": "村东铁匠铺的老师傅，认材料不认人，最看不起花架子。",
+		"identity": ["青石镇铁匠铺的老师傅"],
+	},
 }
 
 ## 六档：范围用「上界」表示，从低到高遍历，第一个满足 value <= 上界 的就是当前档。
@@ -63,7 +88,24 @@ const TIERS := [
 const GIFT_LIKE := 12
 const GIFT_MISS := 3
 
-## id -> {v: 好感, d: 是否已发现, s: 身份阶段}
+## 运行时人物表：从 data/npcs.json 加载，类首次加载即就绪；失败回退旧表。
+const DEFS_PATH := "res://data/npcs.json"
+static var DEFS: Dictionary = _load_defs()
+
+static func _load_defs() -> Dictionary:
+	var f := FileAccess.open(DEFS_PATH, FileAccess.READ)
+	if f == null:
+		push_warning("relationship: 打不开 %s，回退旧表（%d 条）" % [DEFS_PATH, LEGACY_DEFS.size()])
+		return LEGACY_DEFS.duplicate(true)
+	var parsed: Variant = JSON.parse_string(f.get_as_text())
+	f.close()
+	if typeof(parsed) != TYPE_DICTIONARY or (parsed as Dictionary).is_empty():
+		push_warning("relationship: %s 解析失败/空表，回退旧表" % DEFS_PATH)
+		return LEGACY_DEFS.duplicate(true)
+	return parsed
+
+## id -> {v: 好感, d: 是否已发现, s: 身份阶段, r: 信赖奖励已领位掩码}
+## r 的每一位对应 data/npc_interact.json 里该人 perks 数组的下标，送礼跨档时由 main 领奖。
 var _data: Dictionary = {}
 
 
@@ -74,7 +116,7 @@ func _init() -> void:
 func reset() -> void:
 	_data.clear()
 	for id in ORDER:
-		_data[id] = {"v": OPENING, "d": false, "s": 0}
+		_data[id] = {"v": OPENING, "d": false, "s": 0, "r": 0}
 	changed.emit()
 
 
@@ -223,13 +265,31 @@ func gift(id: String, item_id: String) -> Dictionary:
 	return out
 
 
+## 信赖奖励领取状态：第 idx 条 perks 是否已领（跨档时由 main 调 mark_reward 并给物品）。
+func reward_claimed(id: String, idx: int) -> bool:
+	if not _data.has(id) or idx < 0 or idx >= 32:
+		return false
+	return (int(_data[id]["r"]) & (1 << idx)) != 0
+
+
+## 标记已领，返回 true 表示这次是真的新领（重复调用不再发奖励）。
+func mark_reward(id: String, idx: int) -> bool:
+	if reward_claimed(id, idx):
+		return false
+	if not _data.has(id) or idx < 0 or idx >= 32:
+		return false
+	_data[id]["r"] = int(_data[id]["r"]) | (1 << idx)
+	changed.emit()
+	return true
+
+
 ## ---------------- 存档 ----------------
 
 func to_dict() -> Dictionary:
 	var d: Dictionary = {}
 	for id in ORDER:
 		var e: Dictionary = _data[id]
-		d[id] = {"v": int(e["v"]), "d": bool(e["d"]), "s": int(e["s"])}
+		d[id] = {"v": int(e["v"]), "d": bool(e["d"]), "s": int(e["s"]), "r": int(e.get("r", 0))}
 	return d
 
 
@@ -242,5 +302,6 @@ func from_dict(d: Dictionary) -> void:
 			"v": clampi(int(e.get("v", OPENING)), MIN, MAX),
 			"d": bool(e.get("d", false)),
 			"s": maxi(0, int(e.get("s", 0))),
+			"r": maxi(0, int(e.get("r", 0))),
 		}
 	changed.emit()

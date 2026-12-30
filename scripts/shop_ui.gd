@@ -1,10 +1,11 @@
 extends CanvasLayer
-## 王婶的铺子 · 独立商店界面。
+## 商店界面（按商人分化：王婶杂货铺 / 陈婆婆医馆 / 老师傅铁匠铺）。
 ## 旧做法是把商品塞进对话选项，7 件货一多就超出对话框、看不到图标也看不到价。
 ## 这里做成和行囊同风格的全屏面板：左边买货（图标+名称+价格），右边卖货（图标+数量+单价），
 ## 顶部铜钱数、底部状态条。买卖结算通过信号交回 main，界面只负责显示与点击。
 ##
-## 数据接口：open(inv, stock, sell_order) 由 main 调用；buy_requested/sell_requested 由 main 接。
+## 数据接口：open(inv, stock, sell_order, title, greet, sell_head) 由 main 调用；
+## 后三个可省（省了就是旧行为：王婶的铺子）。buy_requested/sell_requested 由 main 接。
 
 signal buy_requested(id: String)
 signal sell_requested(id: String)
@@ -12,7 +13,9 @@ signal closed
 
 const ICON_SIZE := 30.0
 const CARD_W := 172.0
-const CARD_H := 52.0
+## 卡片高度 2026-12-10 由 52 收到 48、面板 344 抬到 372：买货区一屏 4 行 × 2 列，
+## 原来第 4 行只露半截（水壶/望禾酒被切掉一半），货少了反而更显眼。
+const CARD_H := 48.0
 
 const BG := Color("171512", 0.98)
 const INNER := Color("201d18")
@@ -28,10 +31,18 @@ var inventory: Inventory
 var _stock: Array = []          # 可买 id 列表
 var _sell_order: Array = []     # 可卖 id 列表
 var _open := false
+## 每日限购数据提供者：func(item_id) -> {"cap":int, "bought":int}。
+## 由 main 接线；不设（老调用/自检）则 cap=0 = 不限购，退回只显示价格。
+var _quota_provider: Callable = Callable()
 
 var _coins: Label
 var _status: Label
 var _buy_hint: Label
+var _title: Label            # 顶部店名（按商人换：王婶的杂货铺 / 陈婆婆的医馆 / 老师傅的铁匠铺）
+var _sell_head: Label        # 右侧卖货区标题（按店换主收品类）
+var _def_title := "王婶的杂货铺"
+var _def_greet := "王婶：看上什么了？山货我也收。"
+var _def_sell_head := "— 卖 · 你身上的山货 —"
 var _buy_cards: Array = []      # 每格 {"panel","card","icon","name","price","id"}
 var _sell_cards: Array = []     # 每格 {"panel","button","icon","name","price","count","id"}
 
@@ -51,17 +62,30 @@ func is_open() -> bool:
 
 
 ## stock/sell_order 可省：省略时从 ItemDB 的 buy_price/sell_price 推默认序。
-func open(inv: Inventory, stock: Array, sell_order: Array) -> void:
+## title/greet/sell_head 也省得掉 —— 省了就是「王婶的杂货铺」的旧样子，
+## 自检和老的 open(inv, stock, order) 调用不用改。
+func open(inv: Inventory, stock: Array, sell_order: Array,
+		title: String = "", greet: String = "", sell_head: String = "") -> void:
 	inventory = inv
 	_stock = stock.duplicate()
 	_sell_order = sell_order.duplicate()
+	if title != "":
+		_def_title = title
+	if greet != "":
+		_def_greet = greet
+	if sell_head != "":
+		_def_sell_head = sell_head
+	if _title != null:
+		_title.text = _def_title
+	if _sell_head != null:
+		_sell_head.text = _def_sell_head
 	_open = true
 	visible = true
 	_hide_confirm()
 	if not inventory.changed.is_connected(_refresh):
 		inventory.changed.connect(_refresh)
 	_refresh()
-	_status.text = "王婶：看上什么了？"
+	_status.text = _def_greet
 
 
 func close() -> void:
@@ -73,6 +97,25 @@ func close() -> void:
 
 func set_status(msg: String) -> void:
 	_status.text = msg
+
+
+## 接线每日限购数据提供者。provider: func(item_id) -> {"cap":int, "bought":int}。
+## main 在 open 之后调一次；买货后靠 inventory.changed 触发 _refresh 自动更新。
+func set_quota_provider(provider: Callable) -> void:
+	_quota_provider = provider
+	# open() 里 _refresh() 先于接线跑过一次，接上后立刻重刷，否则首次渲染拿不到限购数据。
+	if _open:
+		_refresh()
+
+
+## 把购买列表滚到第 index 件附近（调试/截图用：一次性商品排在货单后面）。
+func set_buy_scroll(index: int) -> void:
+	var scroll: ScrollContainer = get_node_or_null("ShopRoot/CenterContainer/ShopPanel/MarginContainer/VBoxContainer/HBoxContainer/BuySide/BuyScroll") as ScrollContainer
+	if scroll == null:
+		scroll = find_child("BuyScroll", true, false) as ScrollContainer
+	if scroll != null:
+		scroll.scroll_vertical = maxi(0, index / 2) * 66
+	_refresh()
 
 
 # ---------------- 界面搭建 ----------------
@@ -95,7 +138,7 @@ func _build_ui() -> void:
 
 	var panel := PanelContainer.new()
 	panel.name = "ShopPanel"
-	panel.custom_minimum_size = Vector2(600, 344)
+	panel.custom_minimum_size = Vector2(600, 372)
 	panel.add_theme_stylebox_override("panel", _box(BG, GOLD, 2, 4))
 	center.add_child(panel)
 
@@ -114,17 +157,19 @@ func _build_ui() -> void:
 	var top := HBoxContainer.new()
 	top.custom_minimum_size = Vector2(0, 28)
 	top.add_theme_constant_override("separation", 8)
-	var title := _label("王婶的铺子", 16, GOLD)
-	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	top.add_child(title)
+	_title = _label(_def_title, 16, GOLD)
+	_title.name = "ShopTitle"
+	_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	top.add_child(_title)
 	_coins = _label("铜钱 0 文", 12, GOLD)
 	top.add_child(_coins)
 	var close_btn := Button.new()
 	close_btn.name = "ShopClose"
-	close_btn.text = "离开"
-	close_btn.custom_minimum_size = Vector2(52, 24)
-	close_btn.add_theme_font_size_override("font_size", 11)
-	close_btn.add_theme_stylebox_override("normal", _box(Color("3a3327"), GOLD, 1, 3))
+	close_btn.text = "×"
+	close_btn.custom_minimum_size = Vector2(28, 26)
+	close_btn.focus_mode = Control.FOCUS_NONE
+	close_btn.add_theme_font_size_override("font_size", 14)
+	close_btn.add_theme_stylebox_override("normal", _box(Color("24211b"), Color("4b4438"), 1, 3))
 	close_btn.add_theme_stylebox_override("hover", _box(Color("4a4030"), GOLD, 1, 3))
 	close_btn.add_theme_color_override("font_color", TEXT)
 	close_btn.pressed.connect(_on_close)
@@ -244,10 +289,12 @@ func _build_buy_side() -> Control:
 	var head := _label("— 买 · 铺子里的货 —", 12, GOLD)
 	head.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	v.add_child(head)
-
 	var scroll := ScrollContainer.new()
 	scroll.name = "BuyScroll"
-	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	# 高度锁成「正好 4 行」（4×48 + 3×5 = 207）：多出来的货靠滚轮翻，
+	# 不再露第 5 行的半截 —— 2026-12-10 截图里那一截很难看。
+	scroll.custom_minimum_size = Vector2(0, 207)
+	scroll.size_flags_vertical = Control.SIZE_FILL
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_SHOW_NEVER
 	v.add_child(scroll)
@@ -258,9 +305,10 @@ func _build_buy_side() -> Control:
 	grid.add_theme_constant_override("v_separation", 5)
 	scroll.add_child(grid)
 
-	# 按货单最大可能长度建卡片，刷新时只改内容。当前 31 件货，留到 40 张余量。
+	# 按货单最大可能长度建卡片，刷新时只改内容。2026-12-06 good8 批 11 件进货后
+	# 货单到 46 件，池子从 40 提到 56（留 10 张余量），否则多出来的货没有卡片可显示。
 	# 货一多这里就会撑破（SHOPTEST 有"卡片池不够"的断言兜底），加货时记得同步。
-	for i in 40:
+	for i in 56:
 		var b := _make_buy_card()
 		grid.add_child(b["panel"])
 		_buy_cards.append(b)
@@ -321,13 +369,16 @@ func _build_sell_side() -> Control:
 	v.add_theme_constant_override("separation", 5)
 	m.add_child(v)
 
-	var head := _label("— 卖 · 你身上的山货 —", 12, GOLD)
-	head.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	v.add_child(head)
+	_sell_head = _label(_def_sell_head, 12, GOLD)
+	_sell_head.name = "SellHead"
+	_sell_head.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	v.add_child(_sell_head)
 
 	var scroll := ScrollContainer.new()
 	scroll.name = "SellScroll"
-	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	# 同买侧：正好 5 行（5×44 + 4×4 = 236），不露第 6 张卡的半截
+	scroll.custom_minimum_size = Vector2(0, 236)
+	scroll.size_flags_vertical = Control.SIZE_FILL
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_SHOW_NEVER
 	v.add_child(scroll)
@@ -410,7 +461,9 @@ func _refresh() -> void:
 	if _buy_hint != null:
 		_buy_hint.text = ("共 %d 件 · 滚轮上下翻看" % _stock.size()) if _stock.size() > 8 else ""
 
-	# 买货：全部货都摆出来（含买不起的，置灰让人知道有这个东西），已买的显示"已购"
+	# 买货：全部货都摆出来（含买不起的，置灰让人知道有这个东西）。
+	# 2026-12-13：原先用「背包里有没有」判已购并锁死，误伤开局直发 / 采集物；
+	# 改成按品阶的每日限购 —— 显示当日剩余（如「余 3/5 · 21 文」），买满「明日再来」并置灰。
 	for i in _buy_cards.size():
 		var b: Dictionary = _buy_cards[i]
 		var panel: PanelContainer = b["panel"]
@@ -421,21 +474,36 @@ func _refresh() -> void:
 		var id: String = String(_stock[i])
 		b["id"] = id
 		var price := ItemDB.buy_price(id)
-		var owned := inventory.count_of(id) > 0
+		# 每日限购：provider 给出 cap/bought；没接 provider 的老调用按「不限购」处理。
+		var cap := 0
+		var bought := 0
+		var once := false
+		if _quota_provider.is_valid():
+			var q: Dictionary = _quota_provider.call(id)
+			cap = int(q.get("cap", 0))
+			bought = int(q.get("bought", 0))
+			once = bool(q.get("once", false))
+		var sold_out := cap > 0 and bought >= cap
 		b["icon"].texture = ItemDB.icon(id)
 		var nm := ItemDB.display_name(id)
 		var qsuffix := QualityDB.grade_suffix(id)
 		b["name"].text = nm + qsuffix
 		b["name"].add_theme_color_override("font_color", QualityDB.color_of(id))
-		b["price"].text = ("已购" if owned else "%d 文" % price)
-		b["price"].add_theme_color_override("font_color", DIM if owned else (GOLD if coin >= price else RED))
+		if sold_out:
+			# 一次性商品买过就永久售罄；每日限购买满才是「明日再来」。
+			b["price"].text = "售罄" if once else "明日再来"
+		elif cap > 0:
+			b["price"].text = "余 %d/%d · %d 文" % [cap - bought, cap, price]
+		else:
+			b["price"].text = "%d 文" % price
+		b["price"].add_theme_color_override("font_color", DIM if sold_out else (GOLD if coin >= price else RED))
 		# 卡片边框按品质（凡品/武学保留默认边）
 		var qb := SLOT_BORDER
 		if QualityDB.has_quality(id) and QualityDB.tier_of(id) != QualityDB.DEFAULT_TIER:
 			qb = QualityDB.color_of(id)
 		panel.add_theme_stylebox_override("panel", _box(SLOT_BG, qb, 1, 3))
 		var btn: Button = b["button"]
-		btn.disabled = owned or coin < price
+		btn.disabled = sold_out or coin < price
 		# 不 bind id：卡片复用时绑的参数会停留在第一次的 id；handler 现读 b["id"]
 		if not btn.pressed.is_connected(_on_buy_pressed):
 			btn.pressed.connect(_on_buy_pressed.bind(b))

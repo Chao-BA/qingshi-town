@@ -28,6 +28,7 @@ const PANEL_H := 330.0
 
 var inventory: Inventory
 var quests: Dictionary = {}     # 直接持有 main 的那份字典（引用），状态一变这里就能读到
+var kills: Dictionary = {}      # 直接持有 main.enemy_kills（引用）：击杀类任务进度与敌人录同源
 
 var _open := false
 var _sel := ""                  # 当前选中的任务 id
@@ -62,9 +63,10 @@ func selected_id() -> String:
 	return _sel
 
 
-func open(inv: Inventory, state: Dictionary) -> void:
+func open(inv: Inventory, state: Dictionary, kill_counts: Dictionary = {}) -> void:
 	inventory = inv
 	quests = state
+	kills = kill_counts
 	_open = true
 	visible = true
 	if inventory != null and not inventory.changed.is_connected(_refresh):
@@ -81,11 +83,11 @@ func close() -> void:
 	closed.emit()
 
 
-func toggle(inv: Inventory, state: Dictionary) -> void:
+func toggle(inv: Inventory, state: Dictionary, kill_counts: Dictionary = {}) -> void:
 	if _open:
 		close()
 	else:
-		open(inv, state)
+		open(inv, state, kill_counts)
 
 
 # ---------------- 界面搭建 ----------------
@@ -148,6 +150,18 @@ func _build_header() -> Control:
 	_count_lb = _label("", 10, DIM)
 	_count_lb.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	bar.add_child(_count_lb)
+	# 2026-12-23 用户定全局口径：页面退出按钮一律右上角「×」
+	var close_btn := Button.new()
+	close_btn.name = "QuestClose"
+	close_btn.text = "×"
+	close_btn.custom_minimum_size = Vector2(28, 26)
+	close_btn.focus_mode = Control.FOCUS_NONE
+	close_btn.add_theme_font_size_override("font_size", 14)
+	close_btn.add_theme_stylebox_override("normal", _box(Color("24211b"), Color("4b4438"), 1, 3))
+	close_btn.add_theme_stylebox_override("hover", _box(Color("4a4030"), GOLD, 1, 3))
+	close_btn.add_theme_color_override("font_color", TEXT)
+	close_btn.pressed.connect(close)
+	bar.add_child(close_btn)
 	return bar
 
 
@@ -263,7 +277,10 @@ func _refresh() -> void:
 		c.queue_free()
 	_rows.clear()
 
-	var count_of := func(item: String) -> int: return 0 if inventory == null else inventory.count_of(item)
+	var count_of := func(item: String) -> int:
+		if item.begins_with("kill:"):
+			return int(kills.get(item.substr(5), 0))
+		return 0 if inventory == null else inventory.count_of(item)
 	var state_of := func(qid: String) -> int: return int(quests.get(qid, QuestDB.Q0))
 
 	for qid in QuestDB.ORDER:
@@ -367,16 +384,16 @@ func _refresh_detail(count_of: Callable) -> void:
 	var turnin := String(q.get("turnin_name", giver))
 	_d_meta.text = "%s　·　委托人 %s" % [String(STATUS_TEXT.get(st, "")), giver]
 
-	var need: Dictionary = q.get("need", {})
-	var need_id := String(need.get("item", ""))
-	var need_n := int(need.get("count", 1))
+	# 需求可能是好几样（2026-12-10「一副新手套」要木材 × 3 + 绳子 × 1），统一走 QuestDB
+	var needs: Array = QuestDB.needs_of(q)
+	var sum := QuestDB.progress_sum(q, count_of)
 	if st == QuestDB.Q0:
 		_d_need.text = "尚未接取。去找%s打听一下。" % giver
 	elif st == QuestDB.Q2:
 		_d_need.text = "已交给%s。" % turnin
-	elif need_id != "":
-		_d_need.text = "%s × %d　（现有 %d）" % [
-			ItemDB.display_name(need_id), need_n, int(count_of.call(need_id))]
+	elif not needs.is_empty():
+		_d_need.text = "%s　（现有 %d）" % [
+			QuestDB.needs_text(q, Callable(self, "_item_name")), int(sum["cur"])]
 	else:
 		_d_need.text = "——"
 
@@ -392,6 +409,10 @@ func _refresh_detail(count_of: Callable) -> void:
 	if hint != "":
 		note += ("\n\n" if note != "" else "") + hint
 	_d_note.text = note
+
+
+func _item_name(id: String) -> String:
+	return ItemDB.display_name(id)
 
 
 # ---------------- 交互 ----------------

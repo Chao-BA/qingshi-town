@@ -8,9 +8,9 @@ extends CanvasLayer
 
 signal pressed
 
-## 牌子整体缩放：绘制仍按 DESIGN 坐标系写，_draw 里一次缩放带过去，
-## 图标 / 菱形边框 / 文字位置一起收小，不用逐个数改。
-const SCALE := 0.8
+## 牌子整体缩放（2026-12-29 按参考图比例收小）：绘制仍按 DESIGN 坐标系写，
+## _draw 里一次缩放带过去，图标 / 菱形边框 / 文字位置一起收小，不用逐个数改。
+const SCALE := 0.5
 const DESIGN := Vector2(58.0, 88.0)
 const SIZE := Vector2(58.0, 88.0) * SCALE
 const SHOW_BADGE := false   ## 红色数量角标默认关掉；改回 true 即可恢复
@@ -18,7 +18,8 @@ const SHOW_BADGE := false   ## 红色数量角标默认关掉；改回 true 即�
 var inventory: Inventory
 var title_text := "物品"
 var glyph := "bag"
-var anchor_top := 112.0         # 屏幕右上角的纵向起点；第二个牌子往下挪
+var anchor_top := 112.0         # 距屏幕上边的纵向起点
+var anchor_left := -1.0         # >=0 时按左边缘定位（右上角横排用）；否则贴右边缘
 var _plate: Plate
 var _badge: Control
 var _badge_count: Label
@@ -51,6 +52,10 @@ class Plate extends Control:
 			_draw_scroll(cx, cy, edge)
 		elif glyph == "book":
 			_draw_book(cx, cy, edge)
+		elif glyph == "home":
+			_draw_home(cx, cy, edge)
+		elif glyph == "map":
+			_draw_map(cx, cy, edge)
 		else:
 			_draw_bag(cx, cy, edge)
 
@@ -117,6 +122,55 @@ class Plate extends Control:
 		draw_line(Vector2(cx - 11, cy - 12), Vector2(cx, cy - 11), edge, 1.0)
 		draw_line(Vector2(cx, cy - 11), Vector2(cx + 11, cy - 12), edge, 1.0)
 
+	## 折页地图：三折米色羊皮纸 + 墨色路线与叉号（地图入口，纯色块、收在菱形 ±13 内）
+	func _draw_map(cx: float, cy: float, edge: Color) -> void:
+		var paper := Color("e4d5ac")
+		var shade := Color("b9a67d")
+		var ink := Color("5c5040")
+		var left := PackedVector2Array([
+			Vector2(cx - 13, cy - 9), Vector2(cx - 5, cy - 11),
+			Vector2(cx - 5, cy + 11), Vector2(cx - 13, cy + 9),
+		])
+		var mid := PackedVector2Array([
+			Vector2(cx - 5, cy - 11), Vector2(cx + 5, cy - 9),
+			Vector2(cx + 5, cy + 11), Vector2(cx - 5, cy + 11),
+		])
+		var right := PackedVector2Array([
+			Vector2(cx + 5, cy - 9), Vector2(cx + 13, cy - 11),
+			Vector2(cx + 13, cy + 9), Vector2(cx + 5, cy + 11),
+		])
+		draw_colored_polygon(left, shade)
+		draw_colored_polygon(mid, paper)
+		draw_colored_polygon(right, shade)
+		draw_polyline(left, edge, 1.0)
+		draw_polyline(mid, edge, 1.0)
+		draw_polyline(right, edge, 1.0)
+		# 折痕
+		draw_line(Vector2(cx - 5, cy - 11), Vector2(cx - 5, cy + 11), ink, 1.0)
+		draw_line(Vector2(cx + 5, cy - 9), Vector2(cx + 5, cy + 11), ink, 1.0)
+		# 墨色虚线路线 + 目的地叉号
+		for i in 3:
+			var x0 := cx - 9.0 + float(i) * 6.0
+			draw_line(Vector2(x0, cy - 2.0 + (1.0 if i % 2 == 1 else -1.0)),
+					Vector2(x0 + 3.0, cy - 1.0 + (1.0 if i % 2 == 1 else -1.0)), ink, 1.4)
+		draw_line(Vector2(cx + 7, cy - 5), Vector2(cx + 11, cy - 1), ink, 1.6)
+		draw_line(Vector2(cx + 11, cy - 5), Vector2(cx + 7, cy - 1), ink, 1.6)
+
+	## 小屋：尖屋顶 + 米色墙身 + 深色门（家园入口，同样收在菱形 ±13 内）
+	func _draw_home(cx: float, cy: float, edge: Color) -> void:
+		var wall := Color("e4d5ac")
+		var shade := Color("b9a67d")
+		var door := Color("5c5040")
+		var roof := PackedVector2Array([
+			Vector2(cx, cy - 13), Vector2(cx - 13, cy - 1), Vector2(cx + 13, cy - 1),
+		])
+		draw_colored_polygon(roof, shade)
+		draw_polyline(roof, edge, 1.0)
+		draw_rect(Rect2(cx - 10, cy - 1, 20, 13), wall, true)
+		draw_line(Vector2(cx - 10, cy - 1), Vector2(cx - 10, cy + 12), shade, 1.0)
+		draw_line(Vector2(cx + 10, cy - 1), Vector2(cx + 10, cy + 12), shade, 1.0)
+		draw_rect(Rect2(cx - 3, cy + 4, 6, 8), door, true)
+
 	static func _ellipse(ci: CanvasItem, c: Vector2, rx: float, ry: float, col: Color) -> void:
 		var pts := PackedVector2Array()
 		for i in 16:
@@ -137,9 +191,14 @@ func _ready() -> void:
 	_plate.glyph = glyph
 	_plate.custom_minimum_size = SIZE
 	_plate.mouse_filter = Control.MOUSE_FILTER_STOP
-	_plate.set_anchors_preset(Control.PRESET_TOP_RIGHT)
-	_plate.offset_right = -8.0
-	_plate.offset_left = -8.0 - SIZE.x
+	if anchor_left >= 0.0:
+		_plate.set_anchors_preset(Control.PRESET_TOP_LEFT)
+		_plate.offset_left = anchor_left
+		_plate.offset_right = anchor_left + SIZE.x
+	else:
+		_plate.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+		_plate.offset_right = -8.0
+		_plate.offset_left = -8.0 - SIZE.x
 	_plate.offset_top = anchor_top
 	_plate.offset_bottom = anchor_top + SIZE.y
 	_plate.gui_input.connect(_on_input)
@@ -174,10 +233,10 @@ func _ready() -> void:
 	lb.set_anchors_preset(Control.PRESET_FULL_RECT)
 	lb.offset_top = 58.0 * SCALE
 	lb.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	lb.add_theme_font_size_override("font_size", 11)
+	lb.add_theme_font_size_override("font_size", 8)
 	lb.add_theme_color_override("font_color", Color("f4e6bf"))
 	lb.add_theme_color_override("font_outline_color", Color("171310"))
-	lb.add_theme_constant_override("outline_size", 4)
+	lb.add_theme_constant_override("outline_size", 3)
 	lb.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_plate.add_child(lb)
 

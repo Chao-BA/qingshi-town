@@ -14,6 +14,10 @@ extends Control
 
 signal add_requested(id: String)
 
+const FONT_SCALE := 1.25
+func _fs(size) -> int:
+	return int(round(float(size) * FONT_SCALE))
+
 const GOLD := Color("d8bb78")
 const TEXT := Color("ece2c8")
 const GRID := Color("4b4438")
@@ -36,6 +40,28 @@ var rows: Array = []        # 每维：{"id", "value":Label, "add":Button}，给
 var _radius := 40.0
 var _center := Vector2.ZERO
 var _last_size := Vector2.ZERO
+## 2026-12-23：七页整屏放大时，字号/线宽按 ui_scale 放大，标签框几何按 frame_scale 折算，
+## 保证标签框视觉尺寸与原布局一致、不会六个叠在一起。
+var ui_scale := 1.0
+var frame_scale := 1.0
+
+func configure_scale(s: float) -> void:
+	ui_scale = clampf(s, 0.8, 2.0)
+
+func configure_frame_scale(s: float) -> void:
+	frame_scale = clampf(s, 0.5, 2.0)
+
+func _lw() -> float:
+	return LABEL_W * ui_scale * frame_scale
+
+func _lh() -> float:
+	return LABEL_H * ui_scale * frame_scale
+
+func _gap() -> float:
+	return LABEL_GAP * ui_scale * frame_scale
+
+func _pad() -> float:
+	return EDGE_PAD * ui_scale * frame_scale
 
 func setup(attrs, ids: Array, names: Dictionary) -> void:
 	attributes = attrs
@@ -43,6 +69,12 @@ func setup(attrs, ids: Array, names: Dictionary) -> void:
 	_names = names.duplicate()
 	_build()
 	_refresh_values()
+
+## 换查看角色时只换数据源（标签/加号按钮沿用同一批，不重建），再刷数值和重绘。
+func set_attributes(attrs) -> void:
+	attributes = attrs
+	_refresh_values()
+	queue_redraw()
 
 ## 尺寸变化必须重摆标签：容器把 radar 拉大时图形会跑到新中心，
 ## 标签若停在旧坐标就整体歪了。用引擎保证的 NOTIFICATION_RESIZED，
@@ -69,7 +101,7 @@ func _build() -> void:
 		var id := String(ids[i])
 		var btn := Button.new()
 		btn.name = "RadarLabel_%s" % id
-		btn.custom_minimum_size = Vector2(LABEL_W, LABEL_H)
+		btn.custom_minimum_size = Vector2(_lw(), _lh())
 		btn.focus_mode = Control.FOCUS_NONE
 		btn.add_theme_stylebox_override("normal", _box(Color("1a1814"), GRID, 1, 2))
 		btn.add_theme_stylebox_override("hover", _box(Color("2a251d"), GOLD, 1, 2))
@@ -80,24 +112,24 @@ func _build() -> void:
 		h.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		h.set_anchors_preset(Control.PRESET_FULL_RECT)
 		# Button 自带内边距，HBox 再缩 5px，文字不贴边框
-		h.offset_left = 5
+		h.offset_left = int(round(5 * ui_scale * frame_scale))
 		h.offset_top = 0
-		h.offset_right = -5
+		h.offset_right = int(round(-5 * ui_scale * frame_scale))
 		h.offset_bottom = 0
 		btn.add_child(h)
 
 		# 名字吃剩余宽度（左对齐），数值右对齐，"+" 贴右 —— 三者分布均匀，
 		# 不会因为名字固定 30 宽而让整行看着偏左。
-		var nm := _label(String(_names.get(id, id)), 10, TEXT)
-		nm.custom_minimum_size = Vector2(24, 0)
+		var nm := _label(String(_names.get(id, id)), int(round(10 * ui_scale)), TEXT)
+		nm.custom_minimum_size = Vector2(24 * ui_scale * frame_scale, 0)
 		nm.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		h.add_child(nm)
-		var val := _label("5", 11, GOLD)
-		val.custom_minimum_size = Vector2(14, 0)
+		var val := _label("5", int(round(11 * ui_scale)), GOLD)
+		val.custom_minimum_size = Vector2(14 * ui_scale * frame_scale, 0)
 		val.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 		h.add_child(val)
-		var plus := _label("+", 11, GOLD)
-		plus.custom_minimum_size = Vector2(10, 0)
+		var plus := _label("+", int(round(11 * ui_scale)), GOLD)
+		plus.custom_minimum_size = Vector2(10 * ui_scale * frame_scale, 0)
 		plus.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		h.add_child(plus)
 
@@ -121,8 +153,14 @@ func _angle(i: int) -> float:
 func _geom() -> Dictionary:
 	var w := minf(size.x, size.y * MAX_ASPECT)
 	var h := size.y
+	var lw := _lw()
+	var lh := _lh()
 	if w <= 0.0 or h <= 0.0:
-		return {"center": size * 0.5, "radius": 12.0, "support": [11.0, 35.8, 35.8, 11.0, 35.8, 35.8]}
+		var s0: Array = []
+		for i in 6:
+			var a0 := _angle(i)
+			s0.append(absf(cos(a0)) * lw * 0.5 + absf(sin(a0)) * lh * 0.5)
+		return {"center": size * 0.5, "radius": 12.0, "support": s0}
 	var c := Vector2((size.x - w) * 0.5 + w * 0.5, h * 0.5)
 	var half_w := w * 0.5
 	var half_h := h * 0.5
@@ -131,7 +169,7 @@ func _geom() -> Dictionary:
 	var sup: Array = []
 	for i in 6:
 		var a := _angle(i)
-		sup.append(absf(cos(a)) * LABEL_W * 0.5 + absf(sin(a)) * LABEL_H * 0.5)
+		sup.append(absf(cos(a)) * lw * 0.5 + absf(sin(a)) * lh * 0.5)
 
 	# 半径上限：任一方向的最外标签都要留在绘图区内（留 EDGE_PAD）
 	var rmax := minf(half_w, half_h)
@@ -139,11 +177,11 @@ func _geom() -> Dictionary:
 		var a := _angle(i)
 		var ca := absf(cos(a))
 		var sa := absf(sin(a))
-		var d: float = float(sup[i]) + LABEL_GAP
+		var d: float = float(sup[i]) + _gap()
 		if ca > 0.001:
-			rmax = minf(rmax, (half_w - LABEL_W * 0.5 - EDGE_PAD) / ca - d)
+			rmax = minf(rmax, (half_w - lw * 0.5 - _pad()) / ca - d)
 		if sa > 0.001:
-			rmax = minf(rmax, (half_h - LABEL_H * 0.5 - EDGE_PAD) / sa - d)
+			rmax = minf(rmax, (half_h - lh * 0.5 - _pad()) / sa - d)
 	rmax = maxf(rmax, 12.0)
 	return {"center": c, "radius": rmax, "support": sup}
 
@@ -156,12 +194,14 @@ func _place_labels() -> void:
 	var sup: Array = g["support"]
 	for i in rows.size():
 		var a := _angle(i)
-		var dist: float = _radius + LABEL_GAP + float(sup[i % 6])
+		var dist: float = _radius + _gap() + float(sup[i % 6])
 		var lp: Vector2 = _center + Vector2(cos(a), sin(a)) * dist
 		var btn: Button = rows[i]["add"]
-		btn.custom_minimum_size = Vector2(LABEL_W, LABEL_H)
-		btn.size = Vector2(LABEL_W, LABEL_H)
-		btn.position = (lp - Vector2(LABEL_W, LABEL_H) * 0.5).round()
+		var lw := _lw()
+		var lh := _lh()
+		btn.custom_minimum_size = Vector2(lw, lh)
+		btn.size = Vector2(lw, lh)
+		btn.position = (lp - Vector2(lw, lh) * 0.5).round()
 	queue_redraw()
 
 func _refresh_values() -> void:
@@ -198,11 +238,11 @@ func _draw() -> void:
 	# 六边形网格：4 圈（3/6/9/12），由内到外淡淡描边
 	for ring in 4:
 		var rr := r * float(ring + 1) / 4.0
-		draw_polyline(_hex_points(c, rr), GRID_SOFT, 1.0, true)
+		draw_polyline(_hex_points(c, rr), GRID_SOFT, 1.0 * ui_scale, true)
 	# 六条轴线
 	for i in 6:
 		var a := _angle(i)
-		draw_line(c, c + Vector2(cos(a), sin(a)) * r, GRID, 1.0, true)
+		draw_line(c, c + Vector2(cos(a), sin(a)) * r, GRID, 1.0 * ui_scale, true)
 	# 数据多边形
 	var pts: PackedVector2Array = PackedVector2Array()
 	for i in rows.size():
@@ -214,9 +254,9 @@ func _draw() -> void:
 	draw_colored_polygon(pts, Color(GOLD.r, GOLD.g, GOLD.b, 0.20))
 	var loop := PackedVector2Array(pts)
 	loop.append(pts[0])
-	draw_polyline(loop, GOLD, 2.0, true)
+	draw_polyline(loop, GOLD, 2.0 * ui_scale, true)
 	for p in pts:
-		draw_circle(p, 3.0, GOLD)
+		draw_circle(p, 3.0 * ui_scale, GOLD)
 
 func _hex_points(c: Vector2, r: float) -> PackedVector2Array:
 	var out := PackedVector2Array()
@@ -229,7 +269,7 @@ func _hex_points(c: Vector2, r: float) -> PackedVector2Array:
 func _label(text: String, font_size: int, color: Color) -> Label:
 	var l := Label.new()
 	l.text = text
-	l.add_theme_font_size_override("font_size", font_size)
+	l.add_theme_font_size_override("font_size", _fs(font_size))
 	l.add_theme_color_override("font_color", color)
 	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER

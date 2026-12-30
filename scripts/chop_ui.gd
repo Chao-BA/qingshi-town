@@ -2,17 +2,20 @@ extends CanvasLayer
 ## 伐木小游戏（靠近圆冠树按 F 打开）。
 ##
 ## 玩法（用户 2026-12-01 定：全自动循环 + 每刀扣体力 + 树留着能反复砍）：
-##   · 进界面**不预扣体力**；按 F 开始 / 再按 F 停止，其余全自动；
-##   · 斧头每 0.85 秒挥一刀，砍中那一帧树抖一下，扣 STAMINA_PER_CHOP（5）点体力、掉 1 份木材；
-##   · 下面 5 个格子按刀累加，满 5 刀树被放倒、木材一次性进行囊，树留在场景里，1.4 秒后复位可再砍；
-##   · 中途 Esc 关界面也照常结算（已砍到的木材不会白砍），体力不够就停手提示。
+##   · 进界面**不预扣体力**；按 F 开始 / 再按 F 停止；
+##   · 斧头每 0.85 秒挥一刀，砍中那一帧树抖一下，扣 STAMINA_PER_CHOP（5）点体力、掉 1 格东西；
+##   · 下面 8 个格子按刀累加，满 8 刀树被放倒、东西一次性进行囊，树留在场景里，1.4 秒后复位可再砍；
+##   · 中途 Esc 关界面也照常结算（已砍到的不会白砍），体力不够就停手提示。
+##   · 右侧「本树掉落」区（2026-12-02 用户要求）：砍之前就看得见这棵树能出什么，
+##     数据来自 main 注入的 tree_loot（真值在 main），和底部「收获」区分开——
+##     上面是预告，下面是已经砍到手的。
 ##
 ## 动画全部是代码画的（ChopView 里 _draw）：树 = 树干 + 三层三角冠，
 ## 斧 = 木柄 + 铁头。挥砍是角度曲线，树抖是"衰减正弦 × 每层不同权重"的横向偏移，
 ## 放倒是整棵绕树根旋转 —— 不依赖任何美术资源，也不碰真树干。
 ##
 ## 数据由 main 注入：stamina_provider（读体力）/ chop_hit_callback（砍一刀，扣体力）/
-## chop_collect_callback（收获入包 + 存档）。界面只管演出和展示，不持有真值。
+## chop_collect_callback（收获入包 + 存档）/ tree_loot（这棵树的掉落表）。界面只管演出和展示。
 
 signal closed
 
@@ -26,8 +29,8 @@ const DIM := Color("9a9280")
 const PANEL_W := 520.0
 const PANEL_H := 296.0
 
-const CHOPS_PER_TREE := 5      # 一棵树砍几刀放倒（正好对应下面 5 个收获格）
-const LOOT_SLOTS := 5
+const CHOPS_PER_TREE := 8      # 一棵树砍几刀放倒（正好对应下面 8 个收获格）
+const LOOT_SLOTS := 8
 const LOOT_ITEM := "wood"
 const CHOP_PERIOD := 0.85      # 一刀的周期（秒）
 const RESPAWN_DELAY := 1.4     # 放倒后多久复位（树留着，能接着砍）
@@ -35,6 +38,16 @@ const RESPAWN_DELAY := 1.4     # 放倒后多久复位（树留着，能接着�
 var stamina_provider: Callable     # main 注入：{"cur": int, "max": int}
 var chop_hit_callback: Callable    # main 注入：砍一刀（扣体力），返回 {"ok", "msg", "cur", "max"}
 var chop_collect_callback: Callable # main 注入：收获入包 [{id, count}]
+var pick_toast_callback: Callable  # main 注入：每落一格弹一条实时收获提示 (id: String, count: int)
+## main 注入：这棵树的掉落表 [{"id": "wood", "count": 1}, ...]
+## count = 一刀出几份；多件时按顺序轮着掉。空表时退回 LOOT_ITEM 兜底。
+var tree_loot: Array = []:
+	set(v):
+		tree_loot = v
+		_refresh_drop_preview()
+## main 注入：砍中时「多掉 1 份」的概率（0~1，真值在 main 的 TREE_CRIT_CHANCE）。
+## 暴击不另占格子：把这一刀那件的 count +1，格子右下角数字变金色，结算不会丢件。
+var crit_chance: float = 0.0
 
 var _open := false
 var _running := false
@@ -47,6 +60,8 @@ var _stam_bar: ProgressBar
 var _stam_label: Label
 var _hint: Label
 var _loot_cells: Array = []       # {"panel","icon","count"}
+var _drop_row: HFlowContainer     # 本树掉落：一行小图标 + 名字
+var _drop_note: Label             # 「砍倒一棵共 N 刀 · 合计 M 份」
 
 
 func _ready() -> void:
@@ -127,7 +142,12 @@ func _hit() -> void:
 		return
 	_chops += 1
 	if _loot.size() < LOOT_SLOTS:
-		_loot.append({"id": LOOT_ITEM, "count": 1})
+		var drop: Dictionary = _next_loot()
+		_loot.append(drop)
+		# 实时收获提示：这一刀落到格子里的东西立刻弹一条（暴击多份时 count 一起报）。
+		if pick_toast_callback.is_valid():
+			pick_toast_callback.call(
+				String(drop.get("id", "")), int(drop.get("count", 1)))
 	_view.kick()                  # 砍中：树抖一下
 	_refresh_bars()
 	_refresh_loot()
@@ -136,6 +156,47 @@ func _hit() -> void:
 		_tree_down()
 	else:
 		_hint.text = "砍伐中…　第 %d / %d 刀" % [_chops, CHOPS_PER_TREE]
+
+
+## 这一刀掉什么：先按 weight 掷一件，再按 crit_chance 掷「暴击多 1 份」。
+## 暴击只加 count、不另开格子，保证 8 刀 8 格一一对应，结算不会丢件。
+func _next_loot() -> Dictionary:
+	var picked := _pick_loot()
+	if crit_chance > 0.0 and randf() < crit_chance:
+		picked["count"] = int(picked.get("count", 1)) + 1
+	return picked
+
+
+## 按 tree_loot 的 weight 掷一次（每刀独立，不看上一刀）。
+## 表空 → 退回 LOOT_ITEM；权重全为 0 或没写 weight → 退成等概率轮转，
+## 保证界面永远能砍出东西，也不会因为表配错就卡死。
+func _pick_loot() -> Dictionary:
+	if tree_loot.is_empty():
+		return {"id": LOOT_ITEM, "count": 1}
+	var total := _loot_weight_total()
+	if total <= 0:
+		return _loot_at(_loot.size() % tree_loot.size())
+	var roll := randi() % total
+	var acc := 0
+	for i in tree_loot.size():
+		acc += maxi(0, int((tree_loot[i] as Dictionary).get("weight", 1)))
+		if roll < acc:
+			return _loot_at(i)
+	return _loot_at(tree_loot.size() - 1)
+
+
+## 表里 total 权重（没写 weight 的按 1 算，和 _next_loot 口径一致）
+func _loot_weight_total() -> int:
+	var total := 0
+	for e in tree_loot:
+		total += maxi(0, int((e as Dictionary).get("weight", 1)))
+	return total
+
+
+## 取第 i 项的 {id, count}，count 至少 1
+func _loot_at(i: int) -> Dictionary:
+	var e: Dictionary = tree_loot[clampi(i, 0, tree_loot.size() - 1)]
+	return {"id": String(e.get("id", LOOT_ITEM)), "count": maxi(1, int(e.get("count", 1)))}
 
 
 ## 最后一刀：树倒 → 停手 → 让收获留在格子里看一眼 → 入包 → 树复位。
@@ -204,11 +265,11 @@ func debug_shake(amount: float) -> void:
 	_view.queue_redraw()
 
 
-## 预置 n 份收获（截图用：格子里先有几份木材）
+## 预置 n 份收获（截图用：格子里先有几份木头）
 func debug_loot(n: int) -> void:
 	_loot.clear()
 	for i in mini(n, LOOT_SLOTS):
-		_loot.append({"id": LOOT_ITEM, "count": 1})
+		_loot.append(_next_loot())
 	_chops = mini(n, CHOPS_PER_TREE)
 	if _chop_bar != null:
 		_chop_bar.value = float(_chops)
@@ -260,7 +321,7 @@ func _build_ui() -> void:
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	title.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	header.add_child(title)
-	var key_tip := _label("按 F 开始 / 停止 · 其余全自动", 10, DIM)
+	var key_tip := _label("按 F 开始 / 停止", 10, DIM)
 	key_tip.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	header.add_child(key_tip)
 	col.add_child(header)
@@ -282,7 +343,7 @@ func _build_ui() -> void:
 	right.add_theme_constant_override("separation", 4)
 	body.add_child(right)
 
-	right.add_child(_label("圆冠树 · 放倒后还会长回来", 10, DIM))
+	right.add_child(_label("圆冠树", 10, DIM))
 	_hint = _label("按 F 开始砍伐", 11, TEXT)
 	right.add_child(_hint)
 	_chop_bar = _bar(Color("c08a3e"), 14)
@@ -293,9 +354,22 @@ func _build_ui() -> void:
 	_stam_bar = _bar(Color("7fbf5f"), 10)
 	right.add_child(_stam_bar)
 
+	# 本树掉落（2026-12-02 用户要求）：砍之前就能看见这棵树会出什么。
+	# 数据是 main 注入的 tree_loot，这里只画图标 + 名字，不改任何平衡数值。
+	right.add_child(_hr(Color("3a3529")))
+	var drop_head := _label("本树掉落", 10, DIM)
+	right.add_child(drop_head)
+	_drop_row = HFlowContainer.new()
+	_drop_row.add_theme_constant_override("h_separation", 12)
+	_drop_row.add_theme_constant_override("v_separation", 4)
+	right.add_child(_drop_row)
+	_drop_note = _label("", 9, DIM)
+	_drop_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	right.add_child(_drop_note)
+
 	col.add_child(_hr(Color("3a3529")))
 
-	# 收获：5 个格子，砍一刀亮一格
+	# 收获：8 个格子，砍一刀亮一格
 	col.add_child(_label("收获", 10, DIM))
 	var loot_row := HBoxContainer.new()
 	loot_row.add_theme_constant_override("separation", 6)
@@ -308,10 +382,51 @@ func _build_ui() -> void:
 	# 底栏
 	var bottom := HBoxContainer.new()
 	bottom.custom_minimum_size = Vector2(0, 16)
-	var foot := _label("Esc 关闭 · 关掉也会把已砍到的木材收进行囊", 9, DIM)
+	var foot := _label("Esc 关闭 · 关掉也会把已砍到的收进行囊", 9, DIM)
 	foot.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	bottom.add_child(foot)
 	col.add_child(bottom)
+
+	_refresh_drop_preview()
+
+
+## 画「本树掉落」：每件一个小图标 + 名字，底下一行说明砍倒一棵要几刀。
+## 只读 tree_loot，不改它。件数多了 HFlowContainer 自己换行。
+## 2026-12-02 用户定：界面上不写概率/倍率，只列会掉什么；weight 仍留在真值表里管掷骰。
+func _refresh_drop_preview() -> void:
+	if _drop_row == null:
+		return
+	for c in _drop_row.get_children():
+		_drop_row.remove_child(c)     # 同帧重建：先摘下来再 free，避免残留一帧
+		c.queue_free()
+	var rows := tree_loot
+	if rows.is_empty():
+		rows = [{"id": LOOT_ITEM, "count": 1}]
+	for e in rows:
+		var d: Dictionary = e
+		var id := String(d.get("id", LOOT_ITEM))
+		var n := maxi(1, int(d.get("count", 1)))
+		var item := HBoxContainer.new()
+		item.add_theme_constant_override("separation", 4)
+		var icon := TextureRect.new()
+		icon.custom_minimum_size = Vector2(24, 24)
+		icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		icon.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		icon.texture = ItemDB.icon(id)
+		item.add_child(icon)
+		# 只写名字；count>1 时才补 ×N（当前三件都是单份，界面上不出现任何数字）
+		var txt := ItemDB.display_name(id)
+		if n > 1:
+			txt = "%s ×%d" % [txt, n]
+		var lb := _label(txt, 10, TEXT)
+		lb.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		item.add_child(lb)
+		_drop_row.add_child(item)
+	if _drop_note != null:
+		# 每刀独立掷一次，所以不写"合计几份"（会随运气变），只说节奏
+		_drop_note.text = "每刀掷一次 · 砍倒一棵 %d 刀" % CHOPS_PER_TREE
 
 
 func _loot_cell() -> Dictionary:
@@ -349,10 +464,13 @@ func _refresh_loot() -> void:
 			icon.texture = ItemDB.icon(String(e["id"]))
 			var n := int(e["count"])
 			cnt.text = str(n) if n > 1 else ""
+			# 暴击多出来的那一份用金色数字标出来（不加文字，避免面板塞满）
+			cnt.add_theme_color_override("font_color", GOLD if n > 1 else TEXT)
 			panel.add_theme_stylebox_override("panel", _box(Color("2f2a20"), Color("6b6047"), 1, 3))
 		else:
 			icon.texture = null
 			cnt.text = ""
+			cnt.add_theme_color_override("font_color", TEXT)
 			panel.add_theme_stylebox_override("panel", _box(Color("241f18"), Color("4b4438"), 1, 3))
 
 
